@@ -339,7 +339,7 @@ Tất cả endpoint dưới đây do Backend FastAPI trong thư mục `backend/`
     body: JSON.stringify({ method: 'GET', path: `/api/confd/1.1/users/${uuid}`, query: { view: 'directory' } }),
   })
   ```
-- **Cách gọi từ Android (Retrofit):** `@POST("api/wrapper")` kèm `@Header("X-SmartCall-Test-Key") testKey: String` và `@Body body: WrapperRequest(method, path, query, body)`.
+- **Cách gọi từ Android (Java Retrofit):** `@POST("api/wrapper") Call<JsonElement> callWrapper(@Header("X-SmartCall-Test-Key") String testKey, @Body WrapperRequest body);` (chi tiết đầy đủ xem tại **Mục 2.9**).
 
 #### B. Toàn bộ các quy tắc Validate & Những thứ đang bị CẤM ở `POST /api/wrapper`
 
@@ -467,7 +467,7 @@ Tất cả 3 endpoint đều chỉ hỗ trợ **`GET`**, dùng `X-Auth-Token: {{
 
 ---
 
-### 2.9. Hướng dẫn tích hợp chi tiết cho bên App Android (Kotlin / Retrofit & OkHttp)
+### 2.9. Hướng dẫn tích hợp chi tiết cho bên App Android (Java / Retrofit & OkHttp)
 
 Mục này tổng hợp trọn bộ những gì bên App cần cấu hình và truyền vào khi gọi các API SmartCall đã public ở **Phần 2** (từ `2.2` đến `2.8`).
 
@@ -504,273 +504,334 @@ Mục này tổng hợp trọn bộ những gì bên App cần cấu hình và t
 | `api/call-groups/{group}` | `PUT`, `DELETE` | Header `X-Auth-Token`; Path `group` (UUID nhóm); `PUT` thêm Body `{ name, members }` | `group` lấy từ `id` trong `GET` hoặc `POST api/call-groups`. |
 | `api/avatar` | `GET` | Query `id` (email hoặc phần trước `@`), `size` (`sm\|md\|lg\|xl\|org`) | Nạp trực tiếp URL `<BASE_URL>api/avatar?id=${email}&size=md` vào thư viện ảnh Glide / Coil. |
 
-#### 2.9.3. Code Kotlin mẫu đầy đủ cho App (Retrofit Interface + DTO + Luồng gọi mẫu)
+#### 2.9.3. Code Java mẫu đầy đủ cho App (DTO + Retrofit Interface + Luồng gọi mẫu)
 
-```kotlin
-import com.google.gson.JsonElement
-import retrofit2.Response
-import retrofit2.http.*
+```java
+import com.google.gson.JsonElement;
+import com.google.gson.annotations.SerializedName;
+import java.util.List;
+import java.util.Map;
+import retrofit2.Call;
+import retrofit2.http.Body;
+import retrofit2.http.DELETE;
+import retrofit2.http.GET;
+import retrofit2.http.Header;
+import retrofit2.http.POST;
+import retrofit2.http.PUT;
+import retrofit2.http.Path;
+import retrofit2.http.Query;
 
-// ================== 1. DATA CLASSES (DTO) ==================
+// ================== 1. JAVA DTO MODELS (GSON) ==================
 
-data class WrapperRequest(
-    val method: String, // "GET", "POST", "PUT", "DELETE", "PATCH"
-    val path: String,   // Ví dụ: "/api/confd/1.1/users"
-    val query: Map<String, Any>? = emptyMap(),
-    val body: Any? = null
-)
+public class WrapperRequest {
+    public String method; // "GET", "POST", "PUT", "DELETE", "PATCH"
+    public String path;   // Ví dụ: "/api/confd/1.1/users"
+    public Map<String, Object> query;
+    public Object body;
 
-data class CheckEmailRequest(
-    val email: String,
-    val password: String? = null,
-    val client_id: String = "smartcall-android"
-)
+    public WrapperRequest(String method, String path, Map<String, Object> query, Object body) {
+        this.method = method;
+        this.path = path;
+        this.query = query;
+        this.body = body;
+    }
+}
 
-data class PublicUserSummary(
-    val user_uuid: String,
-    val username: String,
-    val email: String,
-    val firstname: String,
-    val lastname: String,
-    val department: String,
-    val description: String,
-    val extension: String,
-    val enabled: Boolean,
-    val host: String,
-    val tenant_uuid: String
-)
+public class CheckEmailRequest {
+    public String email;
+    public String password; // Tùy chọn (có thể để null)
+    @SerializedName("client_id")
+    public String clientId = "smartcall-android";
 
-data class CheckEmailResponse(
-    val exists: Boolean,
-    val email: String,
-    val authenticated: Boolean,
-    val reason: String,
-    val token: String,
-    val refresh_token: String,
-    val host: String,
-    val tenant_uuid: String,
-    val user: PublicUserSummary?
-)
+    public CheckEmailRequest(String email) {
+        this.email = email;
+    }
+}
 
-data class RegisterRequest(
-    val firstname: String = "",
-    val lastname: String = "",
-    val username: String? = null,
-    val email: String,
-    val department: String = "",
-    val password: String? = null,
-    val client_id: String = "smartcall-android"
-)
+public class PublicUserSummary {
+    @SerializedName("user_uuid")
+    public String userUuid;
+    public String username;
+    public String email;
+    public String firstname;
+    public String lastname;
+    public String department;
+    public String description;
+    public String extension;
+    public boolean enabled;
+    public String host;
+    @SerializedName("tenant_uuid")
+    public String tenantUuid;
+}
 
-data class RegisterResponse(
-    val created: Boolean,
-    val exists: Boolean,
-    val authenticated: Boolean,
-    val reason: String,
-    val user_uuid: String,
-    val username: String,
-    val email: String,
-    val firstname: String,
-    val lastname: String,
-    val department: String,
-    val description: String,
-    val extension: String,
-    val enabled: Boolean,
-    val host: String,
-    val tenant_uuid: String,
-    val token: String,
-    val refresh_token: String
-)
+public class CheckEmailResponse {
+    public boolean exists;
+    public String email;
+    public boolean authenticated;
+    public String reason;
+    public String token;
+    @SerializedName("refresh_token")
+    public String refreshToken;
+    public String host;
+    @SerializedName("tenant_uuid")
+    public String tenantUuid;
+    public PublicUserSummary user;
+}
 
-data class DirectoryContactItem(
-    val uuid: String,
-    val name: String,
-    val number: String,
-    val email: String,
-    val employee_id: String,
-    val department: String,
-    val department_state: String
-)
+public class RegisterRequest {
+    public String firstname = "";
+    public String lastname = "";
+    public String username; // Để null nếu tự lấy phần trước @ của email
+    public String email;
+    public String department = "";
+    public String password; // Để null để dùng mật khẩu mặc định backend
+    @SerializedName("client_id")
+    public String clientId = "smartcall-android";
 
-data class DirectoryContactsResponse(
-    val items: List<DirectoryContactItem>,
-    val total: Int? = null,
-    val offset: Int? = null,
-    val limited: Boolean? = null,
-    val notice: String? = null,
-    val fetched_at: String? = null,
-    val refresh_state: String? = null
-)
+    public RegisterRequest(String firstname, String lastname, String email, String department) {
+        this.firstname = firstname;
+        this.lastname = lastname;
+        this.email = email;
+        this.department = department;
+    }
+}
 
-data class DepartmentsResponse(
-    val items: List<String>,
-    val notice: String? = null,
-    val has_unassigned: Boolean = false
-)
+public class RegisterResponse {
+    public boolean created;
+    public boolean exists;
+    public boolean authenticated;
+    public String reason;
+    @SerializedName("user_uuid")
+    public String userUuid;
+    public String username;
+    public String email;
+    public String firstname;
+    public String lastname;
+    public String department;
+    public String description;
+    public String extension;
+    public boolean enabled;
+    public String host;
+    @SerializedName("tenant_uuid")
+    public String tenantUuid;
+    public String token;
+    @SerializedName("refresh_token")
+    public String refreshToken;
+}
 
-data class CallGroupRequest(
-    val name: String,
-    val members: List<String> // Ít nhất 2 UUID đồng nghiệp khác nhau
-)
+public class DirectoryContactItem {
+    public String uuid;
+    public String name;
+    public String number;
+    public String email;
+    @SerializedName("employee_id")
+    public String employeeId;
+    public String department;
+    @SerializedName("department_state")
+    public String departmentState;
+}
 
-data class CallGroupItem(
-    val id: String,
-    val name: String,
-    val members: List<String>
-)
+public class DirectoryContactsResponse {
+    public List<DirectoryContactItem> items;
+    public Integer total;
+    public Integer offset;
+    public Boolean limited;
+    public String notice;
+    @SerializedName("fetched_at")
+    public String fetchedAt;
+    @SerializedName("refresh_state")
+    public String refreshState;
+}
 
-data class CallGroupsListResponse(
-    val items: List<CallGroupItem>
-)
+public class DepartmentsResponse {
+    public List<String> items;
+    public String notice;
+    @SerializedName("has_unassigned")
+    public boolean hasUnassigned;
+}
 
-data class DeleteCallGroupResponse(
-    val deleted: Boolean
-)
+public class CallGroupRequest {
+    public String name;
+    public List<String> members; // Ít nhất 2 UUID đồng nghiệp khác nhau
 
-// ================== 2. RETROFIT INTERFACE ==================
+    public CallGroupRequest(String name, List<String> members) {
+        this.name = name;
+        this.members = members;
+    }
+}
 
-interface SmartCallApiService {
+public class CallGroupItem {
+    public String id;
+    public String name;
+    public List<String> members;
+}
+
+public class CallGroupsListResponse {
+    public List<CallGroupItem> items;
+}
+
+public class DeleteCallGroupResponse {
+    public boolean deleted;
+}
+
+// ================== 2. RETROFIT INTERFACE (JAVA) ==================
+
+public interface SmartCallApiService {
 
     // --- Nhóm Wrapper & Register (cần X-SmartCall-Test-Key) ---
 
     @GET("api/wrapper/contexts")
-    suspend fun getWrapperContexts(
-        @Header("X-SmartCall-Test-Key") testKey: String,
-        @Query("limit") limit: Int = 30,
-        @Query("offset") offset: Int = 0
-    ): Response<JsonElement>
+    Call<JsonElement> getWrapperContexts(
+        @Header("X-SmartCall-Test-Key") String testKey,
+        @Query("limit") int limit,
+        @Query("offset") int offset
+    );
 
     @POST("api/wrapper")
-    suspend fun callWrapper(
-        @Header("X-SmartCall-Test-Key") testKey: String,
-        @Body request: WrapperRequest
-    ): Response<JsonElement>
+    Call<JsonElement> callWrapper(
+        @Header("X-SmartCall-Test-Key") String testKey,
+        @Body WrapperRequest request
+    );
 
     @POST("api/register/check-email")
-    suspend fun checkEmail(
-        @Header("X-SmartCall-Test-Key") testKey: String,
-        @Body request: CheckEmailRequest
-    ): Response<CheckEmailResponse>
+    Call<CheckEmailResponse> checkEmail(
+        @Header("X-SmartCall-Test-Key") String testKey,
+        @Body CheckEmailRequest request
+    );
 
     @GET("api/register/check-email")
-    suspend fun checkEmailQuery(
-        @Header("X-SmartCall-Test-Key") testKey: String,
-        @Query("email") email: String,
-        @Query("client_id") clientId: String = "smartcall-android"
-    ): Response<CheckEmailResponse>
+    Call<CheckEmailResponse> checkEmailQuery(
+        @Header("X-SmartCall-Test-Key") String testKey,
+        @Query("email") String email,
+        @Query("client_id") String clientId
+    );
 
     @POST("api/register")
-    suspend fun register(
-        @Header("X-SmartCall-Test-Key") testKey: String,
-        @Body request: RegisterRequest
-    ): Response<RegisterResponse>
+    Call<RegisterResponse> register(
+        @Header("X-SmartCall-Test-Key") String testKey,
+        @Body RegisterRequest request
+    );
 
     // --- Nhóm Danh bạ & Nhóm gọi (cần X-Auth-Token của user) ---
 
     @GET("api/directory/contacts")
-    suspend fun searchContactsByField(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Query("field") field: String, // "name" | "extension" | "employee_id" | "email" | "department"
-        @Query("term") term: String = "",
-        @Query("department") department: String = "",
-        @Query("source") sourceUuid: String? = null,
-        @Query("refresh") refresh: Boolean = false
-    ): Response<DirectoryContactsResponse>
+    Call<DirectoryContactsResponse> searchContactsByField(
+        @Header("X-Auth-Token") String wazoToken,
+        @Query("field") String field, // "name" | "extension" | "employee_id" | "email" | "department"
+        @Query("term") String term,
+        @Query("department") String department,
+        @Query("source") String sourceUuid, // Có thể truyền null
+        @Query("refresh") boolean refresh
+    );
 
     @GET("api/directory/contacts")
-    suspend fun getContactsPage(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Query("term") term: String = "",
-        @Query("department") department: String = "",
-        @Query("presence") presence: String? = null, // null | "online" | "offline"
-        @Query("offset") offset: Int = 0,
-        @Query("limit") limit: Int = 30,
-        @Query("source") sourceUuid: String? = null
-    ): Response<DirectoryContactsResponse>
+    Call<DirectoryContactsResponse> getContactsPage(
+        @Header("X-Auth-Token") String wazoToken,
+        @Query("term") String term,
+        @Query("department") String department,
+        @Query("presence") String presence, // null | "online" | "offline"
+        @Query("offset") int offset,
+        @Query("limit") int limit,
+        @Query("source") String sourceUuid
+    );
 
     @GET("api/directory/departments")
-    suspend fun getDepartments(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Query("source") sourceUuid: String? = null,
-        @Query("refresh") refresh: Boolean = false
-    ): Response<DepartmentsResponse>
+    Call<DepartmentsResponse> getDepartments(
+        @Header("X-Auth-Token") String wazoToken,
+        @Query("source") String sourceUuid,
+        @Query("refresh") boolean refresh
+    );
 
     @GET("api/directory/members")
-    suspend fun getMembersByIds(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Query("source") sourceUuid: String,
-        @Query("ids") memberUuids: List<String> // Retrofit tự chuyển thành ?ids=a&ids=b
-    ): Response<DirectoryContactsResponse>
+    Call<DirectoryContactsResponse> getMembersByIds(
+        @Header("X-Auth-Token") String wazoToken,
+        @Query("source") String sourceUuid,
+        @Query("ids") List<String> memberUuids // Retrofit tự chuyển thành ?ids=a&ids=b
+    );
 
     @GET("api/call-groups")
-    suspend fun getCallGroups(
-        @Header("X-Auth-Token") wazoToken: String
-    ): Response<CallGroupsListResponse>
+    Call<CallGroupsListResponse> getCallGroups(
+        @Header("X-Auth-Token") String wazoToken
+    );
 
     @POST("api/call-groups")
-    suspend fun createCallGroup(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Body request: CallGroupRequest
-    ): Response<CallGroupItem>
+    Call<CallGroupItem> createCallGroup(
+        @Header("X-Auth-Token") String wazoToken,
+        @Body CallGroupRequest request
+    );
 
     @PUT("api/call-groups/{groupId}")
-    suspend fun updateCallGroup(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Path("groupId") groupId: String,
-        @Body request: CallGroupRequest
-    ): Response<CallGroupItem>
+    Call<CallGroupItem> updateCallGroup(
+        @Header("X-Auth-Token") String wazoToken,
+        @Path("groupId") String groupId,
+        @Body CallGroupRequest request
+    );
 
     @DELETE("api/call-groups/{groupId}")
-    suspend fun deleteCallGroup(
-        @Header("X-Auth-Token") wazoToken: String,
-        @Path("groupId") groupId: String
-    ): Response<DeleteCallGroupResponse>
+    Call<DeleteCallGroupResponse> deleteCallGroup(
+        @Header("X-Auth-Token") String wazoToken,
+        @Path("groupId") String groupId
+    );
 }
 ```
 
-**Ví dụ chuỗi gọi mẫu trong Repository / ViewModel của App:**
-```kotlin
+**Ví dụ chuỗi gọi mẫu trong Java (chạy trên background thread / `ExecutorService` hoặc dùng `.enqueue(new Callback<...>())`):**
+```java
+Retrofit retrofit = new Retrofit.Builder()
+    .baseUrl("http://10.0.2.2:8801/") // Hoặc IP LAN / domain HTTPS công ty
+    .addConverterFactory(GsonConverterFactory.create())
+    .build();
+
+SmartCallApiService api = retrofit.create(SmartCallApiService.class);
+String testKey = BuildConfig.SMARTCALL_TEST_KEY;
+String email = "test.user01@samsung.com";
+
 // 1) Kiểm tra email trước khi đăng ký hoặc đăng nhập
-val checkRes = api.checkEmail(testKey, CheckEmailRequest(email = "test.user01@samsung.com"))
-val checkBody = checkRes.body()
-val wazoToken = if (checkBody?.exists == true && checkBody.authenticated) {
-    checkBody.token // Đã có tài khoản -> lấy token đăng nhập Wazo luôn
+Response<CheckEmailResponse> checkRes = api.checkEmail(testKey, new CheckEmailRequest(email)).execute();
+String wazoToken = "";
+if (checkRes.isSuccessful() && checkRes.body() != null
+        && checkRes.body().exists && checkRes.body().authenticated) {
+    wazoToken = checkRes.body().token; // Đã có tài khoản -> lấy token đăng nhập Wazo luôn
 } else {
     // 2) Chưa có -> gọi /api/register tạo mới user + máy lẻ + lấy token
-    val regRes = api.register(
-        testKey,
-        RegisterRequest(
-            firstname = "Test",
-            lastname = "User 01",
-            email = "test.user01@samsung.com",
-            department = "AI Transformation Part(SDV)"
-        )
-    )
-    regRes.body()?.token.orEmpty()
+    RegisterRequest req = new RegisterRequest(
+        "Test",
+        "User 01",
+        email,
+        "AI Transformation Part(SDV)"
+    );
+    Response<RegisterResponse> regRes = api.register(testKey, req).execute();
+    if (regRes.isSuccessful() && regRes.body() != null) {
+        wazoToken = regRes.body().token;
+    }
 }
 
 // 3) Dùng token vừa nhận để tải bộ phận, tìm danh bạ và tạo nhóm gọi
-val depts = api.getDepartments(wazoToken).body()?.items.orEmpty()
-val contacts = api.searchContactsByField(wazoToken, field = "name", term = "Test").body()?.items.orEmpty()
-if (contacts.size >= 2) {
-    val createdGroup = api.createCallGroup(
+Response<DepartmentsResponse> deptRes = api.getDepartments(wazoToken, null, false).execute();
+Response<DirectoryContactsResponse> searchRes = api.searchContactsByField(
+    wazoToken, "name", "Test", "", null, false
+).execute();
+
+if (searchRes.isSuccessful() && searchRes.body() != null && searchRes.body().items.size() >= 2) {
+    List<DirectoryContactItem> items = searchRes.body().items;
+    List<String> memberIds = Arrays.asList(items.get(0).uuid, items.get(1).uuid);
+    Response<CallGroupItem> createdGroup = api.createCallGroup(
         wazoToken,
-        CallGroupRequest(name = "Nhom Truc Ca", members = listOf(contacts[0].uuid, contacts[1].uuid))
-    ).body()
+        new CallGroupRequest("Nhom Truc Ca", memberIds)
+    ).execute();
 }
 
-// 4) Tải ảnh đại diện bằng Glide/Coil không cần token
-val avatarUrl = "${baseUrl}api/avatar?id=${Uri.encode("test.user01@samsung.com")}&size=md"
+// 4) Tải ảnh đại diện bằng Glide không cần token
+String avatarUrl = "http://10.0.2.2:8801/api/avatar?id=" + Uri.encode(email) + "&size=md";
+// Glide.with(context).load(avatarUrl).into(imageView);
 
 // 5) Nếu cần đọc hồ sơ + description của user khác qua Wrapper
-val detail = api.callWrapper(
+Map<String, Object> query = new HashMap<>();
+query.put("view", "directory");
+Response<JsonElement> userDetail = api.callWrapper(
     testKey,
-    WrapperRequest(
-        method = "GET",
-        path = "/api/confd/1.1/users/${targetUuid}",
-        query = mapOf("view" to "directory")
-    )
-)
+    new WrapperRequest("GET", "/api/confd/1.1/users/" + targetUserUuid, query, null)
+).execute();
 ```
 
 #### 2.9.4. Cách App đọc 3 định dạng JSON lỗi trả về từ Backend
