@@ -467,6 +467,333 @@ Tất cả 3 endpoint đều chỉ hỗ trợ **`GET`**, dùng `X-Auth-Token: {{
 
 ---
 
+### 2.9. Hướng dẫn tích hợp chi tiết cho bên App Android (Kotlin / Retrofit & OkHttp)
+
+Mục này tổng hợp trọn bộ những gì bên App cần cấu hình và truyền vào khi gọi các API SmartCall đã public ở **Phần 2** (từ `2.2` đến `2.8`).
+
+#### 2.9.1. Cấu hình URL máy chủ & Header bắt buộc trên App
+
+| Tình huống chạy App | `BASE_URL` cần cấu hình trong App | Lưu ý chạy Backend & Bảo mật Android |
+| --- | --- | --- |
+| **Chạy trên Android Emulator (cùng máy dev)** | `http://10.0.2.2:8801/` | `10.0.2.2` trỏ về `127.0.0.1` của máy tính đang chạy `uvicorn`. Nếu test qua Vite proxy dùng `8800` nhưng gọi thẳng `8801` nhanh và ổn định hơn. |
+| **Chạy trên điện thoại Android thật (cùng Wi-Fi/LAN)** | `http://<IP_LAN_MAY_CHU>:8801/` | Khởi động FastAPI với `--host 0.0.0.0 --port 8801` (không dùng `127.0.0.1`). Cần bật `android:usesCleartextTraffic="true"` ở bản debug vì chạy HTTP. |
+| **Chạy trên môi trường công ty (HTTPS)** | `https://<domain-smartcall>/` | Nếu server dùng chứng chỉ CA nội bộ, cần cấu hình `network_security_config.xml` tin cậy file CA đó cho App. |
+
+**Quy tắc 2 loại Header trên App (rất dễ nhầm nếu dùng chung Interceptor):**
+1. **Nhóm Admin/Register (`/api/wrapper/contexts`, `/api/wrapper`, `/api/register/check-email`, `/api/register`):**
+   - Truyền `X-SmartCall-Test-Key: <gia_tri_SMARTCALL_WAZO_WRAPPER_TEST_KEY>` + `Content-Type: application/json` (khi gửi `POST`).
+2. **Nhóm User (`/api/directory/*`, `/api/call-groups*`):**
+   - Truyền `X-Auth-Token: <token_lay_tu_register_hoac_check_email>` + `Content-Type: application/json` (khi `POST`/`PUT`).
+   - Không cần gửi `X-SmartCall-Test-Key` cho nhóm này.
+3. **Nhóm không cần Token/Key (`/api/health`, `/api/avatar`):**
+   - Chỉ gọi URL kèm query (`?id=...&size=...`), không bắt buộc header xác thực.
+4. **Quan trọng về `Origin`:** App Android (OkHttp/Retrofit) mặc định **không gửi header `Origin`**, và backend đã mở ngoại lệ cho phép đi qua khi `origin == null`. **Không tự gán `Origin` giả** vào OkHttp Interceptor; nếu tự gán chuỗi `Origin` khác `SMARTCALL_PUBLIC_ORIGIN` sẽ bị middleware `protect_response` chặn `403 ORIGIN_INVALID`.
+
+#### 2.9.2. Bảng tóm tắt tham số App cần truyền theo từng API
+
+| API Public | Method | App phải truyền những gì | Lấy giá trị đó ở đâu trong luồng App |
+| --- | --- | --- | --- |
+| `api/register/check-email` | `GET` hoặc `POST` *(khuyến nghị `POST`)* | Header `X-SmartCall-Test-Key`; Body `{ email, client_id = "smartcall-android", password? }` | `email` nhập từ màn đăng nhập / SSO của App. Nếu tài khoản đã tồn tại, nhận ngay `token`, `refresh_token`, `user.user_uuid`, `user.extension`. |
+| `api/register` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ firstname, lastname, email, username?, department?, password?, client_id }` | Nếu `check-email` trả `exists = false` → nhập thêm `firstname`, `lastname` (bắt buộc) và `department` rồi gọi `/register`. Nếu `exists = true` → chỉ cần gửi `{ email, client_id }` vẫn trả lại `token` và cập nhật `department` nếu có gửi. |
+| `api/wrapper/contexts` | `GET` | Header `X-SmartCall-Test-Key`; Query `limit` (`1..50`), `offset` (`0..10000`) | Dùng lúc App cần xem danh sách context trên tổng đài. |
+| `api/wrapper` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ method, path, query?, body? }` | Truyền `method` (`GET`/`POST`/`PUT`/`DELETE`/`PATCH`), `path` bắt đầu bằng 1 trong 5 prefix Wazo được mở (`/api/confd/1.1/`, `/api/dird/0.1/`, `/api/chatd/1.0/`, `/api/calld/1.0/`, `/api/call-logd/1.0/`). Tham số query tách riêng vào object `query` (không nối `?` vào `path`). |
+| `api/directory/contacts` | `GET` | Header `X-Auth-Token`; Query `field`, `term`, `department`, `presence`, `source`, `offset`, `limit`, `refresh` | Dùng để tìm theo `field=name\|extension\|employee_id\|email\|department` hoặc duyệt phân trang (bỏ `field`). Lưu ý `field=extension` phải đủ 4 hoặc 5 số; `name`/`email`/`employee_id` tối thiểu 2 ký tự; `source` bỏ trống được (backend tự chọn nguồn đầu tiên user có quyền). |
+| `api/directory/departments` | `GET` | Header `X-Auth-Token`; Query tùy chọn `source`, `refresh` | Đổ vào danh sách lọc bộ phận trên màn Danh bạ của App. |
+| `api/directory/members` | `GET` | Header `X-Auth-Token`; Query bắt buộc `source` + lặp key `ids` (`?source=...&ids=u1&ids=u2`) hoặc `entry_ids` | Dùng khi mở chi tiết 1 nhóm đã lưu để lấy tên/số máy lẻ/email mới nhất từ danh sách UUID `members` của nhóm. |
+| `api/call-groups` | `GET`, `POST` | Header `X-Auth-Token`; `POST` thêm Body `{ name, members }` | `members` là `List<String>` chứa **từ 2 đến 100 UUID đồng nghiệp khác nhau** (lấy từ `/api/directory/contacts`, khác chính mình). Không cần truyền `owner` vì server đọc từ `X-Auth-Token`. |
+| `api/call-groups/{group}` | `PUT`, `DELETE` | Header `X-Auth-Token`; Path `group` (UUID nhóm); `PUT` thêm Body `{ name, members }` | `group` lấy từ `id` trong `GET` hoặc `POST api/call-groups`. |
+| `api/avatar` | `GET` | Query `id` (email hoặc phần trước `@`), `size` (`sm\|md\|lg\|xl\|org`) | Nạp trực tiếp URL `<BASE_URL>api/avatar?id=${email}&size=md` vào thư viện ảnh Glide / Coil. |
+
+#### 2.9.3. Code Kotlin mẫu đầy đủ cho App (Retrofit Interface + DTO + Luồng gọi mẫu)
+
+```kotlin
+import com.google.gson.JsonElement
+import retrofit2.Response
+import retrofit2.http.*
+
+// ================== 1. DATA CLASSES (DTO) ==================
+
+data class WrapperRequest(
+    val method: String, // "GET", "POST", "PUT", "DELETE", "PATCH"
+    val path: String,   // Ví dụ: "/api/confd/1.1/users"
+    val query: Map<String, Any>? = emptyMap(),
+    val body: Any? = null
+)
+
+data class CheckEmailRequest(
+    val email: String,
+    val password: String? = null,
+    val client_id: String = "smartcall-android"
+)
+
+data class PublicUserSummary(
+    val user_uuid: String,
+    val username: String,
+    val email: String,
+    val firstname: String,
+    val lastname: String,
+    val department: String,
+    val description: String,
+    val extension: String,
+    val enabled: Boolean,
+    val host: String,
+    val tenant_uuid: String
+)
+
+data class CheckEmailResponse(
+    val exists: Boolean,
+    val email: String,
+    val authenticated: Boolean,
+    val reason: String,
+    val token: String,
+    val refresh_token: String,
+    val host: String,
+    val tenant_uuid: String,
+    val user: PublicUserSummary?
+)
+
+data class RegisterRequest(
+    val firstname: String = "",
+    val lastname: String = "",
+    val username: String? = null,
+    val email: String,
+    val department: String = "",
+    val password: String? = null,
+    val client_id: String = "smartcall-android"
+)
+
+data class RegisterResponse(
+    val created: Boolean,
+    val exists: Boolean,
+    val authenticated: Boolean,
+    val reason: String,
+    val user_uuid: String,
+    val username: String,
+    val email: String,
+    val firstname: String,
+    val lastname: String,
+    val department: String,
+    val description: String,
+    val extension: String,
+    val enabled: Boolean,
+    val host: String,
+    val tenant_uuid: String,
+    val token: String,
+    val refresh_token: String
+)
+
+data class DirectoryContactItem(
+    val uuid: String,
+    val name: String,
+    val number: String,
+    val email: String,
+    val employee_id: String,
+    val department: String,
+    val department_state: String
+)
+
+data class DirectoryContactsResponse(
+    val items: List<DirectoryContactItem>,
+    val total: Int? = null,
+    val offset: Int? = null,
+    val limited: Boolean? = null,
+    val notice: String? = null,
+    val fetched_at: String? = null,
+    val refresh_state: String? = null
+)
+
+data class DepartmentsResponse(
+    val items: List<String>,
+    val notice: String? = null,
+    val has_unassigned: Boolean = false
+)
+
+data class CallGroupRequest(
+    val name: String,
+    val members: List<String> // Ít nhất 2 UUID đồng nghiệp khác nhau
+)
+
+data class CallGroupItem(
+    val id: String,
+    val name: String,
+    val members: List<String>
+)
+
+data class CallGroupsListResponse(
+    val items: List<CallGroupItem>
+)
+
+data class DeleteCallGroupResponse(
+    val deleted: Boolean
+)
+
+// ================== 2. RETROFIT INTERFACE ==================
+
+interface SmartCallApiService {
+
+    // --- Nhóm Wrapper & Register (cần X-SmartCall-Test-Key) ---
+
+    @GET("api/wrapper/contexts")
+    suspend fun getWrapperContexts(
+        @Header("X-SmartCall-Test-Key") testKey: String,
+        @Query("limit") limit: Int = 30,
+        @Query("offset") offset: Int = 0
+    ): Response<JsonElement>
+
+    @POST("api/wrapper")
+    suspend fun callWrapper(
+        @Header("X-SmartCall-Test-Key") testKey: String,
+        @Body request: WrapperRequest
+    ): Response<JsonElement>
+
+    @POST("api/register/check-email")
+    suspend fun checkEmail(
+        @Header("X-SmartCall-Test-Key") testKey: String,
+        @Body request: CheckEmailRequest
+    ): Response<CheckEmailResponse>
+
+    @GET("api/register/check-email")
+    suspend fun checkEmailQuery(
+        @Header("X-SmartCall-Test-Key") testKey: String,
+        @Query("email") email: String,
+        @Query("client_id") clientId: String = "smartcall-android"
+    ): Response<CheckEmailResponse>
+
+    @POST("api/register")
+    suspend fun register(
+        @Header("X-SmartCall-Test-Key") testKey: String,
+        @Body request: RegisterRequest
+    ): Response<RegisterResponse>
+
+    // --- Nhóm Danh bạ & Nhóm gọi (cần X-Auth-Token của user) ---
+
+    @GET("api/directory/contacts")
+    suspend fun searchContactsByField(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Query("field") field: String, // "name" | "extension" | "employee_id" | "email" | "department"
+        @Query("term") term: String = "",
+        @Query("department") department: String = "",
+        @Query("source") sourceUuid: String? = null,
+        @Query("refresh") refresh: Boolean = false
+    ): Response<DirectoryContactsResponse>
+
+    @GET("api/directory/contacts")
+    suspend fun getContactsPage(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Query("term") term: String = "",
+        @Query("department") department: String = "",
+        @Query("presence") presence: String? = null, // null | "online" | "offline"
+        @Query("offset") offset: Int = 0,
+        @Query("limit") limit: Int = 30,
+        @Query("source") sourceUuid: String? = null
+    ): Response<DirectoryContactsResponse>
+
+    @GET("api/directory/departments")
+    suspend fun getDepartments(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Query("source") sourceUuid: String? = null,
+        @Query("refresh") refresh: Boolean = false
+    ): Response<DepartmentsResponse>
+
+    @GET("api/directory/members")
+    suspend fun getMembersByIds(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Query("source") sourceUuid: String,
+        @Query("ids") memberUuids: List<String> // Retrofit tự chuyển thành ?ids=a&ids=b
+    ): Response<DirectoryContactsResponse>
+
+    @GET("api/call-groups")
+    suspend fun getCallGroups(
+        @Header("X-Auth-Token") wazoToken: String
+    ): Response<CallGroupsListResponse>
+
+    @POST("api/call-groups")
+    suspend fun createCallGroup(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Body request: CallGroupRequest
+    ): Response<CallGroupItem>
+
+    @PUT("api/call-groups/{groupId}")
+    suspend fun updateCallGroup(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Path("groupId") groupId: String,
+        @Body request: CallGroupRequest
+    ): Response<CallGroupItem>
+
+    @DELETE("api/call-groups/{groupId}")
+    suspend fun deleteCallGroup(
+        @Header("X-Auth-Token") wazoToken: String,
+        @Path("groupId") groupId: String
+    ): Response<DeleteCallGroupResponse>
+}
+```
+
+**Ví dụ chuỗi gọi mẫu trong Repository / ViewModel của App:**
+```kotlin
+// 1) Kiểm tra email trước khi đăng ký hoặc đăng nhập
+val checkRes = api.checkEmail(testKey, CheckEmailRequest(email = "test.user01@samsung.com"))
+val checkBody = checkRes.body()
+val wazoToken = if (checkBody?.exists == true && checkBody.authenticated) {
+    checkBody.token // Đã có tài khoản -> lấy token đăng nhập Wazo luôn
+} else {
+    // 2) Chưa có -> gọi /api/register tạo mới user + máy lẻ + lấy token
+    val regRes = api.register(
+        testKey,
+        RegisterRequest(
+            firstname = "Test",
+            lastname = "User 01",
+            email = "test.user01@samsung.com",
+            department = "AI Transformation Part(SDV)"
+        )
+    )
+    regRes.body()?.token.orEmpty()
+}
+
+// 3) Dùng token vừa nhận để tải bộ phận, tìm danh bạ và tạo nhóm gọi
+val depts = api.getDepartments(wazoToken).body()?.items.orEmpty()
+val contacts = api.searchContactsByField(wazoToken, field = "name", term = "Test").body()?.items.orEmpty()
+if (contacts.size >= 2) {
+    val createdGroup = api.createCallGroup(
+        wazoToken,
+        CallGroupRequest(name = "Nhom Truc Ca", members = listOf(contacts[0].uuid, contacts[1].uuid))
+    ).body()
+}
+
+// 4) Tải ảnh đại diện bằng Glide/Coil không cần token
+val avatarUrl = "${baseUrl}api/avatar?id=${Uri.encode("test.user01@samsung.com")}&size=md"
+
+// 5) Nếu cần đọc hồ sơ + description của user khác qua Wrapper
+val detail = api.callWrapper(
+    testKey,
+    WrapperRequest(
+        method = "GET",
+        path = "/api/confd/1.1/users/${targetUuid}",
+        query = mapOf("view" to "directory")
+    )
+)
+```
+
+#### 2.9.4. Cách App đọc 3 định dạng JSON lỗi trả về từ Backend
+
+Khi HTTP status >= 400 (`401`, `403`, `404`, `409`, `422`, `502`), FastAPI có thể trả một trong 3 kiểu JSON dưới đây, bên App nên viết một hàm parser chung đọc `detail`:
+1. **Dạng object `{code, message}`** *(từ `/api/wrapper`, `/api/register*`, `/api/auth/*`)*:
+   ```json
+   { "detail": { "code": "EMAIL_NOT_ALLOWED", "message": "Email không thuộc phạm vi được cấp tài khoản SmartCall." } }
+   ```
+   *(Riêng lỗi `4xx` từ Wazo qua `/api/wrapper` có thêm `"status": 4xx`, `"code": "WAZO_CLIENT_ERROR"`).*
+2. **Dạng chuỗi đơn** *(từ `/api/directory/*`, `/api/call-groups*`, `/api/avatar`)*:
+   ```json
+   { "detail": "Chọn ít nhất hai đồng nghiệp khác nhau." }
+   ```
+3. **Dạng mảng lỗi schema Pydantic (`422`)**:
+   ```json
+   { "detail": [ { "loc": ["body", "members"], "msg": "List should have at least 2 items after validation, not 1", "type": "too_short" } ] }
+   ```
+
+> **Lưu ý phát hành App chính thức:** `X-SmartCall-Test-Key` là khóa thử nghiệm dùng chung trong giai đoạn kiểm thử luồng. Trước khi đóng gói APK phát hành rộng rãi, cần thay thế hoặc bọc thêm lớp xác thực ứng dụng / SSO cho App để tránh lộ khóa test trong file APK.
+
+---
+
 ## Phần 3. API nội bộ luồng Single ID OIDC cho Trình duyệt Web (`/api/auth/...` & IdP)
 
 Các API này phục vụ luồng đăng nhập SSO doanh nghiệp trên trình duyệt Web (`LoginView` → `CallbackView`). Người test **App Android** dùng API `/api/register` ở Phần 2; khi test phần Single ID trên Postman cần lấy `smartcall_session` và `csrf_token` từ trình duyệt trước.
