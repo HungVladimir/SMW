@@ -34,21 +34,42 @@
             type="button"
             class="directory-refresh"
             aria-label="Làm mới danh bạ"
+            title="Làm mới danh bạ"
             :disabled="results.loading.value"
             @click="refresh"
           >
-            <UiIcon name="refresh" />
+            <UiIcon name="refresh-arrow" />
           </button>
         </div>
         <div v-if="activeTab === 'favorites'" class="directory-controls directory-filters">
-          <label
-            >Trạng thái
-            <select v-model="presence">
-              <option value="">Tất cả yêu thích</option>
-              <option value="online">Trực tuyến</option>
-              <option value="offline">Ngoại tuyến</option>
-            </select>
-          </label>
+          <span class="directory-filter-label">Trạng thái</span>
+          <details
+            ref="presenceFilter"
+            class="directory-presence-filter"
+            @keydown.esc.stop="closePresenceOptions"
+            @focusout="closePresenceOptionsOnBlur"
+          >
+            <summary :aria-label="'Trạng thái: ' + selectedPresence.label">
+              <span
+                class="directory-presence-dot"
+                :class="selectedPresence.color"
+                aria-hidden="true"
+              />
+              <span>{{ selectedPresence.label }}</span>
+            </summary>
+            <div class="directory-presence-options">
+              <button
+                v-for="option in presenceOptions"
+                :key="option.value"
+                type="button"
+                :aria-pressed="presence === option.value"
+                @click="selectPresence(option.value, $event)"
+              >
+                <span class="directory-presence-dot" :class="option.color" aria-hidden="true" />
+                {{ option.label }}
+              </button>
+            </div>
+          </details>
         </div>
         <div v-if="showRecent && recentContacts.length" class="directory-controls">
           <button type="button" class="directory-link" @click="emit('clear-recent')">
@@ -56,8 +77,8 @@
           </button>
         </div>
         <div v-if="activeTab === 'department'" class="directory-controls directory-filters">
-          <label
-            >Bộ phận
+          <label class="directory-department-picker">
+            Bộ phận
             <select v-model="department" :disabled="loadingDepartments">
               <option value="">
                 {{
@@ -70,10 +91,13 @@
           </label>
           <button
             type="button"
+            class="directory-refresh"
+            aria-label="Làm mới bộ phận"
+            title="Làm mới bộ phận"
             :disabled="loadingDepartments || results.loading.value"
             @click="refresh"
           >
-            Làm mới
+            <UiIcon name="refresh-arrow" />
           </button>
           <p v-if="departmentError" role="alert">{{ departmentError }}</p>
           <p v-else-if="departmentNotice" role="status">{{ departmentNotice }}</p>
@@ -161,11 +185,21 @@ const directoryTabs = [
   { id: 'department', label: 'Bộ phận', icon: 'office' },
   { id: 'group', label: 'Gọi nhóm', icon: 'users' },
 ]
+const presenceOptions = [
+  { value: '', label: 'Tất cả yêu thích', color: 'is-all' },
+  { value: 'online', label: 'Trực tuyến', color: 'is-online' },
+  { value: 'offline', label: 'Ngoại tuyến', color: 'is-offline' },
+]
 const activeTab = ref('all')
 const groupTabVisited = ref(false)
 const term = ref('')
 const department = ref('')
 const presence = ref('')
+const presenceFilter = ref(null)
+/** Hiển thị tên và màu của bộ lọc đang chọn trên nút mở danh sách trạng thái. */
+const selectedPresence = computed(function getSelectedPresence() {
+  return presenceOptions.find((option) => option.value === presence.value) || presenceOptions[0]
+})
 const departments = ref([])
 const hasUnassigned = ref(false)
 const departmentError = ref('')
@@ -173,6 +207,33 @@ const departmentNotice = ref('')
 const loadingDepartments = ref(false)
 const groupsEnabled = ref(getFeatures().callGroups)
 let departmentRequest
+
+/** Đóng bảng chọn và trả focus về nút trạng thái sau khi chọn hoặc nhấn Escape. */
+function closePresenceOptions(event) {
+  const filter = event.currentTarget.closest('details')
+  if (!filter?.open) return
+  filter.open = false
+  filter.querySelector('summary').focus()
+}
+
+/** Đóng bảng chọn khi focus chuyển hẳn ra ngoài để người dùng thao tác với danh bạ. */
+function closePresenceOptionsOnBlur(event) {
+  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+    event.currentTarget.open = false
+  }
+}
+
+/** Đóng bảng chọn khi người dùng bấm bên ngoài, kể cả ở vùng không nhận focus. */
+function dismissPresenceOptions(event) {
+  const filter = presenceFilter.value
+  if (filter?.open && !filter.contains(event.target)) filter.open = false
+}
+
+/** Lọc Yêu thích tại chỗ và đóng danh sách tùy chọn sau khi chọn trạng thái. */
+function selectPresence(value, event) {
+  presence.value = value
+  closePresenceOptions(event)
+}
 
 /** Cờ gọi nhóm chỉ ảnh hưởng lối vào danh sách nhóm. */
 const tabs = computed(() => (groupsEnabled.value ? directoryTabs : directoryTabs.slice(0, 3)))
@@ -360,6 +421,7 @@ function updateFeatures(event) {
 
 /** Theo dõi mở lại tab, kết nối lại và thay đổi cài đặt. */
 function listenForPresenceRefresh() {
+  document.addEventListener('pointerdown', dismissPresenceOptions)
   window.addEventListener('smartcall-directory-reconnect', syncPresence)
   window.addEventListener('focus', syncPresence)
   document.addEventListener('visibilitychange', syncPresence)
@@ -368,6 +430,7 @@ function listenForPresenceRefresh() {
 
 /** Dọn request và listener khi rời panel. */
 function stopPresenceRefresh() {
+  document.removeEventListener('pointerdown', dismissPresenceOptions)
   departmentRequest?.abort()
   window.removeEventListener('smartcall-directory-reconnect', syncPresence)
   window.removeEventListener('focus', syncPresence)
@@ -423,6 +486,9 @@ onUnmounted(stopPresenceRefresh)
   border-color: #60a5fa;
   box-shadow: 0 0 0 3px #dbeafe;
 }
+.directory-search > svg {
+  flex-shrink: 0;
+}
 .directory-search input {
   width: 100%;
   min-width: 0;
@@ -444,7 +510,8 @@ onUnmounted(stopPresenceRefresh)
   background: #f8fafc;
 }
 .directory-panel button,
-.directory-controls select {
+.directory-controls select,
+.directory-presence-filter summary {
   min-height: 34px;
   padding: 6px 10px;
   border: 1px solid var(--directory-line);
@@ -455,7 +522,8 @@ onUnmounted(stopPresenceRefresh)
   font-size: 0.8rem;
   font-weight: 600;
 }
-.directory-panel button {
+.directory-panel button,
+.directory-presence-filter summary {
   cursor: pointer;
 }
 .directory-panel button:hover:not(:disabled) {
@@ -464,6 +532,7 @@ onUnmounted(stopPresenceRefresh)
 }
 .directory-panel button:focus-visible,
 .directory-controls select:focus-visible,
+.directory-presence-filter summary:focus-visible,
 .directory-link:focus-visible {
   outline: 2px solid #327fdb;
   outline-offset: 2px;
@@ -486,23 +555,93 @@ onUnmounted(stopPresenceRefresh)
   padding: 8px 16px;
   font-size: 0.85rem;
 }
-.directory-controls label {
+.directory-department-picker {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   max-width: 100%;
   color: var(--directory-muted);
 }
-.directory-controls select {
+.directory-department-picker select {
+  min-width: 0;
   max-width: min(280px, 55vw);
 }
 .directory-filters {
   border-bottom: 1px solid var(--directory-line);
 }
 .directory-panel .directory-refresh {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 38px;
+  width: 38px;
   min-height: 38px;
-  white-space: nowrap;
+  padding: 0;
+  border-radius: 50%;
+  color: inherit;
+  font-size: 1rem;
+  line-height: 1;
+}
+.directory-filter-label {
+  color: var(--directory-muted);
+}
+.directory-presence-filter {
+  position: relative;
+}
+.directory-presence-filter summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+}
+.directory-presence-filter summary::-webkit-details-marker {
+  display: none;
+}
+.directory-presence-filter summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 3px 4px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.directory-presence-options {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 4px);
+  inset-inline-start: 0;
+  display: grid;
+  min-width: max-content;
+  padding: 4px;
+  border: 1px solid var(--directory-line);
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 6px 16px rgb(15 23 42 / 14%);
+}
+.directory-presence-options button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-color: transparent;
+  text-align: start;
+}
+.directory-presence-options button[aria-pressed='true'] {
+  background: #eaf3ff;
   color: var(--directory-blue);
+}
+.directory-presence-dot {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.directory-presence-dot.is-all {
+  border: 1px solid #94a3b8;
+  background: #fff;
+}
+.directory-presence-dot.is-online {
+  background: #22c55e;
 }
 .directory-panel .directory-link,
 .directory-link {

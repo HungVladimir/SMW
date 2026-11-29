@@ -134,6 +134,10 @@
       <circle cx="10.8" cy="10.8" r="6.3" />
       <path d="m16 16 4 4" />
     </template>
+    <template v-else-if="name === 'refresh-arrow'">
+      <path d="M20 12a8 8 0 1 0-2.34 5.66" />
+      <path d="M20 7v5h-5" />
+    </template>
     <template v-else-if="name === 'people'">
       <circle cx="12" cy="8" r="3.3" />
       <path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
@@ -238,6 +242,7 @@ const svgIcons = {
   close: compactOutline,
   check: compactOutline,
   'search-outline': compactOutline,
+  'refresh-arrow': compactOutline,
   people: compactOutline,
   star: compactOutline,
   office: compactOutline,
