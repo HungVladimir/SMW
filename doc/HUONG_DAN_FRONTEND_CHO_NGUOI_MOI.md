@@ -300,6 +300,8 @@ Bản vá đã thêm SdkAuthenticationGate để chặn đăng nhập mới khi 
 
 ## 6 Danh bạ presence tìm kiếm và yêu thích
 
+Bấm vào avatar đã tải để xem ảnh lớn. `UserAvatar` mở hộp thoại và mới yêu cầu biến thể `xl`. Nếu biến thể đó thiếu, component thử `lg` rồi dùng ảnh thu nhỏ. Phím Escape, nút đóng và bấm ngoài hộp thoại đều đóng ảnh.
+
 **Đường đọc UI hiện tại:** CallsView tải danh bạ và xử lý lệnh; ContactsPanel giữ bộ lọc, phòng ban và lựa chọn gọi nhóm; ContactCard hiển thị một người và phát sự kiện. Hai component nhận contacts/current extension/canInvite qua props, không đọc service hoặc token trực tiếp.
 
 ### Cách dùng trên giao diện

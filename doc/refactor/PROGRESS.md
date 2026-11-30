@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Xem ảnh đại diện lớn
+
+30/11/2026. Bấm vào ảnh đã tải trong `UserAvatar` mở hộp thoại xem ảnh lớn. Web chỉ yêu cầu biến thể `xl` khi mở và thử `lg` rồi ảnh thu nhỏ nếu biến thể lớn không tải được. Thao tác trên avatar dừng ở nút xem ảnh để các thẻ danh bạ và hàng chọn thành viên giữ đúng trạng thái.
+
 ## Tìm danh bạ bằng một ô cho Web và App
 
 26/11/2026. Danh bạ Web và bộ chọn nhóm đã lưu gửi term chung, không dùng dropdown kiểu tìm kiếm. Khi xem một bộ phận có thể nhập từ khóa để thu hẹp. Web hiện tối đa 50 kết quả mỗi lượt tìm, ô trống ở tab Tất cả vẫn hiện liên hệ gần đây. Bộ lọc trạng thái của Yêu thích và tìm theo trường cụ thể của modal mời vào cuộc gọi vẫn dùng luồng hiện có. API chung hỗ trợ source mặc định theo quyền Dird, lọc, phân trang và trường department chuẩn hóa. Chính sách đọc Confd vẫn theo token của người dùng.
