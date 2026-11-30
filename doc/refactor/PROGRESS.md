@@ -4,6 +4,16 @@
 
 30/11/2026. Bấm vào ảnh đã tải trong `UserAvatar` mở hộp thoại xem ảnh lớn. Web chỉ yêu cầu biến thể `xl` khi mở và thử `lg` rồi ảnh thu nhỏ nếu biến thể lớn không tải được. Thao tác trên avatar dừng ở nút xem ảnh để các thẻ danh bạ và hàng chọn thành viên giữ đúng trạng thái.
 
+## Đọc danh bạ từ PostgreSQL Wazo
+
+01/12/2026. Lookup máy lẻ giữ UUID nguồn danh bạ và ID Yêu thích đã xác minh của cùng liên hệ trong phiên. Nếu kết quả mới xác định một UUID nguồn khác, Web xác minh lại cặp nguồn và ID trước khi ghi Yêu thích.
+
+30/11/2026. Backend hỗ trợ nguồn PostgreSQL chỉ đọc cho một UUID nguồn Dird nội bộ đã cấu hình, sau khi xác minh token, tenant và quyền đọc nguồn. Tìm kiếm và bộ phận dùng snapshot theo nguồn. Tra UUID dùng truy vấn theo lô. SQL nối trực tiếp theo quy tắc một người một máy lẻ và ghép mã nhân viên từ chỉ mục hiện có. Lọc presence tiếp tục lấy tập liên hệ từ Dird và đọc Chatd. Web để backend chọn nguồn cho tìm kiếm, bộ phận và tra UUID thông thường. Khi bấm sao trên kết quả SQL, Web tra đúng ID Dird trước khi ghi. Cấu hình mặc định là Dird. [Kế hoạch và các bước nghiệm thu](KE_HOACH_DOC_DANH_BA_POSTGRESQL_WAZO.md).
+
+## Mã nhân viên từ Single ID
+
+30/11/2026. SmartCall đọc claim `employeeNumber` khi đăng nhập Single ID và đăng ký vào chỉ mục danh bạ theo tenant và UUID Wazo sau khi cấp phiên Wazo. Web và Android tiếp tục dùng tên `employee_id` trên API. Tìm kiếm dùng chỉ mục SmartCall, với dữ liệu từ Single ID hoặc cột `ID` trong báo cáo import CSV đã đối chiếu. Tenant đã lưu `epId` từ bản cũ cần đăng nhập lại hoặc nạp lại mã đúng cho các UUID tương ứng.
+
 ## Tìm danh bạ bằng một ô cho Web và App
 
 26/11/2026. Danh bạ Web và bộ chọn nhóm đã lưu gửi term chung, không dùng dropdown kiểu tìm kiếm. Khi xem một bộ phận có thể nhập từ khóa để thu hẹp. Web hiện tối đa 50 kết quả mỗi lượt tìm, ô trống ở tab Tất cả vẫn hiện liên hệ gần đây. Bộ lọc trạng thái của Yêu thích và tìm theo trường cụ thể của modal mời vào cuộc gọi vẫn dùng luồng hiện có. API chung hỗ trợ source mặc định theo quyền Dird, lọc, phân trang và trường department chuẩn hóa. Chính sách đọc Confd vẫn theo token của người dùng.

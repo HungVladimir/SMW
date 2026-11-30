@@ -2,7 +2,7 @@
 
 Cập nhật 26/11/2026. Luồng hiện hành dùng DirectoryPanel ở màn gọi và CallGroupsView cho nhóm cá nhân. Màn Messages, ChatService cùng những mục liên quan bên dưới mô tả phiên bản cũ. [Luồng mới và cách kiểm thử](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
 
-Danh bạ và bộ chọn thành viên đọc kết quả Wazo Dird qua FastAPI theo điều kiện tìm kiếm. Khi thiếu quyền bổ sung bộ phận từ Confd, giao diện vẫn có thể hiển thị tên và số đã đọc được từ Dird. Yêu thích đọc danh sách riêng và bổ sung số thiếu bằng UUID hoặc ID trong đúng nguồn. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
+Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
 
 Cập nhật: 20/11/2026. Áp dụng cho D:/Project/Smart_Call_Web_Refactor, nhánh codex/refactor-architecture.
 
@@ -301,6 +301,8 @@ Bản vá đã thêm SdkAuthenticationGate để chặn đăng nhập mới khi 
 ## 6 Danh bạ presence tìm kiếm và yêu thích
 
 Bấm vào avatar đã tải để xem ảnh lớn. `UserAvatar` mở hộp thoại và mới yêu cầu biến thể `xl`. Nếu biến thể đó thiếu, component thử `lg` rồi dùng ảnh thu nhỏ. Phím Escape, nút đóng và bấm ngoài hộp thoại đều đóng ảnh.
+
+`ContactService.listPublishedContacts()`, `listDepartments()` và tra UUID thông thường để backend chọn cùng một nguồn. Khi bấm sao trên liên hệ trả từ PostgreSQL, ContactService đọc đúng nguồn Dird theo UUID người dùng để lấy ID bản ghi trước khi gửi yêu cầu ghi. Nếu tra không ra bản ghi xác định được, Web báo lỗi và giữ trạng thái Yêu thích hiện tại. Bước kiểm tra máy lẻ và presence trước khi gọi vẫn do Dird và Chatd xử lý.
 
 **Đường đọc UI hiện tại:** CallsView tải danh bạ và xử lý lệnh; ContactsPanel giữ bộ lọc, phòng ban và lựa chọn gọi nhóm; ContactCard hiển thị một người và phát sự kiện. Hai component nhận contacts/current extension/canInvite qua props, không đọc service hoặc token trực tiếp.
 

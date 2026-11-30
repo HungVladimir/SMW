@@ -12,7 +12,7 @@ Cập nhật ngày 26/11/2026. Pull nhánh refactor, khởi động lại FastAP
 4. Mở Gọi nhóm từ danh bạ. Danh sách nhóm xuất hiện ngay. Bấm Tạo nhóm mới mở bộ chọn, thử tìm và chọn đồng nghiệp từ nhiều lượt tìm. Lưu nhóm, mở lại, gọi và kiểm tra danh sách bỏ qua khi có người ngoại tuyến. Nếu chỉ còn một người thì xác nhận trước khi gọi riêng.
 5. Trong Network, kiểm tra không có nút hay lượt lật trang ở Web. Backend vẫn đọc nguồn Wazo theo lô trong phạm vi quyền token. Đo riêng thời gian dựng snapshot và các lượt dùng lại cache khi thử dữ liệu công ty.
 
-Mã nhân viên ưu tiên trường `employee_id` hoặc `epId`. Backend có thể bổ sung ID từ lúc người đó đăng nhập Single ID hoặc từ báo cáo import CSV đã xác nhận UUID bằng `.\backend\.venv\Scripts\python.exe -X utf8 backend/seed_wazo_test_users.py --index-report <CSV_KET_QUA>`.
+API dùng trường `employee_id` cho mã nhân viên. Backend lấy `employeeNumber` khi người dùng đăng nhập Single ID và hoàn tất cấp phiên Wazo, hoặc nạp mã từ cột `ID` chứa mã nhân viên trong CSV thông qua báo cáo import đã xác nhận UUID bằng `.\backend\.venv\Scripts\python.exe -X utf8 backend/seed_wazo_test_users.py --index-report <CSV_KET_QUA>`.
 
 ## Kế hoạch lịch sử dùng phân trang
 

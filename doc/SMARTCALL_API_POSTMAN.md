@@ -1,11 +1,11 @@
 # Tài liệu API SmartCall & Hướng dẫn Test chi tiết trên Postman
 
-Tài liệu đối chiếu trực tiếp mã nguồn nhánh `codex/refactor-architecture` (mốc `16be8c5` kèm các cổng mở `/api/wrapper`, `/api/register`, `/api/directory`, `/api/call-groups`, `/api/avatar`).
+Tài liệu đối chiếu trực tiếp mã nguồn nhánh `codex/refactor-architecture` (bao gồm các cổng mở `/api/wrapper`, `/api/register`, `/api/directory`, `/api/call-groups`, `/api/avatar`, chuẩn hóa `employeeNumber` và lớp đọc danh bạ chỉ đọc từ PostgreSQL Wazo).
 
-Tài liệu được tách rạch ròi theo **3 phần chính** để người mới đọc có thể hiểu ngay và mở Postman test theo từng bước:
+Tài liệu được tách rạch ròi theo **5 phần chính** để người mới đọc có thể hiểu ngay và mở Postman test theo từng bước:
 1. **Phần 0 — Chuẩn bị Postman & Cách lấy từng biến đầu vào từ số 0**
 2. **Phần 1 — Các API có sẵn của tổng đài Wazo** đang được Web và Backend gọi (chia theo nghiệp vụ & Method `GET / POST / PUT / DELETE / HEAD / WSS`)
-3. **Phần 2 — Các API SmartCall tự viết & Public cho App / Web** (nhấn mạnh chi tiết các Method hỗ trợ, cách gọi từ Web/App/Postman, **toàn bộ quy tắc Validate đang chặn**, và **nếu bỏ hết Validate thì sẽ gọi được những gì**)
+3. **Phần 2 — Các API SmartCall tự viết & Public cho App / Web** (bao gồm **Mục 2.10** chi tiết về các phương thức PostgreSQL Wazo cho danh bạ, cách App/Web/Postman gọi, giải thích từng biến, **toàn bộ quy tắc Validate đang chặn**, và **nếu bỏ hết Validate thì sẽ gọi được những gì**)
 4. **Phần 3 — API nội bộ luồng trình duyệt Single ID (OIDC)** và **Phần 4 — Trình tự test liên hoàn trên Postman**
 
 Tài liệu tham khảo thêm:
@@ -19,7 +19,7 @@ Tài liệu tham khảo thêm:
 
 | Nhóm URL gốc | Biến Postman | Đường đi của request | Khi nào dùng |
 | --- | --- | --- | --- |
-| **Backend SmartCall (FastAPI mới thêm)** | `{{smartcall_origin}}` (qua Vite proxy `http://localhost:8800`) hoặc `{{backend_base}}` (trực tiếp `http://127.0.0.1:8801`) | Postman / App / Web → FastAPI SmartCall (có thể gọi tiếp Wazo hoặc đọc SQLite/Redis/máy chủ ảnh) | Test toàn bộ **API public cho App/Web** (Phần 2) và **Single ID SSO** (Phần 3). |
+| **Backend SmartCall (FastAPI mới thêm)** | `{{smartcall_origin}}` (qua Vite proxy `http://localhost:8800`) hoặc `{{backend_base}}` (trực tiếp `http://127.0.0.1:8801`) | Postman / App / Web → FastAPI SmartCall (có thể gọi tiếp Wazo hoặc đọc SQLite/Redis/PostgreSQL Wazo chỉ đọc/máy chủ ảnh) | Test toàn bộ **API public cho App/Web** (Phần 2), **chế độ đọc danh bạ PostgreSQL** (Mục 2.10) và **Single ID SSO** (Phần 3). |
 | **Tổng đài Wazo gốc** | `{{wazo_base}}` (`https://<wazo-host>:9443`) và `{{wazo_ws}}` (`wss://<wazo-host>:9443`) | Postman / Web (`fetch`, `@wazo/sdk`) → thẳng Wazo server | Test trực tiếp các **API Wazo có sẵn** như Auth, DND, Dird, Chatd, Calld, CDR, WebSocket (Phần 1). |
 
 ---
@@ -46,7 +46,7 @@ Vào **Postman → Environments → Create Environment** (hoặc import file [Sm
 | `user_uuid` | UUID của chính user đang test | Lấy từ trường `user_uuid` trong kết quả `/api/register`, hoặc `data.metadata.pbx_user_uuid` khi login Wazo Auth. | Dùng cho các URL có `users/{{user_uuid}}` (sessions, tokens, password, presences). |
 | `test_email` | `postman.test01@samsung.com` | Email thử nghiệm hợp lệ theo domain `SMARTCALL_ALLOWED_EMAIL_DOMAINS` (mặc định `samsung.com`). | Test `/api/register/check-email` và `/api/register`. |
 | `test_department` | `AI Transformation Part(SDV)` | Chuỗi tên bộ phận bất kỳ để test ghi `description`. | Body của `/api/register` hoặc `PUT` user qua `/api/wrapper`. |
-| `source_uuid`, `source_name` | UUID nguồn Dird (ví dụ `wazo_user`) | Gọi `GET {{wazo_base}}/api/dird/0.1/directories/default/sources?backend=wazo` (với `X-Auth-Token: {{wazo_user_token}}`) → copy `items[0].uuid` và `items[0].name`. | Tham số `source={{source_uuid}}` cho `/api/directory/*` và `favorites/{{source_name}}/...`. |
+| `source_uuid`, `source_name` | UUID nguồn Dird (ví dụ `wazo_user`) | Gọi `GET {{wazo_base}}/api/dird/0.1/directories/default/sources?backend=wazo` (với `X-Auth-Token: {{wazo_user_token}}`) → copy `items[0].uuid` và `items[0].name`. Khi bật PostgreSQL danh bạ, `{{source_uuid}}` này cũng dùng cho biến backend `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID`. | Tham số `source={{source_uuid}}` (tùy chọn với tra UUID/tìm kiếm mặc định, bắt buộc với `entry_ids`) và `favorites/{{source_name}}/...`. |
 | `target_user_uuid`, `member_a`, `member_b` | UUID đồng nghiệp trong tenant | Gọi `GET {{backend_base}}/api/directory/contacts?term=a` (hoặc `POST {{backend_base}}/api/wrapper` gọi `GET /api/confd/1.1/users`) → copy `items[].uuid` (lấy 2 UUID khác mình và khác nhau cho `member_a`, `member_b`). | Tạo/sửa nhóm gọi (`/api/call-groups`), lọc `/api/directory/members`, xem chi tiết user qua Wrapper. |
 | `group_id` | UUID nhóm gọi vừa lưu | Gọi `POST {{backend_base}}/api/call-groups` (hoặc `GET /api/call-groups`) → copy `id`. | Sửa (`PUT`) hoặc xóa (`DELETE`) nhóm gọi cá nhân. |
 | `endpoint_uuid`, `line_id` | UUID SIP endpoint & ID line | Gọi `GET {{wazo_base}}/api/confd/1.1/users/{{user_uuid}}` (lấy `lines[0].id` cho `line_id`) hoặc `.../lines/main/associated/endpoints/sip?view=merged` (lấy `uuid` cho `endpoint_uuid`). | Kiểm tra và sửa tên SIP endpoint (Mục 1.3). |
@@ -405,27 +405,31 @@ Tất cả endpoint dưới đây do Backend FastAPI trong thư mục `backend/`
 
 ---
 
-### 2.7. `/api/directory/*` — Danh bạ, Bộ phận & Tra cứu thành viên ([backend/directory.py](../backend/directory.py))
+### 2.7. `/api/directory/*` — Danh bạ, Bộ phận & Tra cứu thành viên ([backend/directory.py](../backend/directory.py), [backend/wazo_directory_db.py](../backend/wazo_directory_db.py))
+
+`field=employee_id` tìm mã `employeeNumber` của nhân viên. Backend lập chỉ mục theo UUID Wazo (`directory_employee_ids`) sau khi đăng nhập Single ID thành công hoặc khi nạp báo cáo import CSV có cột `ID` chứa mã nhân viên. Giữ mã ở dạng chuỗi để bảo toàn số 0 đầu. Chi tiết về lớp đọc PostgreSQL Wazo, biến cấu hình và ví dụ từng client xem tại **[Mục 2.10](#210-cơ-chế--các-phương-thức-postgresql-wazo-cho-danh-bạ-backendwazo_directory_dbpy)**.
 
 #### A. Các Method hỗ trợ, Cách lấy biến & Ví dụ Postman / Web / App
 
 Tất cả 3 endpoint đều chỉ hỗ trợ **`GET`**, dùng `X-Auth-Token: {{wazo_user_token}}` (không cần `X-SmartCall-Test-Key`, không cần `Origin`).
 
+Backend tự chọn nguồn mặc định. Để thử PostgreSQL, đặt `SMARTCALL_DIRECTORY_SOURCE=postgres` và `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` bằng UUID nguồn Dird nội bộ đã đối chiếu với tenant. Nguồn được cấp quyền khác, mục Yêu thích theo `entry_ids` và lọc `presence` (khi không có `field`) vẫn dùng Dird. PostgreSQL gián đoạn trả `503` trên lượt cần truy vấn DB. Một tenant rỗng trả `200` cùng `items: []`. Đổi về `dird` và khởi động lại backend để thử đường quay về.
+
 | Method & URL | Chức năng & Cách lấy giá trị truyền vào | Params & Ví dụ Postman | Response mẫu |
 | --- | --- | --- | --- |
-| `GET {{backend_base}}/api/directory/contacts` *(Chế độ 1: Tìm theo `field` có phạm vi)* | Tìm theo tên, máy lẻ, mã nhân viên, email hoặc lấy trọn 1 bộ phận.<br>• `source` (tùy chọn): UUID nguồn Dird (lấy ở Bước 3 Phần 0, nếu bỏ trống backend tự lấy nguồn đầu tiên user có quyền).<br>• Web gọi ở `ContactService.listPublishedContacts()`. | **Params:**<br>• Theo tên: `?source={{source_uuid}}&field=name&term=Test`<br>• Theo máy lẻ (phải đủ 4 hoặc 5 số): `?field=extension&term=1001`<br>• Theo mã NV: `?field=employee_id&term=000007`<br>• Theo email: `?field=email&term=postman.test01`<br>• Theo bộ phận: `?field=department&department={{test_department}}` *(hoặc `department=__unassigned__` để xem người chưa có bộ phận)*<br>• Bổ sung `&refresh=true` khi cần ép làm mới snapshot. | **Response `200 OK`:**<br>```json<br>{"items": [{"uuid": "...", "name": "Test User", "number": "1001", "email": "...", "employee_id": "...", "department": "...", "department_state": "confirmed"}], "limited": false, "notice": "", "fetched_at": "...", "refresh_state": "cached"}<br>``` |
-| `GET {{backend_base}}/api/directory/contacts` *(Chế độ 2: Duyệt phân trang không truyền `field`)* | Duyệt từng trang danh bạ kèm bộ lọc trạng thái `online` / `offline` (hiện App hoặc tab duyệt trang có thể dùng). | **Params:** `?term=test&department=&presence=online&offset=0&limit=30`<br>*(Bỏ `presence` nếu không cần lọc online/offline; `limit` từ `1..50`)*. | **Response `200 OK`:**<br>`{"items": [...], "total": 120, "offset": 0, "notice": "", "fetched_at": "...", "refresh_state": "cached"}` |
-| `GET {{backend_base}}/api/directory/departments` | Lấy danh sách tên toàn bộ bộ phận đã chuẩn hóa & sắp xếp A–Z từ nguồn danh bạ user có quyền.<br>• Web gọi ở `ContactService.listDepartments()`. | **Params:** `?source={{source_uuid}}` *(tùy chọn, thêm `&refresh=true` nếu ép làm mới)*. | **Response `200 OK`:**<br>`{"items": ["AI Transformation Part(SDV)", "..."], "notice": "", "has_unassigned": false, "fetched_at": "...", "refresh_state": "cached"}` |
-| `GET {{backend_base}}/api/directory/members` | Phân giải danh sách UUID / `entry_ids` thành hồ sơ danh bạ mới nhất (kể cả khi nằm ở trang khác).<br>• `ids`: UUID đồng nghiệp (lấy từ danh bạ hoặc `/api/call-groups`).<br>• Web gọi ở `ContactService.getSavedGroupMembers()` & `HistoryView.hydrateHistoryDepartments()`. | **Params (bắt buộc `source`):**<br>`?source={{source_uuid}}&ids={{member_a}}&ids={{member_b}}`<br>*(Hoặc dùng `entry_ids=...` cho mục yêu thích chưa có UUID)*. | **Response `200 OK`:**<br>`{"items": [{"uuid": "{{member_a}}", "name": "...", "number": "1002", "email": "...", "department": "..."}]}` |
+| `GET {{backend_base}}/api/directory/contacts` *(Chế độ 1: Tìm theo `field` có phạm vi)* | Tìm theo tên, máy lẻ, mã nhân viên, email hoặc lấy trọn 1 bộ phận.<br>• `source` (tùy chọn): UUID nguồn Dird (lấy ở Bước 3 Phần 0, nếu bỏ trống backend chọn nguồn mặc định).<br>• Web gọi ở `ContactService.listPublishedContacts()` (bỏ `source`). | **Params:**<br>• Theo tên: `?field=name&term=Test`<br>• Theo máy lẻ (phải đủ 4 hoặc 5 số): `?field=extension&term=1001`<br>• Theo mã NV: `?field=employee_id&term=000007`<br>• Theo email: `?field=email&term=postman.test01`<br>• Theo bộ phận: `?field=department&department={{test_department}}` *(hoặc `department=__unassigned__` để xem người chưa có bộ phận)*<br>• Bổ sung `&refresh=true` khi cần ép làm mới snapshot. | **Response `200 OK`:**<br>```json<br>{"items": [{"id": "...", "uuid": "...", "name": "Test User", "number": "1001", "email": "...", "employee_id": "000007", "description": "...", "department": "...", "department_state": "confirmed", "source": "wazo_user", "directory_source_uuid": "<source_uuid>"}], "limited": false, "notice": "", "fetched_at": "...", "refresh_state": "cached"}<br>``` *(Trường `directory_source_uuid` chỉ có trên thẻ đọc từ PostgreSQL).* |
+| `GET {{backend_base}}/api/directory/contacts` *(Chế độ 2: Duyệt phân trang không truyền `field`)* | Duyệt từng trang danh bạ kèm bộ lọc trạng thái `online` / `offline` (hiện App hoặc tab duyệt trang có thể dùng).<br>• Lưu ý: khi truyền `presence=online\|offline` (không `field`), backend giữ luồng **Dird + Chatd** kể cả khi bật PostgreSQL. | **Params:** `?term=test&department=&presence=online&offset=0&limit=30`<br>*(Bỏ `presence` nếu không cần lọc online/offline; `limit` từ `1..50`)*. | **Response `200 OK`:**<br>`{"items": [...], "total": 120, "offset": 0, "notice": "", "fetched_at": "...", "refresh_state": "cached"}` |
+| `GET {{backend_base}}/api/directory/departments` | Lấy danh sách tên toàn bộ bộ phận đã chuẩn hóa & sắp xếp A–Z từ nguồn danh bạ user có quyền (gộp bộ phận chỉ khác hoa/thường như `A part` và `A Part`).<br>• Web gọi ở `ContactService.listDepartments()` (bỏ `source`). | **Params:** bỏ trống *(hoặc `?source={{source_uuid}}`, thêm `&refresh=true` nếu ép làm mới)*. | **Response `200 OK`:**<br>`{"items": ["A part", "AI Transformation Part(SDV)", "..."], "notice": "", "has_unassigned": false, "fetched_at": "...", "refresh_state": "cached"}` |
+| `GET {{backend_base}}/api/directory/members` | Phân giải danh sách UUID / `entry_ids` thành hồ sơ danh bạ mới nhất (kể cả khi nằm ở trang khác).<br>• `ids`: UUID đồng nghiệp (lấy từ danh bạ hoặc `/api/call-groups`), **bỏ `source` được** ở cả `dird` và `postgres`.<br>• `entry_ids`: ID mục Yêu thích trên nguồn Dird (**bắt buộc kèm `source`**).<br>• Web gọi ở `ContactService.getSavedGroupMembers()`, `hydrateContactsByUuid()`, `loadFavoriteNumbers()` & `HistoryView.hydrateHistoryDepartments()`. | **Params:**<br>`?ids={{member_a}}&ids={{member_b}}`<br>`?source={{source_uuid}}&entry_ids={{entry_id}}` cho mục Yêu thích theo nguồn. | **Response `200 OK`:**<br>`{"items": [{"id": "...", "uuid": "{{member_a}}", "name": "...", "number": "1002", "email": "...", "employee_id": "...", "department": "...", "source": "wazo_user", "directory_source_uuid": "<source_uuid>"}]}` |
 
 #### B. Validate & Method bị cấm hiện tại
 - **Method bị cấm:** Chỉ hỗ trợ `GET`. `POST / PUT / DELETE / PATCH` → `405 Method Not Allowed`.
 - **Các validate đang bật:**
   1. `X-Auth-Token` bắt buộc phải là UUID hợp lệ và còn hiệu lực với Wazo Auth (`401`), đồng thời phải thuộc đúng `SMARTCALL_WAZO_TENANT_UUID` (`403`) và nguồn Dird user có quyền (`403`).
   2. `/contacts`: `field` chỉ nhận `name|extension|employee_id|email|department`; `presence` chỉ nhận `online|offline`; `limit` từ `1..50`; `offset` từ `0..10000`; `term` & `department` tối đa `160` ký tự.
-  3. Tìm theo `field`: `extension` bắt buộc dài `4` hoặc `5` chữ số ASCII (nhập 1–3 số hoặc chữ trả về `{"items": [], "limited": false}`); `name`/`employee_id`/`email` phải tối thiểu `2` ký tự; tìm kiếm `field != department` bị cắt tối đa `50` mục (`limited: true`).
-  4. Tự động loại bỏ chính user đang gọi (`owner`) khỏi danh sách trả về; chỉ xuất các trường công khai qua `public_contact()`; làm mới tay (`refresh=true`) có thời gian nghỉ `30` giây (`cooldown`); quét nguồn tối đa `10.000` liên hệ (`503`).
-  5. `/members`: `source` bắt buộc kiểu `UUID`; `ids` và `entry_ids` mỗi mảng tối đa `100` phần tử (`> 100` trả `422`), chỉ trả về các UUID thực sự nằm trong nguồn user có quyền.
+  3. Tìm theo `field`: `extension` bắt buộc dài `4` hoặc `5` chữ số ASCII (nhập 1–3 số hoặc chữ trả về `{"items": [], "limited": false}` sau khi kiểm tra quyền nguồn); `name`/`employee_id`/`email` phải tối thiểu `2` ký tự; tìm kiếm `field != department` bị cắt tối đa `50` mục (`limited: true`), riêng `field=department` trả cả bộ phận không trần `50`.
+  4. Tự động loại bỏ chính user đang gọi (`owner`) khỏi danh sách trả về; chỉ xuất các trường công khai qua `public_contact()`; làm mới tay (`refresh=true`) có thời gian nghỉ `30` giây (`cooldown`); luồng Dird quét nguồn tối đa `10.000` liên hệ (`503`).
+  5. `/members`: `source` kiểu `UUID`, bắt buộc khi có `entry_ids` (thiếu trả `422`) và có thể bỏ khi chỉ gửi `ids`; `ids` và `entry_ids` mỗi mảng tối đa `100` phần tử (`> 100` trả `422`), chỉ trả về các UUID thực sự nằm trong nguồn/tenant user có quyền. Khi bật PostgreSQL và DB gián đoạn/timeout, các lượt cần SQL trả `503` (không dùng cache cũ làm fallback).
 
 #### C. Nếu BỎ HẾT Validate trên `/api/directory/*` thì gọi được những gì?
 1. **Nếu bỏ `actor(X-Auth-Token)`:** Người ngoài không cần đăng nhập cũng tải được toàn bộ danh bạ công ty (họ tên, email, mã nhân viên, số máy lẻ nội bộ, phòng ban) và đọc được trạng thái đang online hay bận của từng nhân viên.
@@ -497,9 +501,9 @@ Mục này tổng hợp trọn bộ những gì bên App cần cấu hình và t
 | `api/register` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ firstname, lastname, email, username?, department?, password?, client_id }` | Nếu `check-email` trả `exists = false` → nhập thêm `firstname`, `lastname` (bắt buộc) và `department` rồi gọi `/register`. Nếu `exists = true` → chỉ cần gửi `{ email, client_id }` vẫn trả lại `token` và cập nhật `department` nếu có gửi. |
 | `api/wrapper/contexts` | `GET` | Header `X-SmartCall-Test-Key`; Query `limit` (`1..50`), `offset` (`0..10000`) | Dùng lúc App cần xem danh sách context trên tổng đài. |
 | `api/wrapper` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ method, path, query?, body? }` | Truyền `method` (`GET`/`POST`/`PUT`/`DELETE`/`PATCH`), `path` bắt đầu bằng 1 trong 5 prefix Wazo được mở (`/api/confd/1.1/`, `/api/dird/0.1/`, `/api/chatd/1.0/`, `/api/calld/1.0/`, `/api/call-logd/1.0/`). Tham số query tách riêng vào object `query` (không nối `?` vào `path`). |
-| `api/directory/contacts` | `GET` | Header `X-Auth-Token`; Query `field`, `term`, `department`, `presence`, `source`, `offset`, `limit`, `refresh` | Dùng để tìm theo `field=name\|extension\|employee_id\|email\|department` hoặc duyệt phân trang (bỏ `field`). Lưu ý `field=extension` phải đủ 4 hoặc 5 số; `name`/`email`/`employee_id` tối thiểu 2 ký tự; `source` bỏ trống được (backend tự chọn nguồn đầu tiên user có quyền). |
-| `api/directory/departments` | `GET` | Header `X-Auth-Token`; Query tùy chọn `source`, `refresh` | Đổ vào danh sách lọc bộ phận trên màn Danh bạ của App. |
-| `api/directory/members` | `GET` | Header `X-Auth-Token`; Query bắt buộc `source` + lặp key `ids` (`?source=...&ids=u1&ids=u2`) hoặc `entry_ids` | Dùng khi mở chi tiết 1 nhóm đã lưu để lấy tên/số máy lẻ/email mới nhất từ danh sách UUID `members` của nhóm. |
+| `api/directory/contacts` | `GET` | Header `X-Auth-Token`; Query `field`, `term`, `department`, `presence`, `source`, `offset`, `limit`, `refresh` | Dùng để tìm theo `field=name\|extension\|employee_id\|email\|department` hoặc duyệt phân trang (bỏ `field`). Lưu ý `field=extension` phải đủ 4 hoặc 5 số; `name`/`email`/`employee_id` tối thiểu 2 ký tự; khuyến nghị truyền `source = null` để backend tự chọn nguồn mặc định (`postgres` hoặc `dird`). |
+| `api/directory/departments` | `GET` | Header `X-Auth-Token`; Query tùy chọn `source`, `refresh` | Đổ vào danh sách lọc bộ phận trên màn Danh bạ của App (`source` nên để `null`). Nếu `has_unassigned = true`, hiển thị thêm mục `"Chưa có bộ phận"` và lọc bằng `department="__unassigned__"`. |
+| `api/directory/members` | `GET` | Header `X-Auth-Token`; Query lặp `ids` (`?ids=u1&ids=u2`). Chỉ gửi `source` khi tra theo `entry_ids` | Dùng khi mở chi tiết 1 nhóm đã lưu hoặc bổ sung thông tin theo UUID (`source` có thể truyền `null` khi chỉ gửi `ids`, giúp bỏ qua bước hỏi `/sources` trước khi vào màn nhóm). |
 | `api/call-groups` | `GET`, `POST` | Header `X-Auth-Token`; `POST` thêm Body `{ name, members }` | `members` là `List<String>` chứa **từ 2 đến 100 UUID đồng nghiệp khác nhau** (lấy từ `/api/directory/contacts`, khác chính mình). Không cần truyền `owner` vì server đọc từ `X-Auth-Token`. |
 | `api/call-groups/{group}` | `PUT`, `DELETE` | Header `X-Auth-Token`; Path `group` (UUID nhóm); `PUT` thêm Body `{ name, members }` | `group` lấy từ `id` trong `GET` hoặc `POST api/call-groups`. |
 | `api/avatar` | `GET` | Query `id` (email hoặc phần trước `@`), `size` (`sm\|md\|lg\|xl\|org`) | Nạp trực tiếp URL `<BASE_URL>api/avatar?id=${email}&size=md` vào thư viện ảnh Glide / Coil. |
@@ -620,15 +624,20 @@ public class RegisterResponse {
 }
 
 public class DirectoryContactItem {
+    public String id;
     public String uuid;
     public String name;
     public String number;
     public String email;
     @SerializedName("employee_id")
     public String employeeId;
+    public String description;
     public String department;
     @SerializedName("department_state")
     public String departmentState;
+    public String source;
+    @SerializedName("directory_source_uuid")
+    public String directorySourceUuid; // Khác rỗng khi dữ liệu đến từ PostgreSQL Wazo
 }
 
 public class DirectoryContactsResponse {
@@ -745,7 +754,7 @@ public interface SmartCallApiService {
     @GET("api/directory/members")
     Call<DirectoryContactsResponse> getMembersByIds(
         @Header("X-Auth-Token") String wazoToken,
-        @Query("source") String sourceUuid,
+        @Query("source") String sourceUuid, // Truyền null khi chỉ gửi ids; bắt buộc khi có entry_ids
         @Query("ids") List<String> memberUuids // Retrofit tự chuyển thành ?ids=a&ids=b
     );
 
@@ -819,6 +828,13 @@ if (searchRes.isSuccessful() && searchRes.body() != null && searchRes.body().ite
         wazoToken,
         new CallGroupRequest("Nhom Truc Ca", memberIds)
     ).execute();
+
+    // 3b) Tra lại hồ sơ mới nhất của nhóm bằng danh sách UUID (bỏ source = null được ở cả chế độ dird/postgres)
+    Response<DirectoryContactsResponse> membersRes = api.getMembersByIds(
+        wazoToken, null, memberIds
+    ).execute();
+} else if (searchRes.code() == 503) {
+    // PostgreSQL danh bạ tạm gián đoạn -> báo thử lại sau (tránh hiểu nhầm là danh bạ trống)
 }
 
 // 4) Tải ảnh đại diện bằng Glide không cần token
@@ -836,7 +852,7 @@ Response<JsonElement> userDetail = api.callWrapper(
 
 #### 2.9.4. Cách App đọc 3 định dạng JSON lỗi trả về từ Backend
 
-Khi HTTP status >= 400 (`401`, `403`, `404`, `409`, `422`, `502`), FastAPI có thể trả một trong 3 kiểu JSON dưới đây, bên App nên viết một hàm parser chung đọc `detail`:
+Khi HTTP status >= 400 (`401`, `403`, `404`, `409`, `422`, `502`, `503`), FastAPI có thể trả một trong 3 kiểu JSON dưới đây, bên App nên viết một hàm parser chung đọc `detail`:
 1. **Dạng object `{code, message}`** *(từ `/api/wrapper`, `/api/register*`, `/api/auth/*`)*:
    ```json
    { "detail": { "code": "EMAIL_NOT_ALLOWED", "message": "Email không thuộc phạm vi được cấp tài khoản SmartCall." } }
@@ -855,11 +871,256 @@ Khi HTTP status >= 400 (`401`, `403`, `404`, `409`, `422`, `502`), FastAPI có t
 
 ---
 
+### 2.10. Cơ chế & Các phương thức PostgreSQL Wazo cho Danh bạ ([backend/wazo_directory_db.py](../backend/wazo_directory_db.py))
+
+> **Nguyên tắc kiến trúc quan trọng:** **App Android, trình duyệt Web và Postman KHÔNG BAO GIỜ kết nối thẳng tới cổng PostgreSQL `15432`.** Mọi client vẫn gọi qua **3 API REST quen thuộc** (`GET /api/directory/contacts`, `GET /api/directory/departments`, `GET /api/directory/members`). Chỉ riêng **Backend FastAPI** mới mở pool `asyncpg` chỉ đọc tới database `asterisk` của Wazo để tăng tốc tải danh bạ (tránh quét nhiều trang Dird + lỗi `403` Confd khi lấy trường `description` bộ phận).
+
+```text
+App Android / Web / Postman
+   │  GET /api/directory/contacts | departments | members  (Header: X-Auth-Token)
+   ▼
+FastAPI Backend (directory.py + main.py)
+   ├─ 1) directory.actor(X-Auth-Token) ──▶ Wazo Auth (/api/auth/0.1/token/{token}) -> xác minh tenant_uuid (401/403)
+   ├─ 2) directory.authorize_source()  ──▶ Wazo Dird (/sources + /contacts?limit=1) -> xác minh quyền đọc nguồn (403)
+   └─ 3) Rẽ nhánh theo cấu hình & tham số:
+         ├─ SMARTCALL_DIRECTORY_SOURCE=postgres
+         │  VÀ đúng SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID
+         │  VÀ KHÔNG phải presence=online|offline (khi không field)
+         │  VÀ KHÔNG phải nhánh entry_ids của /members
+         │     └──▶ WazoDirectoryDB (asyncpg READ-ONLY pool -> PostgreSQL Wazo `asterisk`:15432)
+         │          + ghép `employee_id` từ SQLite `directory_employee_ids`
+         │          (Nếu DB lỗi/timeout -> HTTP 503, không dùng cache cũ)
+         └─ Ngược lại (dird | nguồn khác | presence=online/offline | entry_ids)
+               └──▶ Wazo Dird + Confd + Chatd (giữ nguyên luồng REST chuẩn)
+```
+
+#### 2.10.1. Toàn bộ biến cấu hình PostgreSQL & Cách thiết lập ([backend/config.py](../backend/config.py), `backend/.env`)
+
+| Biến môi trường (`backend/.env`) | Kiểu / Mặc định | Giải thích & Cách lấy giá trị | Ràng buộc Validate trong `Settings` |
+| --- | --- | --- | --- |
+| `SMARTCALL_DIRECTORY_SOURCE` | `dird` *(mặc định)* \| `postgres` | Công tắc chuyển nguồn đọc danh bạ nội bộ. Đặt `dird` để dùng REST Dird cũ; đặt `postgres` để bật tầng đọc SQL; cần khởi động lại backend sau khi đổi. | Chuẩn hóa chữ thường; khác `dird`/`postgres` → lỗi startup ngay. |
+| `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` | `""` *(rỗng)* | **Bắt buộc có khi muốn bật PostgreSQL.** Đây là UUID nguồn danh bạ nội bộ `wazo` của cả tenant (không phải UUID của riêng một user). Xem 3 cách lấy cụ thể ngay bên dưới bảng. Nếu để trống, backend **luôn đi qua Dird** dù đang đặt `postgres`. | Phải rỗng hoặc đúng định dạng UUID chuẩn. |
+| `SMARTCALL_WAZO_PG_HOST` | `""` *(vd `107.126.11.126`)* | IP/hostname máy chủ PostgreSQL Wazo. Lấy theo hạ tầng tổng đài đang chạy. | Tự trim khoảng trắng; thiếu khi cần mở pool → `503`. |
+| `SMARTCALL_WAZO_PG_PORT` | `5432` *(mẫu `15432`)* | Cổng TCP PostgreSQL Wazo (mỗi server lab/nội bộ có thể ánh xạ port khác như `15432`). | Số nguyên từ `1` đến `65535`. |
+| `SMARTCALL_WAZO_PG_DB` | `"asterisk"` | Tên database trên PostgreSQL Wazo chứa các bảng `userfeatures`, `user_line`, `linefeatures`, `line_extension`, `extensions`. | Không được rỗng khi mở pool (`503`). |
+| `SMARTCALL_WAZO_PG_USER` | `""` *(vd `wazo_readonly`)* | Tài khoản PostgreSQL **chỉ có quyền `SELECT`** (tối thiểu trên 5 bảng danh bạ, không cấp quyền ghi/xóa). | Không được rỗng khi mở pool (`503`). |
+| `SMARTCALL_WAZO_PG_PASSWORD` | `""` | Mật khẩu tài khoản PostgreSQL. *(Lưu ý: `backend/.env` hiện được Git theo dõi; nếu đẩy lên kho dùng chung cần chuyển mật khẩu sang biến môi trường lúc chạy hoặc kho bí mật trước khi commit)*. | Tuyệt đối không in vào exception hoặc log (`test_validation_rejects_invalid_values_without_leaking_password`). |
+| `SMARTCALL_WAZO_PG_SSLMODE` | `"prefer"` | Chế độ TLS kết nối tới PostgreSQL. Nếu chọn `verify-ca` hoặc `verify-full`, backend dùng thêm `SMARTCALL_TLS_CA_FILE` để kiểm tra chứng chỉ. | Chỉ nhận `disable`, `allow`, `prefer`, `require`, `verify-ca`, `verify-full`. |
+| `SMARTCALL_WAZO_PG_POOL_MIN` | `1` | Số kết nối giữ tối thiểu trong pool cho **mỗi worker FastAPI**. | Số nguyên `>= 0` và `<= pool_max`. |
+| `SMARTCALL_WAZO_PG_POOL_MAX` | `5` | Số kết nối tối đa mỗi worker FastAPI được mở tới PostgreSQL (nếu chạy `N` worker Uvicorn thì tổng kết nối tối đa là `N * pool_max`). | Số nguyên `1..100` và `>= pool_min`. |
+| `SMARTCALL_WAZO_PG_TIMEOUT_SECONDS` | `5.0` | Timeout tối đa (giây) cho bước mở pool, thực thi truy vấn và `statement_timeout` trên PostgreSQL (`timeout * 1000` ms). | Số thực hữu hạn trong `0.5..60.0` giây. |
+
+##### 3 cách lấy `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` cụ thể (lấy của tài khoản nào?)
+
+- **Nguyên tắc:** Giá trị này dùng chung cho **toàn bộ một tenant**, nên **lấy bằng tài khoản nhân viên thường nào thuộc đúng `SMARTCALL_WAZO_TENANT_UUID` cũng ra cùng một UUID nguồn nội bộ**. Nên ưu tiên dùng token của **user thường** thuộc tenant đó (thay vì tài khoản admin ở tenant gốc) để vừa lấy đúng UUID của tenant, vừa xác nhận user thường thật sự đọc được nguồn đó.
+
+1. **Cách 1 — Lấy bằng Postman với token user thường (Khuyên dùng):**
+   - **Bước 1:** Đăng nhập lấy `{{wazo_user_token}}` của 1 tài khoản thường thuộc đúng `SMARTCALL_WAZO_TENANT_UUID` (qua `POST {{backend_base}}/api/register/check-email` hoặc `POST {{wazo_base}}/api/auth/0.1/token`).
+   - **Bước 2:** Gửi `GET {{wazo_base}}/api/dird/0.1/directories/default/sources?backend=wazo` kèm header `X-Auth-Token: {{wazo_user_token}}`.
+   - **Bước 3:** Copy `uuid` của nguồn nội bộ (ví dụ `"name": "wazo_user"`):
+     ```json
+     {
+       "items": [
+         {
+           "uuid": "4f8c1d2e-9a3b-4c5d-8e7f-112233445566",
+           "name": "wazo_user",
+           "backend": "wazo"
+         }
+       ],
+       "total": 1
+     }
+     ```
+     Điền vào `backend/.env`:
+     ```env
+     SMARTCALL_DIRECTORY_SOURCE=postgres
+     SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID=4f8c1d2e-9a3b-4c5d-8e7f-112233445566
+     ```
+   - **Bước 4 (Xác nhận phạm vi toàn tenant trước khi bật):** Dùng chính `{{wazo_user_token}}` đó gọi `GET {{wazo_base}}/api/dird/0.1/backends/wazo/sources/4f8c1d2e-9a3b-4c5d-8e7f-112233445566/contacts?limit=1&offset=0`. Nếu trả `200 OK` và `"total"` khớp tổng số nhân viên của tenant (ví dụ `837` trên `lancompany`), chắc chắn UUID này là nguồn nội bộ toàn tenant.
+
+2. **Cách 2 — Lấy bằng Postman qua cổng `/api/wrapper` (khi chưa tiện đăng nhập user thường):**
+   - Gửi `POST {{backend_base}}/api/wrapper` (kèm `X-SmartCall-Test-Key: {{wrapper_test_key}}`, `Content-Type: application/json`) với body:
+     ```json
+     {
+       "method": "GET",
+       "path": "/api/dird/0.1/backends/wazo/sources"
+     }
+     ```
+   - Wrapper tự gắn `Wazo-Tenant: {{tenant_uuid}}` nên chỉ trả về các nguồn `wazo` thuộc đúng tenant đang cấu hình (`items[].uuid`, `items[].name`).
+
+3. **Cách 3 — Xem thẳng trên PostgreSQL bằng DBeaver:**
+   - Do tài khoản `wazo_readonly` đọc được bảng `dird_source` trong DB `asterisk`, có thể chạy trực tiếp:
+     ```sql
+     SELECT * FROM dird_source LIMIT 50;
+     ```
+   - Đối chiếu dòng khớp `tenant_uuid` đang dùng và `backend = 'wazo'`, rồi lấy cột `uuid`.
+
+> **Lưu ý khi chuyển tenant:** Mỗi tenant trên Wazo (ví dụ chuyển từ `lancompany` sang tenant mới dải `10000–30000`) có một `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` riêng. Khi đổi `SMARTCALL_WAZO_TENANT_UUID`, bắt buộc phải lấy và cập nhật lại `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` tương ứng (nếu giữ UUID của tenant cũ, các API danh bạ sẽ báo `403`).
+
+---
+
+#### 2.10.2. Câu SQL chuẩn & Chi tiết từng phương thức PostgreSQL trong Backend
+
+##### A. Hai câu truy vấn SQL cố định trong `backend/wazo_directory_db.py`
+
+1. **`TENANT_DIRECTORY_SQL`** — Tải toàn bộ danh bạ hoạt động có máy lẻ của đúng một tenant (dùng cho `/api/directory/contacts` & `/api/directory/departments`):
+   ```sql
+   SELECT
+       u.uuid AS user_uuid,
+       u.firstname,
+       u.lastname,
+       u.email,
+       u.description,
+       e.exten
+   FROM userfeatures u
+   JOIN user_line ul ON u.id = ul.user_id
+   JOIN linefeatures l ON ul.line_id = l.id AND l.commented = 0
+   JOIN line_extension le ON l.id = le.line_id
+   JOIN extensions e ON le.extension_id = e.id
+       AND e.commented = 0
+       AND BTRIM(e.exten) <> ''
+   WHERE u.tenant_uuid = $1
+       AND u.commented = 0
+   ORDER BY u.id ASC;
+   ```
+   - **Ý nghĩa từng điều kiện:**
+     - `INNER JOIN` qua 5 bảng theo quy tắc đã chốt **mỗi user có đúng 1 máy lẻ hoạt động**, loại bỏ user chưa có line/số hợp lệ.
+     - `u.tenant_uuid = $1`: bind tham số UUID tenant đã đối chiếu với `X-Auth-Token`, chặn tuyệt đối việc đọc chéo sang tenant khác.
+     - `u.commented = 0`, `l.commented = 0`, `e.commented = 0`, `BTRIM(e.exten) <> ''`: bỏ qua user/line/số máy lẻ đã khóa mềm hoặc rỗng trên Wazo.
+
+2. **`TENANT_MEMBERS_SQL`** — Tra nhanh theo lô `UUID` trong đúng tenant (dùng cho nhánh `ids` của `/api/directory/members`):
+   ```sql
+   SELECT
+       u.uuid AS user_uuid,
+       u.firstname,
+       u.lastname,
+       u.email,
+       u.description,
+       e.exten
+   FROM userfeatures u
+   JOIN user_line ul ON u.id = ul.user_id
+   JOIN linefeatures l ON ul.line_id = l.id AND l.commented = 0
+   JOIN line_extension le ON l.id = le.line_id
+   JOIN extensions e ON le.extension_id = e.id
+       AND e.commented = 0
+       AND BTRIM(e.exten) <> ''
+   WHERE u.tenant_uuid = $1
+       AND u.commented = 0
+       AND u.uuid::text = ANY($2::text[])
+   ORDER BY u.id ASC;
+   ```
+   - **`$2::text[]`:** Mảng các UUID đã khử trùng trong `fetch_tenant_members()`. Nhờ lọc thẳng trên PostgreSQL bằng `ANY($2::text[])`, API `/members` không cần tải toàn bộ danh bạ của tenant khi chỉ cần xem thông tin vài thành viên nhóm.
+
+##### B. Bảng giải thích từng phương thức trong `wazo_directory_db.py`, `directory.py` và `main.py`
+
+| Tên lớp / Phương thức | Tham số đầu vào | Giá trị trả về & Tác dụng cụ thể | Khi nào được gọi |
+| --- | --- | --- | --- |
+| `resolve_directory_rows(records, source_name)` *(hàm thuần trong `wazo_directory_db.py`)* | • `records`: danh sách dòng từ SQL.<br>• `source_name`: tên nguồn (mặc định `"wazo_user"`). | Trả `list[dict]` chuẩn hóa gồm `{id, uuid, firstname, lastname, email, description, number, department_state, source}`:<br>• `id` tạm gán bằng `user_uuid` (để sau đó Web tra lại `sourceEntryId` Dird thật trước khi bấm sao).<br>• `department_state` là `"confirmed"` nếu `description` có nội dung, `"empty"` nếu rỗng. | Tự động chạy sau mỗi lần thực thi `TENANT_DIRECTORY_SQL` hoặc `TENANT_MEMBERS_SQL`. |
+| `WazoDirectoryDB.start()` & `close()` | Không có (dùng `self.settings`). | • `start()`: mở pool `asyncpg` kèm `default_transaction_read_only = on` và `statement_timeout`. **Nếu DB tắt lúc khởi động**, hàm chỉ ghi cảnh báo và **không ném lỗi** để app FastAPI vẫn lên, giúp `/api/health`, đăng nhập và gọi điện không bị chết theo.<br>• `close()`: đóng pool sạch sẽ khi tắt server. | Chạy trong `lifespan()` của [backend/main.py](../backend/main.py). `start()` chỉ chạy khi `SMARTCALL_DIRECTORY_SOURCE=postgres`. |
+| `WazoDirectoryDB._acquire_pool()` & `_fetch_records(query, *args)` | • `query`: `TENANT_DIRECTORY_SQL` hoặc `TENANT_MEMBERS_SQL`.<br>• `*args`: `$1` (`tenant_uuid`), tùy chọn `$2` (`uuids`). | Kết nối lười nếu pool chưa mở (hoặc đã tự reset sau lỗi kết nối), ép timeout từ `wazo_pg_timeout_seconds` và chạy truy vấn tham số hóa. Mọi lỗi thiếu config / mất mạng / timeout / lỗi SQL đều đổi thành `DirectoryDatabaseUnavailable` → FastAPI trả **HTTP `503`**. | Mỗi khi đọc DB từ `fetch_tenant_directory()` hoặc `fetch_tenant_members()`. |
+| `WazoDirectoryDB.pool_status()` | Không có. | Trả dict chẩn đoán `{directory_source, configured, connected, host, port, database, sslmode, pool_min, pool_max, timeout_seconds, last_error, pool_size?, idle_size?}` — **không chứa mật khẩu** và **tách khỏi `/api/health`**. | Dùng cho kiểm thử/chẩn đoán nội bộ backend khi cần soi trạng thái pool. |
+| `WazoDirectoryDB.fetch_tenant_directory(tenant_uuid, source_name)` | • `tenant_uuid`: từ `settings.wazo_tenant_uuid` (sau khi `actor()` đã xác nhận token thuộc tenant đó).<br>• `source_name`: tên nguồn Dird đã phân giải. | Trả toàn bộ danh bạ hoạt động của tenant (`list[dict]`). Nếu `tenant_uuid` trống trả `[]`. | Khi `Directory._load_postgres_snapshot()` cần nạp hoặc làm mới snapshot nguồn nội bộ. |
+| `WazoDirectoryDB.fetch_tenant_members(tenant_uuid, uuids, source_name)` | • `tenant_uuid`: UUID tenant.<br>• `uuids`: danh sách UUID cần tra (`ids` từ `/api/directory/members`).<br>• `source_name`: tên nguồn. | Khử trùng `uuids`; nếu danh sách rỗng **trả `[]` ngay mà không chạm DB**. Ngược lại chạy `TENANT_MEMBERS_SQL` và trả các user hợp lệ thuộc đúng tenant (UUID đã xóa hoặc ở tenant khác không được trả). | Khi `Directory.members()` nhận `ids` trên nguồn nội bộ ở chế độ `postgres`. |
+| `Directory._resolve_source(sources, requested)` & `authorize_source(source, token, key)` | • `sources`: kết quả `/directories/default/sources`.<br>• `requested`: param `source` (hoặc `None`).<br>• `token`, `key`: token user & SHA-256 hash. | Trả `(resolved_uuid, resolved_name, is_internal, path)`. **Quy tắc then chốt:** nếu client bỏ `source`, ưu tiên chọn `wazo_directory_source_uuid` (hoặc nguồn đầu tiên nếu chưa cấu hình); `is_internal` chỉ `True` khi `source_id == wazo_directory_source_uuid`. Sau đó probe `GET .../contacts?limit=1&offset=0` lên Dird trước mọi lượt SQL/cache. | Đầu mỗi request vào `/api/directory/contacts`, `/departments`, `/members` (kể cả khi `term` quá ngắn ở `/contacts`). |
+| `Directory._load_postgres_snapshot(...)` & `_attach_employee_ids(...)` | • `tenant_uuid`, `resolved_uuid`, `resolved_name`, `refresh`. | Khóa theo `scope = ("postgres", tenant_uuid, resolved_uuid, resolved_name)`, tái sử dụng cache trong `120s` (`SNAPSHOT_TTL`), giữ cooldown `30s` khi `refresh=true`, gán thêm `row["directory_source_uuid"] = resolved_uuid` và ghép `employee_id` từ SQLite `directory_employee_ids` **trước** khi lọc/xếp hạng/cắt trang. | Khi `Directory.contacts()` chạy ở chế độ `postgres`, `is_internal=True` và không thuộc nhánh `use_dird=True`. |
+| `Directory.members(source, token, key, ids, entry_ids)` | • `source`: `str \| None`.<br>• `ids`: list UUID.<br>• `entry_ids`: list entry ID Dird. | • Chế độ `dird` hoặc nguồn ngoài: dùng Dird snapshot.<br>• Chế độ `postgres` + nguồn nội bộ: tra `ids` qua `fetch_tenant_members()`, còn `entry_ids` vẫn tra qua Dird; nếu trùng `uuid` thì giữ hồ sơ SQL mới nhất nhưng **bảo toàn `id` và `source` gốc của Dird** để Web ghép đúng mục Yêu thích thiếu UUID. | Endpoint `GET /api/directory/members`. |
+
+---
+
+#### 2.10.3. Cách App Android, Web và Postman gọi & tương tác (kèm ví dụ trực quan)
+
+##### 1. Bên App Android (Java / Retrofit)
+- **Không cần đổi endpoint hay tự mở kết nối DB:** App chỉ cần dùng đúng các endpoint HTTP `/api/directory/contacts`, `/api/directory/departments`, `/api/directory/members`.
+- **Giải thích từng biến App cần truyền:**
+  - `wazoToken` (`Header X-Auth-Token`): token lấy từ `/api/register` hoặc `/api/register/check-email`.
+  - `sourceUuid` (`Query source`): **nên truyền `null`** cho `searchContactsByField`, `getContactsPage`, `getDepartments` và `getMembersByIds` (khi chỉ gửi `ids`) để backend tự chọn nhất quán nguồn nội bộ mặc định (`postgres` hoặc `dird`). **Chỉ truyền `sourceUuid`** khi App gửi `entry_ids` hoặc muốn ép đọc một nguồn Dird cụ thể.
+  - `presence`: chỉ truyền `"online"` hoặc `"offline"` ở `getContactsPage` (khi cần lọc trạng thái thật — backend sẽ tự đi Dird + Chatd). Để `null` nếu muốn tra nhanh toàn bộ danh bạ qua PostgreSQL.
+  - `refresh`: đặt `false` ở luồng thường để dùng cache 120s; chỉ đặt `true` khi người dùng chủ động kéo làm mới danh bạ (nếu gọi lại trước `30s`, `refreshState` trả `"cooldown"`).
+- **Ví dụ Java trực quan phân biệt 3 tình huống kết quả thực tế (Thành công / Tenant rỗng / DB lỗi `503`):**
+  ```java
+  // 1) Tải danh sách bộ phận (bỏ source = null -> backend tự chọn nguồn PostgreSQL đã cấu hình)
+  Response<DepartmentsResponse> deptRes = api.getDepartments(wazoToken, null, false).execute();
+  if (deptRes.code() == 503) {
+      // PostgreSQL đang gián đoạn -> hiện thông báo thử lại, KHÔNG lưu cache rỗng và vẫn giữ gọi điện/đăng nhập
+      showRetryBanner("Hệ thống danh bạ đang tạm gián đoạn (503).");
+  } else if (deptRes.isSuccessful() && deptRes.body() != null) {
+      List<String> departments = deptRes.body().items; // Ví dụ ["A part", "AI Transformation Part(SDV)"]
+      boolean hasUnassigned = deptRes.body().hasUnassigned;
+      // Nếu hasUnassigned == true, App có thể thêm lựa chọn "Chưa có bộ phận" và gọi với department = "__unassigned__"
+  }
+
+  // 2) Tìm theo mã nhân viên 000007 hoặc bộ phận tiếng Hàn / gộp hoa thường
+  Response<DirectoryContactsResponse> searchRes = api.searchContactsByField(
+      wazoToken,
+      "employee_id", // Hoặc "extension" (4-5 số), "name", "email", "department"
+      "000007",
+      "",
+      null,          // Bỏ source -> backend dùng SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID
+      false
+  ).execute();
+
+  if (searchRes.isSuccessful() && searchRes.body() != null) {
+      List<DirectoryContactItem> contacts = searchRes.body().items;
+      if (contacts.isEmpty()) {
+          // HTTP 200 items=[] -> tenant mới chưa có user hoặc không khớp từ khóa (khác với 503 ở trên)
+      } else {
+          DirectoryContactItem first = contacts.get(0);
+          // Khi bật PostgreSQL, first.directorySourceUuid != null; first.number luôn là máy lẻ 1-1 mới nhất
+      }
+  }
+
+  // 3) Nạp lại chi tiết nhóm gọi đã lưu chỉ bằng list UUID (không cần gọi GET /sources trước)
+  Response<DirectoryContactsResponse> membersRes = api.getMembersByIds(
+      wazoToken,
+      null,
+      Arrays.asList(memberUuidA, memberUuidB)
+  ).execute();
+  ```
+
+##### 2. Bên Web Frontend ([contactService.js](../frontend/src/services/data/contactService.js), [contactMapper.js](../frontend/src/utils/contactMapper.js))
+- **Luồng đọc thống nhất theo Backend (không còn phụ thuộc màn hình mở trước):**
+  - `listPublishedContacts(...)` → gọi thẳng `GET /api/directory/contacts?term=...&department=...&field=...` (**không gọi `getDirectorySource()` trước**, không truyền `source` để không lệch nguồn với `/members`).
+  - `listDepartments(...)` → gọi thẳng `GET /api/directory/departments` (không truyền `source`).
+  - `getSavedGroupMembers(ids)` và `hydrateContactsByUuid(uuids)` → đều gọi `readPublishedMembers(ids, context)` gửi `GET /api/directory/members?ids=...` (chỉ truyền `source` khi `entryIds.length > 0` hoặc `loadFavoriteNumbers()` truyền sẵn `favoriteSource` để tra mục Yêu thích thiếu UUID).
+- **Cơ chế đặc biệt cho nút bấm sao Yêu thích trên thẻ SQL (tránh dùng nhầm UUID làm ID Dird):**
+  1. Thẻ trả về từ PostgreSQL mang `directory_source_uuid` (được `mapDirectoryContactItem()` map vào `contact.directorySourceUuid`).
+  2. Khi người dùng bấm sao (`toggleFavorite()` → `setContactFavorite()`): vì `contact.directorySourceUuid` khác rỗng và chưa có `contact.dirdFavoriteEntry`, Web **gọi `_resolveVerifiedDirdFavoriteEntry()`** tới `/api/dird/0.1/backends/wazo/sources/{directorySourceUuid}/contacts?uuid={contact.uuid}&limit=2` **trước khi gửi bất kỳ lệnh `PUT`/`DELETE` nào**.
+  3. Lấy được `{ id: member.sourceEntryId, source: member.source }` rồi mới gửi `PUT`/`DELETE /api/dird/0.1/directories/favorites/{source}/{id}`.
+  4. `rememberDirectoryContacts()` giữ lại `directorySourceUuid`, `source` và `dirdFavoriteEntry` xuyên suốt cả khi gọi `getOrLookupContact()` (`/directories/lookup/default`) lẫn khi tìm kiếm/làm mới lại từ SQL trên cùng `directorySourceUuid` (nếu đổi sang nguồn khác thì tự xóa để xác minh lại).
+
+##### 3. Ví dụ test trực quan trên Postman khi bật PostgreSQL
+
+Chuẩn bị: trong `backend/.env` đặt `SMARTCALL_DIRECTORY_SOURCE=postgres` và `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID={{source_uuid}}`, rồi khởi động lại `uvicorn`.
+
+| Kịch bản test trên Postman | Request gửi đi | Kết quả kỳ vọng để xác nhận chạy đúng |
+| --- | --- | --- |
+| **1. Tìm theo `field` qua SQL (bỏ `source`)** | `GET {{backend_base}}/api/directory/contacts?field=name&term=nguyen`<br>Header: `X-Auth-Token: {{wazo_user_token}}` | `200 OK`: `items[]` có `directory_source_uuid = "{{source_uuid}}"`, `refresh_state = "updated"` ở lần đầu và `"cached"` ở lần 2; `notice = ""`. |
+| **2. Tìm bộ phận không giới hạn 50 & bộ phận trống** | `GET {{backend_base}}/api/directory/departments` → kiểm tra `has_unassigned`.<br>Thử `GET {{backend_base}}/api/directory/contacts?field=department&department=__unassigned__` | `/departments` gộp `A part` + `A Part`; nhánh `field=department` trả đủ cả bộ phận kể cả `> 50` người (`limited: false`). |
+| **3. Tra thành viên nhóm bằng UUID không cần `source`** | `GET {{backend_base}}/api/directory/members?ids={{member_a}}&ids={{member_b}}` | `200 OK`: trả đủ 2 người thuộc tenant, bỏ qua nếu truyền UUID ngoài tenant hoặc đã xóa mềm; **không quét các trang Dird**. |
+| **4. Kiểm tra ràng buộc `entry_ids` thiếu `source` và trộn `ids` + `entry_ids`** | • Gửi `GET .../members?entry_ids=314`<br>• Gửi `GET .../members?source={{source_uuid}}&ids={{member_a}}&entry_ids=314` | • Thiếu `source` trả **`422`** (`"Cần source khi tra entry_ids của Dird."`).<br>• Có `source` trả `200 OK`: gộp theo UUID, lấy hồ sơ mới từ SQL nhưng giữ `id` (`314`) và `source` gốc của Dird. |
+| **5. Lọc `presence=online` dùng Dird/Chatd kể cả khi DB tắt** | Tạm ngắt mạng tới PostgreSQL (hoặc điền sai `SMARTCALL_WAZO_PG_PORT=15999` lúc test) rồi gọi:<br>`GET {{backend_base}}/api/directory/contacts?presence=online&limit=30&offset=0` | `200 OK`: vẫn lọc và trả kết quả bình thường từ Dird + Chatd (`total` & `offset` tính sau khi lọc trạng thái). |
+| **6. Kiểm tra chịu lỗi `503` khi PostgreSQL gián đoạn** | Trong lúc DB không kết nối được:<br>• Gọi `GET {{backend_base}}/api/health`<br>• Gọi `GET {{backend_base}}/api/directory/contacts?refresh=true` (hoặc `/departments`, `/members?ids=...`) | • `/api/health` vẫn **`200 OK`** (`{"status": "ok"}`), các API `/api/auth/*`, `/api/call-groups` vẫn chạy.<br>• API cần SQL trả **`503 Service Unavailable`**: `{"detail": "Không kết nối được cơ sở dữ liệu danh bạ Wazo."}`. |
+
+---
+
+#### 2.10.4. Validate đang bật & Nếu BỎ HẾT Validate ở tầng PostgreSQL thì rủi ro gì?
+
+| Validate đang khóa ở tầng SQL & Điều phối | Nếu bỏ qua validate này sẽ xảy ra hậu quả gì? |
+| --- | --- |
+| **1. Khóa `WHERE u.tenant_uuid = $1` (lấy từ `settings.wazo_tenant_uuid` đã đối chiếu với `actor`)** | Bảng `userfeatures` chứa chung mọi tenant trên server Wazo → nếu bỏ lọc hoặc nhận `tenant_uuid` từ client, một tài khoản ở tenant thử nghiệm có thể đọc toàn bộ danh bạ nhân viên của tenant chính công ty. |
+| **2. Chỉ bật SQL khi `resolved_uuid == SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` + qua `authorize_source()`** | Một nguồn Dird phụ hoặc user bị thu hồi quyền đọc nguồn vẫn sẽ đọc thẳng cả bảng `userfeatures` của toàn tenant trong PostgreSQL (leo thang từ quyền 1 nguồn/bị thu hồi thành đọc cả tenant). |
+| **3. Dùng truy vấn tham số hóa `$1`, `$2::text[]`** | Nếu ghép trực tiếp chuỗi query `term`/`ids` từ HTTP vào câu SQL sẽ tạo lỗ hổng SQL Injection đọc các bảng khác trong database `asterisk` (`auth_user`, `endpoint_sip`, `call_logd_*`, v.v.). |
+| **4. Ép `commented = 0`, `BTRIM(e.exten) <> ''` và `INNER JOIN`** | Trả lẫn cả tài khoản đã xóa mềm/khóa, line đã vô hiệu hóa hoặc bản ghi thiếu máy lẻ làm người dùng gọi vào số chết/sai người. |
+| **5. Tài khoản DB chỉ có `SELECT` + phiên pool `default_transaction_read_only = on` + `statement_timeout`** | Nếu dùng tài khoản có quyền ghi hoặc bỏ `read_only` + bỏ `timeout`, một truy vấn treo hoặc lỗi code ghi nhầm có thể làm khóa bảng Asterisk/Wazo thật và ảnh hưởng trực tiếp luồng tổng đài. |
+
+---
+
 ## Phần 3. API nội bộ luồng Single ID OIDC cho Trình duyệt Web (`/api/auth/...` & IdP)
 
 Các API này phục vụ luồng đăng nhập SSO doanh nghiệp trên trình duyệt Web (`LoginView` → `CallbackView`). Người test **App Android** dùng API `/api/register` ở Phần 2; khi test phần Single ID trên Postman cần lấy `smartcall_session` và `csrf_token` từ trình duyệt trước.
 
 ### 3.1. Các API Single ID trên Backend SmartCall (`{{smartcall_origin}}/api/auth/...`)
+
+Trường `profile.employee_id` chứa claim `employeeNumber` từ ID token đã xác minh. Trường để trống nếu IdP chưa cấp claim này.
 
 | Method & URL | Mục đích & Nơi code gọi | Headers / Cookies & Cách lấy giá trị | Settings / Body / Kỳ vọng Postman |
 | --- | --- | --- | --- |
@@ -908,9 +1169,10 @@ Mở Postman → **Import → Files** và chọn 2 file:
    - `POST /api/register/check-email` lại cùng email → xác nhận chuyển sang `exists: true, authenticated: true`.
    - `GET /api/avatar?id={{test_email}}&size=md` → xác nhận nhận được ảnh (`200`) hoặc `404 File not found` nếu nhân sự test chưa có ảnh (nhưng không lỗi `400`/`502`).
    - `POST /api/wrapper` (`GET /api/confd/1.1/users`, rồi `GET /users/{{target_user_uuid}}`, rồi `PUT` đổi `description`) → đối chiếu `description` đổi thành công nhưng không lộ `password`/`userfield`, và thử gọi `/api/auth/0.1/token` qua Wrapper để thấy chặn `403`.
-2. **Test Danh bạ & Nhóm gọi (Phần 2):**
+2. **Test Danh bạ & Nhóm gọi (Phần 2 & Mục 2.10):**
    - `GET {{wazo_base}}/api/dird/0.1/directories/default/sources?backend=wazo` → lấy `{{source_uuid}}`, `{{source_name}}`.
-   - `GET /api/directory/departments?source={{source_uuid}}` và `GET /api/directory/contacts?source={{source_uuid}}&limit=20&offset=0` → lấy `{{member_a}}`, `{{member_b}}`.
+   - `GET /api/directory/departments` và `GET /api/directory/contacts?limit=20&offset=0` (bỏ `source` để test nguồn mặc định `dird` hoặc `postgres`) → lấy `{{member_a}}`, `{{member_b}}`.
+   - `GET /api/directory/members?ids={{member_a}}&ids={{member_b}}` (không cần `source`), rồi thử `GET /api/directory/members?entry_ids={{entry_id}}` (phải trả `422`) và `?source={{source_uuid}}&entry_ids={{entry_id}}` (trả `200`).
    - `POST /api/call-groups` tạo nhóm → `GET /api/call-groups` → `PUT /api/call-groups/{{group_id}}` → đổi sang token user B thử `PUT`/`DELETE` (phải bị `404`) → dùng token chủ nhóm để `DELETE`.
 3. **Test Nghiệp vụ Wazo trực tiếp (Phần 1):**
    - `GET /api/confd/1.1/users/me/services/dnd` & `PUT` đổi thử rồi trả lại giá trị cũ.
