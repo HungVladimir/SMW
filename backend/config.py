@@ -1,6 +1,8 @@
 """Cấu hình backend; bí mật chỉ đọc từ môi trường hoặc backend/.env."""
+import math
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import UUID
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -42,6 +44,17 @@ class Settings(BaseSettings):
     wazo_existing_password_login: bool = False
     avatar_base_url: str = "http://oneai.sdv.com"
     avatar_tls_verify: bool = True
+    directory_source: str = "dird"
+    wazo_directory_source_uuid: str = ""
+    wazo_pg_host: str = ""
+    wazo_pg_port: int = 5432
+    wazo_pg_db: str = "asterisk"
+    wazo_pg_user: str = ""
+    wazo_pg_password: str = ""
+    wazo_pg_sslmode: str = "prefer"
+    wazo_pg_pool_min: int = 1
+    wazo_pg_pool_max: int = 5
+    wazo_pg_timeout_seconds: float = 5.0
 
     # Chặn URL/số máy lẻ cấu hình sai trước khi có request cấp phát.
     @model_validator(mode="after")
@@ -60,6 +73,28 @@ class Settings(BaseSettings):
             self.avatar_base_url = self.avatar_base_url.rstrip("/")
         if not 1 <= self.wazo_extension_min <= self.wazo_extension_max <= 999999:
             raise ValueError("Dải máy lẻ không hợp lệ.")
+        self.directory_source = str(self.directory_source or "").strip().lower()
+        if self.directory_source not in ("dird", "postgres"):
+            raise ValueError("DIRECTORY_SOURCE chỉ hỗ trợ 'dird' hoặc 'postgres'.")
+        source_uuid = str(self.wazo_directory_source_uuid or "").strip()
+        if source_uuid:
+            try:
+                source_uuid = str(UUID(source_uuid))
+            except ValueError as error:
+                raise ValueError("WAZO_DIRECTORY_SOURCE_UUID phải trống hoặc là UUID hợp lệ.") from error
+        self.wazo_directory_source_uuid = source_uuid
+        self.wazo_pg_host = str(self.wazo_pg_host or "").strip()
+        self.wazo_pg_db = str(self.wazo_pg_db or "").strip()
+        self.wazo_pg_user = str(self.wazo_pg_user or "").strip()
+        if not 1 <= self.wazo_pg_port <= 65535:
+            raise ValueError("WAZO_PG_PORT phải nằm trong khoảng 1..65535.")
+        self.wazo_pg_sslmode = str(self.wazo_pg_sslmode or "").strip().lower()
+        if self.wazo_pg_sslmode not in ("disable", "allow", "prefer", "require", "verify-ca", "verify-full"):
+            raise ValueError("WAZO_PG_SSLMODE không hợp lệ.")
+        if not (1 <= self.wazo_pg_pool_max <= 100 and 0 <= self.wazo_pg_pool_min <= self.wazo_pg_pool_max):
+            raise ValueError("Giới hạn pool PostgreSQL không hợp lệ.")
+        if not math.isfinite(self.wazo_pg_timeout_seconds) or not (0.5 <= self.wazo_pg_timeout_seconds <= 60.0):
+            raise ValueError("WAZO_PG_TIMEOUT_SECONDS phải nằm trong khoảng 0.5..60.0.")
         if self.idp_logout_redirect:
             target = urlsplit(self.idp_logout_redirect)
             if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):

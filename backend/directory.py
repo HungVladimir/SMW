@@ -1,4 +1,4 @@
-"""Danh bạ phân trang dùng nguồn Dird đã được Wazo cấp quyền."""
+"""Danh bạ phân trang lấy từ nguồn Wazo đã được cấp quyền."""
 import asyncio
 import hashlib
 import unicodedata
@@ -11,6 +11,8 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
+
+from wazo_directory_db import DirectoryDatabaseUnavailable
 
 SNAPSHOT_TTL = 120
 MANUAL_REFRESH_INTERVAL = 30
@@ -73,8 +75,9 @@ def published_row(contact, user_uuid):
     if not number and lines:
         extensions = lines[0].get("extensions") or []
         number = extensions[0].get("exten", "") if extensions else ""
+    # Mã nhân viên lấy từ chỉ mục SmartCall theo UUID để tránh đọc nhầm mã kỹ thuật do nguồn Dird công bố.
     keys = ("id", "firstname", "lastname", "name", "display_name", "displayName",
-            "description", "department", "society", "title", "email", "employee_id", "epId", "source")
+            "description", "department", "society", "title", "email", "source")
     published = {key: contact[key] for key in keys if isinstance(contact.get(key), (str, int))}
     addresses = contact.get("emails") or []
     if not published.get("email") and addresses and isinstance(addresses[0], dict):
@@ -89,7 +92,7 @@ def public_contact(row):
         name=contact_name(row),
         number=str(row.get("number") or row.get("extension") or row.get("exten") or ""),
         email=row.get("email") or "",
-        employee_id=str(row.get("employee_id") or row.get("epId") or ""),
+        employee_id=str(row.get("employee_id") or ""),
         department=department_name(row),
         department_state=row.get("department_state", "unknown"),
     )
@@ -175,8 +178,6 @@ def search_contacts(rows, field, term, department, owner):
 def search_field(row, field):
     if field == "name":
         return normalize(contact_name(row))
-    if field == "employee_id":
-        return normalize(row.get("employee_id") or row.get("epId"))
     return normalize(row.get(field))
 
 
@@ -203,8 +204,9 @@ def presence_state(record):
 
 class Directory:
     # Mỗi snapshot thuộc token đã xác thực và source, kể cả dữ liệu làm giàu.
-    def __init__(self, wazo):
+    def __init__(self, wazo, db=None):
         self.wazo = wazo
+        self.db = db
         self.samples = OrderedDict()
         self.presence = OrderedDict()
         self.refresh_after = OrderedDict()
@@ -273,11 +275,16 @@ class Directory:
             raise HTTPException(502, f"{operation} trả dữ liệu không hợp lệ.")
         return data
 
-    # Chọn nguồn mặc định theo thứ tự Dird hoặc đối chiếu nguồn do client yêu cầu.
-    def select_source(self, sources, requested):
+    # Kiểm tra nguồn đã phân giải có dùng đường đọc PostgreSQL hay vẫn đi qua Dird.
+    def _is_postgres_source(self, is_internal):
+        return self.wazo.settings.directory_source == "postgres" and is_internal
+
+    # Đối chiếu nguồn Dird được cấp phép, đồng thời xác định nguồn nội bộ mặc định nếu client bỏ qua source.
+    def _resolve_source(self, sources, requested):
         items = sources.get("items")
         if not isinstance(items, list):
             raise HTTPException(502, "Wazo Dird không trả danh sách nguồn hợp lệ.")
+        valid_items = []
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -285,25 +292,85 @@ class Directory:
                 source_id = str(UUID(str(item.get("uuid"))))
             except ValueError:
                 continue
-            if requested is None or source_id == requested:
-                return source_id
+            source_name = str(item.get("name") or "").strip()
+            valid_items.append((source_id, source_name))
+        if not valid_items:
+            raise HTTPException(403, "Không có nguồn danh bạ phù hợp trong profile Wazo.")
+
+        configured_uuid = str(getattr(self.wazo.settings, "wazo_directory_source_uuid", "") or "").strip().lower()
+        # Chỉ UUID cấu hình mới ánh xạ tới toàn tenant SQL. Tên nguồn và số nguồn trong
+        # profile không xác nhận nguồn đó công bố toàn bộ user trong tenant.
+        requested_uuid = configured_uuid or valid_items[0][0]
+        if requested is not None:
+            try:
+                requested_uuid = str(UUID(str(requested)))
+            except ValueError:
+                raise HTTPException(403, "Không có nguồn danh bạ phù hợp trong profile Wazo.") from None
+
+        for source_id, source_name in valid_items:
+            if source_id == requested_uuid:
+                return source_id, source_name or "wazo_user", source_id == configured_uuid
         raise HTTPException(403, "Không có nguồn danh bạ phù hợp trong profile Wazo.")
 
-    # Đọc lại profile trên mỗi lượt để quyền nguồn bị thu hồi không dùng lại snapshot.
-    async def contacts(self, source, token, key, refresh=False):
+    # Đọc lại profile và xác minh quyền đọc nguồn trên từng lượt trước khi dùng PostgreSQL hoặc cache.
+    async def authorize_source(self, source, token, key):
         scope = (key, source)
         try:
-            sources = await self.read("/api/dird/0.1/directories/default/sources", token,
-                                      operation="Wazo Dird (danh sách nguồn)", backend="wazo")
-            source = self.select_source(sources, source)
-            path = f"/api/dird/0.1/backends/wazo/sources/{source}/contacts"
-            scope = (key, source)
+            sources = await self.read(
+                "/api/dird/0.1/directories/default/sources",
+                token,
+                operation="Wazo Dird (danh sách nguồn)",
+                backend="wazo",
+            )
+            resolved_uuid, resolved_name, is_internal = self._resolve_source(sources, source)
+            path = f"/api/dird/0.1/backends/wazo/sources/{resolved_uuid}/contacts"
+            scope = (key, resolved_uuid)
             # Profile có source vẫn cần quyền thực đọc endpoint danh bạ.
             await self.read(path, token, operation="Wazo Dird (liên hệ)", limit=1, offset=0)
         except HTTPException:
             self.samples.pop(scope, None)
             self.presence.pop(scope, None)
             raise
+        return resolved_uuid, resolved_name, is_internal, path
+
+    # Ghép mã nhân viên từ chỉ mục SmartCall theo UUID trước khi lọc/tìm kiếm, giữ nguyên các số 0 ở đầu.
+    async def _attach_employee_ids(self, rows, tenant_uuid=None):
+        if not rows:
+            return rows
+        tenant = tenant_uuid if tenant_uuid is not None else self.wazo.settings.wazo_tenant_uuid
+        labels = await self.wazo.store.employee_ids(tenant)
+        for row in rows:
+            if row["uuid"] in labels:
+                row["employee_id"] = labels[row["uuid"]]
+        return rows
+
+    # Nạp hoặc tái sử dụng snapshot PostgreSQL theo tenant; không dùng cache cũ làm fallback khi DB lỗi.
+    async def _load_postgres_snapshot(self, tenant_uuid, resolved_uuid, resolved_name, refresh=False):
+        scope = ("postgres", tenant_uuid, resolved_uuid, resolved_name)
+        async with self.lock_for(scope):
+            cached = self.samples.get(scope)
+            now = monotonic()
+            valid = cached and now - cached.loaded_at < SNAPSHOT_TTL
+            if valid and not refresh:
+                return cached, "cached"
+            if refresh and valid and now < self.refresh_after.get(scope, 0):
+                return cached, "cooldown"
+            if self.db is None:
+                raise DirectoryDatabaseUnavailable("Chưa cấu hình kết nối cơ sở dữ liệu danh bạ Wazo.")
+            rows = await self.db.fetch_tenant_directory(tenant_uuid, source_name=resolved_name)
+            # Web cần UUID nguồn gốc để phân giải ID Dird trước khi thêm hoặc bỏ Yêu thích.
+            for row in rows:
+                row["directory_source_uuid"] = resolved_uuid
+            await self._attach_employee_ids(rows, tenant_uuid)
+            snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", resolved_uuid)
+            self.remember(self.samples, scope, snapshot)
+            if refresh:
+                self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
+            return snapshot, "updated"
+
+    # Tải toàn bộ trang danh bạ Dird theo quyền của token hiện tại và giữ cache trong thời hạn TTL.
+    async def _load_dird_snapshot(self, source, source_name, path, token, key, refresh=False):
+        scope = (key, source)
         async with self.lock_for(scope):
             cached = self.samples.get(scope)
             now = monotonic()
@@ -316,6 +383,9 @@ class Directory:
                 self.remember(self.refresh_after, scope, now + MANUAL_REFRESH_INTERVAL)
             try:
                 rows = await self.load_rows(path, token)
+                for row in rows:
+                    if not row.get("source"):
+                        row["source"] = source_name
                 notice = await self.describe(token, rows)
             except HTTPException as error:
                 if error.status_code in (401, 403):
@@ -329,6 +399,66 @@ class Directory:
             if refresh:
                 self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
             return snapshot, "updated"
+
+    # Xác minh quyền nguồn trước khi đọc snapshot; lọc presence tiếp tục dùng tập liên hệ Dird.
+    async def contacts(self, source, token, key, refresh=False, *, use_dird=False):
+        resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(source, token, key)
+        if not use_dird and self._is_postgres_source(is_internal):
+            return await self._load_postgres_snapshot(
+                self.wazo.settings.wazo_tenant_uuid,
+                resolved_uuid,
+                resolved_name,
+                refresh=refresh,
+            )
+        return await self._load_dird_snapshot(resolved_uuid, resolved_name, path, token, key, refresh=refresh)
+
+    # Phân giải danh sách thành viên theo UUID và/hoặc entry_ids; gộp kết quả và giữ id/source Dird khi trùng UUID.
+    async def members(self, source, token, key, ids, entry_ids):
+        resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(source, token, key)
+        requested_ids = list(dict.fromkeys(str(user) for user in (ids or ()) if str(user)))
+        requested_set = set(requested_ids)
+        entries = {entry for entry in (entry_ids or ()) if isinstance(entry, str) and 0 < len(entry) <= 160}
+
+        if not self._is_postgres_source(is_internal):
+            snapshot, _ = await self._load_dird_snapshot(resolved_uuid, resolved_name, path, token, key)
+            return {
+                "items": [
+                    public_contact(row)
+                    for row in snapshot.rows
+                    if row["uuid"] in requested_set or str(row.get("id", row["uuid"])) in entries
+                ]
+            }
+
+        tenant_uuid = self.wazo.settings.wazo_tenant_uuid
+        merged_by_uuid = OrderedDict()
+        if requested_ids:
+            if self.db is None:
+                raise DirectoryDatabaseUnavailable("Chưa cấu hình kết nối cơ sở dữ liệu danh bạ Wazo.")
+            sql_rows = await self.db.fetch_tenant_members(tenant_uuid, requested_ids, source_name=resolved_name)
+            await self._attach_employee_ids(sql_rows, tenant_uuid)
+            for row in sql_rows:
+                row["directory_source_uuid"] = resolved_uuid
+                contact = public_contact(row)
+                merged_by_uuid[contact["uuid"]] = contact
+
+        if entries:
+            dird_snapshot, _ = await self._load_dird_snapshot(resolved_uuid, resolved_name, path, token, key)
+            for row in dird_snapshot.rows:
+                if str(row.get("id", row["uuid"])) not in entries:
+                    continue
+                dird_contact = public_contact(row)
+                user_uuid = dird_contact["uuid"]
+                if user_uuid in merged_by_uuid:
+                    existing = merged_by_uuid[user_uuid]
+                    # Bảo toàn id và source gốc từ Dird để Web đối chiếu đúng thao tác Yêu thích.
+                    if "id" in dird_contact:
+                        existing["id"] = dird_contact["id"]
+                    if dird_contact.get("source"):
+                        existing["source"] = dird_contact["source"]
+                else:
+                    merged_by_uuid[user_uuid] = dird_contact
+
+        return {"items": list(merged_by_uuid.values())}
 
     # Thu đủ các trang Dird theo quyền của phiên trước khi tìm kiếm và lọc.
     async def load_rows(self, path, token):
@@ -348,10 +478,7 @@ class Directory:
                 rows.append(published_row(contact, uuid))
             total = data.get("filtered", data.get("total"))
             if len(page) < 100 or isinstance(total, int) and offset + len(page) >= total:
-                labels = await self.wazo.store.employee_ids(self.wazo.settings.wazo_tenant_uuid)
-                for row in rows:
-                    if row["uuid"] in labels and not (row.get("employee_id") or row.get("epId")):
-                        row["employee_id"] = labels[row["uuid"]]
+                await self._attach_employee_ids(rows)
                 return rows
         raise HTTPException(503, "Nguồn danh bạ vượt giới hạn 10.000 liên hệ.")
 

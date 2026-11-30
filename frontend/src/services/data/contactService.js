@@ -75,6 +75,11 @@ function isWazoDirectorySource(item) {
   return Boolean(item?.uuid && (!item.backend || item.backend === 'wazo'))
 }
 
+/** Đọc UUID nguồn danh bạ nội bộ được cấu hình sẵn qua biến môi trường Vite nếu có. */
+function getConfiguredDirectorySourceUuid() {
+  return String(import.meta.env?.VITE_WAZO_DIRECTORY_SOURCE_UUID || '').trim()
+}
+
 /** Kiểm tra thành viên trả về từ backend có khớp đúng bản ghi yêu thích đang bổ sung số không. */
 function matchesFavoriteMember(contact, member, source) {
   if (WAZO_USER_UUID.test(contact.uuid)) return member.uuid === contact.uuid
@@ -222,9 +227,15 @@ export class ContactService {
         context,
       )
       const sources = Array.isArray(data?.items) ? data.items.filter(isWazoDirectorySource) : []
-      const configured = import.meta.env.VITE_WAZO_DIRECTORY_SOURCE_UUID
+      const configured = getConfiguredDirectorySourceUuid()
+
+      /** Khớp đúng UUID nguồn đã cấu hình trong môi trường chạy, bỏ qua khác biệt hoa/thường. */
+      function matchesConfiguredSource(item) {
+        return String(item.uuid || '').toLowerCase() === configured.toLowerCase()
+      }
+
       const source = configured
-        ? sources.find((item) => item.uuid === configured)
+        ? sources.find(matchesConfiguredSource)
         : sources.find((item) => item.name === 'wazo_user') ||
           (sources.length === 1 ? sources[0] : null)
       if (!source) throw new Error('Chưa xác định được nguồn danh bạ nội bộ của profile Wazo.')
@@ -243,8 +254,8 @@ export class ContactService {
   }
 
   /** Đọc trang trực tiếp từ nguồn Wazo và phát hiện phản hồi vượt quá hợp đồng phân trang. */
-  async readDirectoryPage(params, context, signal) {
-    const source = await this.getDirectorySource(context)
+  async readDirectoryPage(params, context, signal, sourceOverride) {
+    const source = sourceOverride || (await this.getDirectorySource(context))
     let data
     try {
       data = await this.requestDirectory(
@@ -285,6 +296,24 @@ export class ContactService {
       // Lookup thường không có trạng thái bộ phận. Giữ kết luận của snapshot đã xác minh.
       if (!contact.departmentState && cached?.departmentState && !contact.dept)
         contact.departmentState = cached.departmentState
+      // Lookup máy lẻ không trả UUID nguồn danh bạ. Giữ nguồn đã xác minh của cùng user
+      // để Object.assign không ghi đè nguồn SQL bằng chuỗi rỗng hoặc tên nguồn mặc định.
+      if (!contact.directorySourceUuid && cached?.directorySourceUuid) {
+        contact.directorySourceUuid = cached.directorySourceUuid
+        contact.source = cached.source
+      }
+      // Kết quả SQL mới lại dùng UUID làm rawId. Giữ cặp Dird đã xác minh trong đúng nguồn
+      // để lần thêm/bỏ sao kế tiếp vẫn trỏ vào cùng một liên hệ.
+      const favoriteEntry =
+        contact.directorySourceUuid && contact.directorySourceUuid === cached?.directorySourceUuid
+          ? cached.dirdFavoriteEntry
+          : null
+      contact.dirdFavoriteEntry = favoriteEntry
+      if (favoriteEntry) {
+        contact.rawId = favoriteEntry.id
+        contact.source = favoriteEntry.source
+        contact.isFavorite ||= this.favoriteIds.includes(favoriteEntry.id)
+      }
       const identity =
         cached && normalizeExtension(cached.number) === normalizeExtension(contact.number)
           ? Object.assign(cached, contact)
@@ -313,24 +342,28 @@ export class ContactService {
     return this.rememberDirectoryContacts(contacts)
   }
 
-  /** Đọc các UUID được yêu cầu trong nguồn đã cấp quyền, chưa đưa dữ liệu vào cache định danh. */
-  async readPublishedMembers(ids, context, signal, entryIds = []) {
-    const source = await this.getDirectorySource(context)
+  /** Đọc các UUID/entry ID từ backend; chỉ bắt buộc phân giải nguồn Dird trước khi cần tra entry_ids. */
+  async readPublishedMembers(ids, context, signal, entryIds = [], favoriteSource = null) {
+    const token = this.authService.getToken()
+    // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng.
+    if (!token) throw new Error('Phiên danh bạ không còn hiệu lực.')
+    // Yêu thích tra trong nguồn gốc của danh sách. Tra UUID thông thường để backend chọn mặc định.
+    const resolvedSource =
+      favoriteSource || (entryIds.length ? await this.getDirectorySource(context) : null)
     assertSessionContext(context)
     signal?.throwIfAborted()
-    const params = new URLSearchParams({ source: source.uuid })
+    const defaultSource = resolvedSource?.name || 'wazo_user'
+    const params = new URLSearchParams()
+    if (resolvedSource) params.set('source', resolvedSource.uuid)
     for (const id of ids) params.append('ids', id)
     for (const id of entryIds) params.append('entry_ids', id)
-    const data = await requestSmartCall(
-      'directory/members?' + params,
-      this.authService.getToken(),
-      {
-        signal,
-      },
-    )
+    const data = await requestSmartCall('directory/members?' + params, token, { signal })
     assertSessionContext(context)
     signal?.throwIfAborted()
-    const mapped = mapDirectoryContacts(data, { defaultSource: source.name })
+    const mapped = mapDirectoryContacts(data, {
+      favoriteIds: this.favoriteIds,
+      defaultSource,
+    })
     if (!mapped) throw new Error('Không đọc được các liên hệ từ danh bạ.')
     const requested = new Set(ids)
     const entries = new Set(entryIds)
@@ -356,9 +389,9 @@ export class ContactService {
   /** Tải kết quả tìm chung, tìm theo trường riêng hoặc xem một bộ phận đã chọn. */
   async listPublishedContacts({ field, term = '', department = '', refresh = false, signal }) {
     const context = captureSessionContext()
-    const source = await this.getDirectorySource(context)
     signal?.throwIfAborted()
-    const params = new URLSearchParams({ source: source.uuid, term, department })
+    // Backend thống nhất nguồn mặc định với tra theo UUID, kể cả khi đã mở Yêu thích.
+    const params = new URLSearchParams({ term, department })
     if (field) params.set('field', field)
     else params.set('limit', '50')
     if (refresh) params.set('refresh', 'true')
@@ -373,7 +406,6 @@ export class ContactService {
     signal?.throwIfAborted()
     const contacts = mapDirectoryContacts(data, {
       favoriteIds: this.favoriteIds,
-      defaultSource: source.name,
     })
     if (!contacts) throw new Error('Backend trả danh bạ không hợp lệ.')
     const notice = [
@@ -390,15 +422,11 @@ export class ContactService {
   /** Lấy bộ phận từ toàn nguồn đã cấp quyền; mỗi lượt dùng signal riêng để đổi tab nhanh không lỗi chéo. */
   async listDepartments(signal, refresh = false) {
     const context = captureSessionContext()
-    const source = await this.getDirectorySource(context)
     signal?.throwIfAborted()
-    const params = new URLSearchParams({ source: source.uuid })
+    const params = new URLSearchParams()
     if (refresh) params.set('refresh', 'true')
-    const data = await requestSmartCall(
-      'directory/departments?' + params,
-      this.authService.getToken(),
-      { signal },
-    )
+    const path = refresh ? 'directory/departments?' + params : 'directory/departments'
+    const data = await requestSmartCall(path, this.authService.getToken(), { signal })
     assertSessionContext(context)
     return data
   }
@@ -426,12 +454,10 @@ export class ContactService {
         continue
       }
 
-      /** Chỉ ghi UUID thực sự yêu cầu, kể cả khi upstream bỏ qua bộ lọc. */
+      /** Chỉ ghi UUID thực sự yêu cầu qua backend /api/directory/members, không quét trang Wazo Dird. */
       async function hydrateBatch() {
-        const { contacts } = await service.readDirectoryPage(
-          { uuid: key, limit: missing.length, offset: 0 },
-          context,
-        )
+        const contacts = await service.readPublishedMembers(missing, context)
+        assertSessionContext(context)
         /** Chỉ nhận bản ghi có UUID nằm trong lô đang nạp. */
         function isInBatch(contact) {
           return missing.includes(contact.uuid)
@@ -539,7 +565,13 @@ export class ContactService {
             entryIds.add(contact.rawId)
         }
         if (!ids.size && !entryIds.size) continue
-        const members = await this.readPublishedMembers([...ids], context, signal, [...entryIds])
+        const members = await this.readPublishedMembers(
+          [...ids],
+          context,
+          signal,
+          [...entryIds],
+          source,
+        )
         for (const contact of batch) {
           /** Đối chiếu thành viên đọc từ nguồn với đúng liên hệ yêu thích hiện tại. */
           function matchesCurrentFavorite(member) {
@@ -749,8 +781,16 @@ export class ContactService {
     }
 
     /** Chỉ giữ metadata tối thiểu của liên hệ gần đây, không lưu trạng thái online. */
-    function serializeRecentContact({ uuid, name, number, dept, source, rawId }) {
-      return { uuid, name, number, dept, source, rawId }
+    function serializeRecentContact({
+      uuid,
+      name,
+      number,
+      dept,
+      source,
+      rawId,
+      directorySourceUuid,
+    }) {
+      return { uuid, name, number, dept, source, rawId, directorySourceUuid }
     }
 
     const remaining = this.getRecentContacts().filter(isOtherRecentContact)
@@ -795,7 +835,7 @@ export class ContactService {
   async toggleFavorite(contactOrId) {
     const contact = this.findKnownContactById(contactOrId)
     if (!contact) throw new Error('Không xác định được liên hệ để cập nhật yêu thích.')
-    const id = String(contact.rawId || contact.id || contact.uuid || '')
+    const id = String(contact.uuid || contact.rawId || contact.id || '')
     if (!id) throw new Error('Liên hệ chưa có ID trên máy chủ.')
     if (this.pendingFavorites.has(id)) return this.pendingFavorites.get(id)
     const context = captureSessionContext(),
@@ -809,7 +849,75 @@ export class ContactService {
     }
   }
 
-  /** Chỉ commit yêu thích sau ACK; 404 thử nguồn tiếp theo, 4xx/5xx trả lỗi rõ. */
+  /** Gửi lệnh thêm/bỏ yêu thích tới Dird; trả false khi nguồn báo 404 để thử nguồn hoặc định danh khác. */
+  async _sendFavoriteRequest(fetch, host, token, source, targetId, enabled) {
+    const result = await fetch(
+      host +
+        '/api/dird/0.1/directories/favorites/' +
+        encodeURIComponent(source) +
+        '/' +
+        encodeURIComponent(targetId),
+      {
+        method: enabled ? 'PUT' : 'DELETE',
+        headers: { 'X-Auth-Token': token, Accept: 'application/json' },
+        signal: AbortSignal.timeout(3500),
+      },
+    )
+    if (result.status === 404) return false
+    if (!result.ok)
+      throw new Error('Không lưu được yêu thích trên máy chủ (HTTP ' + result.status + ').')
+    return true
+  }
+
+  /** Ghi nhận trạng thái yêu thích mới vào contact, cache định danh và danh sách hiển thị sau ACK. */
+  _commitFavoriteState(contact, enabled, source, previousId, resolvedRawId, context) {
+    assertSessionContext(context)
+    contact.isFavorite = enabled
+    contact.source = source
+    if (resolvedRawId) contact.rawId = resolvedRawId
+    if (contact.uuid && this.state.identities.has(contact.uuid)) {
+      const cached = this.state.identities.get(contact.uuid)
+      if (cached !== contact) {
+        cached.isFavorite = enabled
+        cached.source = source
+        if (resolvedRawId) cached.rawId = resolvedRawId
+      }
+    }
+    this.defaultSourceName = source
+    const ids = [previousId, contact.uuid, contact.id, contact.rawId, contact.number]
+      .filter(Boolean)
+      .map(String)
+    this.favoriteIds = enabled
+      ? [...new Set([...this.favoriteIds, ...ids])]
+      : this.favoriteIds.filter((value) => !ids.includes(value))
+    this.favoritesMutationVersion += 1
+    this.pendingFavoritesRead = null
+    this._syncFavoritesCacheAfterToggle(contact, enabled)
+  }
+
+  /** Tra ID liên hệ theo UUID trong đúng nguồn công bố kết quả SQL trước khi gửi lệnh ghi. */
+  async _resolveVerifiedDirdFavoriteEntry(contact, sourceUuid, context) {
+    if (!WAZO_USER_UUID.test(contact.uuid) || !WAZO_USER_UUID.test(sourceUuid))
+      throw new Error('Liên hệ chưa có định danh nguồn Wazo hợp lệ.')
+
+    /** Giữ lại đúng bản ghi Dird khớp UUID và có định danh entry hợp lệ để thao tác yêu thích. */
+    function isVerifiedEntry(member) {
+      return member.uuid === contact.uuid && member.sourceEntryId
+    }
+
+    const page = await this.readDirectoryPage(
+      { uuid: contact.uuid, limit: 2, offset: 0 },
+      context,
+      undefined,
+      { uuid: sourceUuid, name: contact.source },
+    )
+    const matches = page.contacts.filter(isVerifiedEntry)
+    if (matches.length !== 1 || page.filtered > page.contacts.length)
+      throw new Error('Chưa xác minh được liên hệ trên nguồn Dird để cập nhật yêu thích.')
+    return { id: matches[0].sourceEntryId, source: matches[0].source }
+  }
+
+  /** Chỉ cập nhật trạng thái Yêu thích sau khi Dird xác nhận thao tác ghi. */
   async setContactFavorite(contact, enabled, context = captureSessionContext()) {
     const token = this.authService.getToken()
     // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc tự
@@ -818,6 +926,31 @@ export class ContactService {
     const fetch = createSessionFetch(context)
     const host = this.authService.getHostUrl()
     const id = String(contact.rawId || contact.id || contact.uuid)
+    const sourceUuid = contact.directorySourceUuid
+    if (sourceUuid) {
+      // UUID SQL là định danh người dùng, không mặc định là ID bản ghi Yêu thích của Dird.
+      const entry =
+        contact.dirdFavoriteEntry ||
+        (await this._resolveVerifiedDirdFavoriteEntry(contact, sourceUuid, context))
+      const updated = await this._sendFavoriteRequest(
+        fetch,
+        host,
+        token,
+        entry.source,
+        entry.id,
+        enabled,
+      )
+      assertSessionContext(context)
+      const cached = this.state.identities.get(contact.uuid)
+      if (contact.directorySourceUuid === sourceUuid)
+        contact.dirdFavoriteEntry = updated ? entry : null
+      if (cached?.directorySourceUuid === sourceUuid)
+        cached.dirdFavoriteEntry = updated ? entry : null
+      if (!updated)
+        throw new Error('Liên hệ không còn trong nguồn Dird. Vui lòng tải lại và thử lại.')
+      this._commitFavoriteState(contact, enabled, entry.source, id, entry.id, context)
+      return enabled
+    }
     const sources = [
       ...new Set(
         [
@@ -831,41 +964,9 @@ export class ContactService {
       ),
     ]
     for (const source of sources) {
-      const result = await fetch(
-        host +
-          '/api/dird/0.1/directories/favorites/' +
-          encodeURIComponent(source) +
-          '/' +
-          encodeURIComponent(id),
-        {
-          method: enabled ? 'PUT' : 'DELETE',
-          headers: { 'X-Auth-Token': token, Accept: 'application/json' },
-          signal: AbortSignal.timeout(3500),
-        },
-      )
-      if (result.status === 404) continue
-      if (!result.ok)
-        throw new Error('Không lưu được yêu thích trên máy chủ (HTTP ' + result.status + ').')
-      assertSessionContext(context)
-      contact.isFavorite = enabled
-      contact.source = source
-      if (contact.uuid && this.state.identities.has(contact.uuid)) {
-        const cached = this.state.identities.get(contact.uuid)
-        if (cached !== contact) {
-          cached.isFavorite = enabled
-          cached.source = source
-        }
-      }
-      this.defaultSourceName = source
-      const ids = [id, contact.uuid, contact.id, contact.rawId, contact.number]
-        .filter(Boolean)
-        .map(String)
-      this.favoriteIds = enabled
-        ? [...new Set([...this.favoriteIds, ...ids])]
-        : this.favoriteIds.filter((value) => !ids.includes(value))
-      this.favoritesMutationVersion += 1
-      this.pendingFavoritesRead = null
-      this._syncFavoritesCacheAfterToggle(contact, enabled)
+      const updated = await this._sendFavoriteRequest(fetch, host, token, source, id, enabled)
+      if (!updated) continue
+      this._commitFavoriteState(contact, enabled, source, id, null, context)
       return enabled
     }
     throw new Error('Không tìm được nguồn danh bạ hỗ trợ cập nhật yêu thích.')

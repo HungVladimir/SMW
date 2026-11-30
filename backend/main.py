@@ -14,10 +14,11 @@ from redis.exceptions import RedisError
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
 from config import Settings
-from directory import Directory, department_name, normalize, public_contact, search_contacts, search_page
+from directory import Directory, department_name, normalize, search_contacts, search_page
 from oidc import OidcClient, fail
 from store import Store
 from wazo import WazoClient
+from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +82,22 @@ async def lifespan(app: FastAPI):
             app.state.store = Store(settings)
             app.state.oidc = OidcClient(settings, client)
             app.state.wazo = WazoClient(settings, client, app.state.store)
-            app.state.directory = Directory(app.state.wazo)
+            app.state.directory_db = WazoDirectoryDB(settings)
+            app.state.directory = Directory(app.state.wazo, app.state.directory_db)
             app.state.avatar_client = avatar_client
             try:
+                # Chỉ mở pool PostgreSQL khi bật nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
+                if settings.directory_source == "postgres":
+                    if settings.wazo_directory_source_uuid:
+                        await app.state.directory_db.start()
+                    else:
+                        logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
                 yield
             finally:
-                await app.state.store.redis.aclose()
+                try:
+                    await app.state.directory_db.close()
+                finally:
+                    await app.state.store.redis.aclose()
 
 
 # Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.
@@ -168,6 +179,14 @@ async def identity_conflict(request: Request, error: sqlite3.IntegrityError):
             }
         },
         status_code=409,
+    )
+
+
+# Mất kết nối hoặc timeout PostgreSQL danh bạ thì trả 503, không nuốt lỗi hoặc dùng dữ liệu cũ.
+async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavailable):
+    return JSONResponse(
+        {"detail": str(error) or "Không kết nối được cơ sở dữ liệu danh bạ Wazo."},
+        status_code=503,
     )
 
 
@@ -447,8 +466,16 @@ async def directory_contacts(
             or field in ("name", "employee_id", "email") and len(term) >= 2
         )
         if not matchable:
+            # Yêu cầu tìm quá ngắn vẫn phải qua quyền nguồn, nhưng không cần tải snapshot.
+            await directory.authorize_source(str(source) if source else None, token, key)
             return {"items": [], "limited": False}
-    snapshot, refresh_state = await directory.contacts(str(source) if source else None, token, key, refresh)
+    snapshot, refresh_state = await directory.contacts(
+        str(source) if source else None,
+        token,
+        key,
+        refresh,
+        use_dird=bool(presence and not field),
+    )
     if field:
         return dict(
             search_contacts(snapshot.rows, field, term, department, owner),
@@ -465,27 +492,27 @@ async def directory_contacts(
     )
 
 
-# Phân giải đúng UUID của nhóm đã lưu, kể cả khi các thành viên ở trang khác.
+# Phân giải đúng UUID của nhóm đã lưu hoặc mục Yêu thích, hỗ trợ bỏ source khi chỉ gửi ids.
 @directory_router.get("/members")
 async def directory_members(
-    source: UUID,
     request: Request,
+    source: UUID | None = None,
     ids: list[UUID] = Query(default=[], max_length=100),
     entry_ids: list[str] = Query(default=[], max_length=100),
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
     _, token, key = await directory.actor(x_auth_token)
-    snapshot, _ = await directory.contacts(str(source), token, key)
-    requested = {str(user) for user in ids}
-    entries = {entry for entry in entry_ids if 0 < len(entry) <= 160}
-    return {
-        "items": [
-            public_contact(row)
-            for row in snapshot.rows
-            if row["uuid"] in requested or str(row.get("id", row["uuid"])) in entries
-        ]
-    }
+    # Entry ID chỉ có ý nghĩa trong nguồn Dird đã tạo nó; tra UUID thuần có thể bỏ source.
+    if entry_ids and source is None:
+        raise HTTPException(422, "Cần source khi tra entry_ids của Dird.")
+    return await directory.members(
+        str(source) if source else None,
+        token,
+        key,
+        [str(user) for user in ids],
+        entry_ids,
+    )
 
 
 # Lấy danh mục bộ phận từ toàn bộ nguồn đã xác minh quyền.
@@ -553,6 +580,7 @@ def create_app(settings=None):
     app.add_exception_handler(httpx.HTTPError, upstream_failure)
     app.add_exception_handler(RedisError, redis_failure)
     app.add_exception_handler(sqlite3.IntegrityError, identity_conflict)
+    app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
     app.get("/api/health")(health)
     app.include_router(wrapper_register_router)
     app.include_router(auth_router)

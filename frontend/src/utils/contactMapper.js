@@ -27,7 +27,8 @@ function mapDirectoryTableRow(columnTypes, row) {
 /** Chuẩn hóa một mục danh bạ thô của Wazo thành cấu trúc liên hệ thống nhất cho Web. */
 function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
   const uuid = item.uuid || item.user_uuid || item.relations?.user_uuid || null
-  const rawId = String(item.id || item.contact_id || uuid || '')
+  const sourceEntryId = String(item.relations?.source_entry_id || item.id || item.contact_id || '')
+  const rawId = sourceEntryId || uuid || ''
   const id = uuid || rawId || `wazo-${index}`
   const firstName = (item.firstname || item.firstName || '').trim()
   const lastName = (item.lastname || item.lastName || '').trim()
@@ -65,11 +66,13 @@ function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
     id,
     rawId,
     uuid,
+    sourceEntryId,
+    directorySourceUuid: item.directory_source_uuid || '',
     name,
     number,
     source: item.source || item.backend || defaultSource,
     email: item.email || item.emails?.[0]?.email || item.emails?.[0]?.address || '',
-    employeeId: String(item.employee_id || item.epId || ''),
+    employeeId: String(item.employee_id || ''),
     description,
     departmentState: item.department_state,
     dept:

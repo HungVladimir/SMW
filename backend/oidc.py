@@ -149,7 +149,7 @@ class OidcClient:
                 break
         name_parts = name.split()
         return dict(name=name, email=email, department=claims.get("department") or claims.get("enDepartment") or "",
-                       employee_id=claims.get("epId") or "", subject=claims["sub"],
+                       employee_id=str(claims.get("employeeNumber") or "").strip(), subject=claims["sub"],
                        firstname=claims.get("given_name") or name_parts[-1],
                        lastname=claims.get("family_name") or " ".join(name_parts[:-1]))
 
