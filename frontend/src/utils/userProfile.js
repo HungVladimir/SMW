@@ -1,3 +1,15 @@
+/** Trích địa chỉ email hợp lệ đầu tiên từ hồ sơ Wazo hoặc danh sách emails đi kèm. */
+export function extractProfileEmail(source) {
+  const direct = String(source?.email || source?.email_address || '').trim()
+  if (direct) return direct
+  if (Array.isArray(source?.emails)) {
+    const primary = source.emails.find((entry) => entry?.main) || source.emails[0]
+    const fromList = String(primary?.address || primary?.email || '').trim()
+    if (fromList) return fromList
+  }
+  return ''
+}
+
 /**
  * Chuẩn hóa hồ sơ tại một cổng vào từ SDK và Confd.
  * UUID và máy lẻ chỉ lấy từ dữ liệu xác thực, không dùng số giả mặc định.
@@ -25,7 +37,7 @@ export function mapUserProfile(session, confdUser = {}, username = '') {
     userUuid: session?.uuid || confdUser.uuid || '',
     extension: String(sdkNumber || confdUser.lines?.[0]?.extensions?.[0]?.exten || ''),
     displayName: sdkName || confdName || displayName || username,
-    email: String(confdUser.email || sdkProfile.email || '').trim(),
+    email: extractProfileEmail(confdUser) || extractProfileEmail(sdkProfile),
     department:
       confdUser.description ||
       sdkProfile.department ||

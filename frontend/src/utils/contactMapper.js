@@ -1,3 +1,10 @@
+const WAZO_USER_UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
+/** Kiểm tra chuỗi có đúng định dạng UUID người dùng Wazo để gửi tới backend /members. */
+export function isWazoUserUuid(value) {
+  return WAZO_USER_UUID_PATTERN.test(String(value || '').trim())
+}
+
 /** Chuẩn hóa tên để lọc tiếng Việt trong tập mục đã tải, không đổi từ khóa gửi lên Wazo. */
 export function normalizeDirectoryText(value) {
   return String(value || '')

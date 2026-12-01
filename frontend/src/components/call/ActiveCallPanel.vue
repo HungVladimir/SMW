@@ -19,7 +19,7 @@
             :email="activeCallEmail"
             :fallback-text="activeCallAvatarText"
             :fallback-bg="activeCallAvatarBg"
-            size="md"
+            size="org"
           />
           <UiIcon v-else :name="isGroupCall ? 'users-text' : 'phone-text'" />
         </div>

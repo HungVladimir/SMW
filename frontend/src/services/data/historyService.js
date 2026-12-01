@@ -63,6 +63,7 @@ export class HistoryService {
   addRecord({
     name = 'Ẩn danh',
     extension = '',
+    peerUuid = '',
     dept = '',
     duration = 0,
     direction = 'outbound',
@@ -88,6 +89,7 @@ export class HistoryService {
       date: dateStr,
       name,
       extension: String(extension || ''),
+      peerUuid: String(peerUuid || '').trim(),
       dept,
       duration: Math.max(0, parseInt(duration, 10) || 0),
       direction,

@@ -74,7 +74,7 @@ import { hasAvatarFailed, markAvatarFailed } from '@/state/avatarState.js'
 const props = defineProps({
   name: { type: String, default: '' },
   email: { type: String, default: '' },
-  size: { type: String, default: 'sm' },
+  size: { type: String, default: 'org' },
   fallbackText: { type: String, default: undefined },
   fallbackBg: { type: String, default: '' },
   transparentFallback: { type: Boolean, default: false },

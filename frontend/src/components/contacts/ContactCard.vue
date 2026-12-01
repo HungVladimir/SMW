@@ -38,7 +38,7 @@
 
     <!-- Ảnh đại diện thật theo idKnox hoặc chữ cái mặc định. -->
     <div class="avatar-wrap">
-      <UserAvatar class="contact-avatar" :name="contact.name" :email="contact.email" size="sm" />
+      <UserAvatar class="contact-avatar" :name="contact.name" :email="contact.email" size="org" />
     </div>
 
     <!-- Chấm màu hiển thị trạng thái ngay trước tên nhân viên. -->

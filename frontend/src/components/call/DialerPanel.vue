@@ -26,7 +26,7 @@
             class="preview-avatar"
             :name="contact.name"
             :email="contact.email"
-            size="sm"
+            size="org"
           />
           <div class="preview-info">
             <div class="preview-header-line">

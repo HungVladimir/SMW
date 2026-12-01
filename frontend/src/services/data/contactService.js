@@ -1,4 +1,4 @@
-import { mapDirectoryContacts } from '../../utils/contactMapper.js'
+import { isWazoUserUuid, mapDirectoryContacts } from '../../utils/contactMapper.js'
 import { normalizeExtension } from '../../utils/callPolicy.js'
 import {
   captureSessionContext,
@@ -15,7 +15,6 @@ const DIRECTORY_PAGE_SIZE = 30
 const LOOKUP_MAX_RESULTS = 100
 const IDENTITY_CACHE_LIMIT = 600
 const PRESENCE_FRESH_MS = 15000
-const WAZO_USER_UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const LINE_PRESENCE_STATES = new Set([
   'available',
   'unavailable',
@@ -82,7 +81,7 @@ function getConfiguredDirectorySourceUuid() {
 
 /** Kiểm tra thành viên trả về từ backend có khớp đúng bản ghi yêu thích đang bổ sung số không. */
 function matchesFavoriteMember(contact, member, source) {
-  if (WAZO_USER_UUID.test(contact.uuid)) return member.uuid === contact.uuid
+  if (isWazoUserUuid(contact.uuid)) return member.uuid === contact.uuid
   return (
     (contact.source === source.name || contact.source === source.uuid) &&
     member.rawId === contact.rawId
@@ -174,6 +173,7 @@ export class ContactService {
     this.pendingLookups = new Map()
     this.pendingPresence = new Map()
     this.pendingUuidBatches = new Map()
+    this.hydratedMemberUuids = new Set()
     this.directorySource = null
     this.pendingSource = null
     this.extensionChecks = new Map()
@@ -301,6 +301,13 @@ export class ContactService {
       if (!contact.directorySourceUuid && cached?.directorySourceUuid) {
         contact.directorySourceUuid = cached.directorySourceUuid
         contact.source = cached.source
+      }
+      // Giữ lại email và employeeId đã biết của cùng UUID khi lượt tra danh bạ/lookup mới thiếu.
+      if (cached && !contact.email && cached.email) {
+        contact.email = cached.email
+      }
+      if (cached && !contact.employeeId && cached.employeeId) {
+        contact.employeeId = cached.employeeId
       }
       // Kết quả SQL mới lại dùng UUID làm rawId. Giữ cặp Dird đã xác minh trong đúng nguồn
       // để lần thêm/bỏ sao kế tiếp vẫn trỏ vào cùng một liên hệ.
@@ -431,15 +438,32 @@ export class ContactService {
     return data
   }
 
-  /** Bổ sung định danh theo lô UUID đã được server cấp; không quét các trang danh bạ. */
+  /** Đồng bộ các trường định danh vừa nạp vào cache Yêu thích đang hiển thị nếu cùng UUID. */
+  _mergeContactFields(target, source) {
+    if (!target || !source) return
+    if (!target.uuid && source.uuid) target.uuid = source.uuid
+    if (!target.number && source.number) target.number = source.number
+    if (!target.email && source.email) target.email = source.email
+    if (!target.dept && source.dept) target.dept = source.dept
+    if (!target.description && source.description) target.description = source.description
+    if (!target.departmentState && source.departmentState)
+      target.departmentState = source.departmentState
+    if (!target.employeeId && source.employeeId) target.employeeId = source.employeeId
+    if (!target.directorySourceUuid && source.directorySourceUuid)
+      target.directorySourceUuid = source.directorySourceUuid
+  }
+
+  /** Bổ sung định danh theo lô UUID đã được server cấp; nạp thêm khi cache còn thiếu email. */
   async hydrateContactsByUuid(uuids) {
     const unique = [...new Set(uuids)].filter(Boolean)
     const context = captureSessionContext()
     const service = this
 
-    /** Giữ lại những UUID chưa có mặt trong cache định danh hiện tại. */
+    /** Giữ lại những UUID chưa có trong cache hoặc đã có nhưng chưa từng nạp email từ /members. */
     function isMissingIdentity(uuid) {
-      return !service.findContactByUuid(uuid)
+      const cached = service.findContactByUuid(uuid)
+      if (!cached) return true
+      return !cached.email && !service.hydratedMemberUuids.has(uuid)
     }
 
     for (let offset = 0; offset < unique.length; offset += DIRECTORY_PAGE_SIZE) {
@@ -462,7 +486,16 @@ export class ContactService {
         function isInBatch(contact) {
           return missing.includes(contact.uuid)
         }
-        service.rememberDirectoryContacts(contacts.filter(isInBatch))
+        const matched = contacts.filter(isInBatch)
+        const remembered = service.rememberDirectoryContacts(matched)
+        for (const id of missing) service.hydratedMemberUuids.add(id)
+        if (service.favoritesCache?.contacts?.length) {
+          const byUuid = new Map(remembered.map((item) => [item.uuid, item]))
+          for (const fav of service.favoritesCache.contacts) {
+            const updated = fav?.uuid && byUuid.get(fav.uuid)
+            if (updated) service._mergeContactFields(fav, updated)
+          }
+        }
       }
 
       const pending = hydrateBatch()
@@ -504,7 +537,7 @@ export class ContactService {
     )
       throw new Error('Chưa xác minh được hết các liên hệ dùng máy lẻ này.')
     const directoryMatch = this.findUniqueExtension(source.contacts, extension)
-    if (directoryMatch || !WAZO_USER_UUID.test(expectedUuid)) return directoryMatch
+    if (directoryMatch || !isWazoUserUuid(expectedUuid)) return directoryMatch
 
     // Một số nguồn không lập chỉ mục máy lẻ trong search. Với thẻ đã chọn, đọc trực tiếp UUID
     // và kiểm tra số hiện tại để không gọi vào máy lẻ cũ nếu tài khoản đã đổi số.
@@ -559,7 +592,7 @@ export class ContactService {
         const ids = new Set()
         const entryIds = new Set()
         for (const contact of batch) {
-          if (WAZO_USER_UUID.test(contact.uuid)) ids.add(contact.uuid)
+          if (isWazoUserUuid(contact.uuid)) ids.add(contact.uuid)
           // ID cục bộ có thể trùng giữa hai nguồn. Chỉ ghép nếu mục yêu thích thuộc đúng nguồn.
           else if (contact.source === source.name || contact.source === source.uuid)
             entryIds.add(contact.rawId)
@@ -584,12 +617,8 @@ export class ContactService {
       assertSessionContext(context)
       signal?.throwIfAborted()
       for (const [contact, member] of updates) {
-        contact.uuid = member.uuid
-        contact.number = member.number
-        if (!contact.dept && member.dept) contact.dept = member.dept
-        if (!contact.description && member.description) contact.description = member.description
-        if (!contact.departmentState && member.departmentState)
-          contact.departmentState = member.departmentState
+        this._mergeContactFields(contact, member)
+        if (member.uuid) this.hydratedMemberUuids.add(member.uuid)
       }
     } catch {
       assertSessionContext(context)
@@ -681,7 +710,9 @@ export class ContactService {
         /** Giữ thẻ thiếu số trong Yêu thích mà không ghi đè định danh đầy đủ đã đọc từ Dird. */
         function rememberFavorite(contact) {
           if (contact.number) return reactive(service.rememberDirectoryContacts([contact])[0])
-          return reactive({ ...contact, ...service.directoryContactStatus(contact.uuid) })
+          const cached = contact.uuid ? service.findContactByUuid(contact.uuid) : null
+          const email = contact.email || cached?.email || ''
+          return reactive({ ...contact, email, ...service.directoryContactStatus(contact.uuid) })
         }
 
         const favorites = contacts.map(rememberFavorite)
@@ -897,7 +928,7 @@ export class ContactService {
 
   /** Tra ID liên hệ theo UUID trong đúng nguồn công bố kết quả SQL trước khi gửi lệnh ghi. */
   async _resolveVerifiedDirdFavoriteEntry(contact, sourceUuid, context) {
-    if (!WAZO_USER_UUID.test(contact.uuid) || !WAZO_USER_UUID.test(sourceUuid))
+    if (!isWazoUserUuid(contact.uuid) || !isWazoUserUuid(sourceUuid))
       throw new Error('Liên hệ chưa có định danh nguồn Wazo hợp lệ.')
 
     /** Giữ lại đúng bản ghi Dird khớp UUID và có định danh entry hợp lệ để thao tác yêu thích. */
@@ -1227,6 +1258,7 @@ export class ContactService {
     this.pendingLookups.clear()
     this.pendingPresence.clear()
     this.pendingUuidBatches.clear()
+    this.hydratedMemberUuids.clear()
     this.extensionChecks.clear()
     this.presenceRevisions.clear()
     this.pendingSource = null

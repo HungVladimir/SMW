@@ -121,7 +121,7 @@
                 class="group-member-avatar"
                 :name="member.name"
                 :email="member.email"
-                size="sm"
+                size="org"
               />
               <span class="group-member-details">
                 <strong>{{ member.name }}</strong>

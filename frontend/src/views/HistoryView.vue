@@ -108,7 +108,7 @@
               class="history-avatar-media"
               :name="call.name"
               :email="historyAvatarEmail(call)"
-              size="sm"
+              size="org"
               transparent-fallback
             />
             <UiIcon
@@ -233,6 +233,7 @@ import { contactService, historyService, recordingService } from '@/services/ind
 import { logger } from '@/services/common/loggerService.js'
 import { callState } from '@/state/callState.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
+import { isWazoUserUuid } from '@/utils/contactMapper.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 
 /** Chỉ cho phát lại file ghi âm khi không có cuộc gọi thoại hoặc chuông đến đang chiếm loa. */
@@ -270,11 +271,10 @@ function historyDepartment(call) {
   return (call.peerUuid && contactService.findContactByUuid(call.peerUuid)?.dept) || call.dept || ''
 }
 
-/** Đọc email của đối phương từ danh bạ đã tải để nạp ảnh đại diện mà không đoán sai khi đổi số. */
+/** Đọc email của đối phương theo UUID để nạp ảnh đại diện, giữ chữ cái khi chỉ có máy lẻ. */
 function historyAvatarEmail(call) {
   if (call.peerEmail) return call.peerEmail
-  if (call.peerUuid) return contactService.findContactByUuid(call.peerUuid)?.email || ''
-  return call.extension ? contactService.findContactByExtension(call.extension)?.email || '' : ''
+  return call.peerUuid ? contactService.findContactByUuid(call.peerUuid)?.email || '' : ''
 }
 const recordingsMap = ref({})
 
@@ -333,27 +333,27 @@ const formatTime = (seconds) => {
   return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
 }
 
-/** Rút trích peerUuid của bản ghi CDR phục vụ tra cứu phòng ban còn thiếu. */
+/** Rút trích peerUuid hợp lệ của bản ghi CDR phục vụ tra cứu bộ phận và email còn thiếu. */
 function extractCallPeerUuid(call) {
-  return call.peerUuid
+  return isWazoUserUuid(call.peerUuid) ? String(call.peerUuid).trim() : ''
 }
 
-/** Giữ lại UUID hợp lệ chưa có đủ thông tin danh bạ/phòng ban trong bộ nhớ hiện tại. */
-function needsDepartmentLookup(uuid) {
+/** Giữ lại UUID hợp lệ chưa có đủ thông tin phòng ban hoặc email trong bộ nhớ hiện tại. */
+function needsContactLookup(uuid) {
   const contact = uuid && contactService.findContactByUuid(uuid)
-  return Boolean(uuid && (!contact || !contact.dept))
+  return Boolean(uuid && (!contact || !contact.dept || !contact.email))
 }
 
-/** Bổ sung bộ phận theo peerUuid từ backend danh bạ khi CDR thiếu thông tin phòng ban. */
-const hydrateHistoryDepartments = async (list, request, context) => {
-  const missingUuids = [...new Set(list.map(extractCallPeerUuid).filter(needsDepartmentLookup))]
+/** Bổ sung hồ sơ (email, bộ phận) theo peerUuid từ backend danh bạ; không tra theo số máy lẻ. */
+const hydrateHistoryContacts = async (list, request, context) => {
+  const missingUuids = [...new Set(list.map(extractCallPeerUuid).filter(needsContactLookup))]
   if (!missingUuids.length) return
   try {
-    await contactService.getSavedGroupMembers(missingUuids)
+    await contactService.hydrateContactsByUuid(missingUuids)
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
   } catch (err) {
     // Giữ lịch sử cuộc gọi đang hiển thị nếu nguồn danh bạ tạm thời chưa phản hồi.
-    logger.warn('API', 'Chưa bổ sung được phòng ban cho lịch sử cuộc gọi:', err)
+    logger.warn('API', 'Chưa bổ sung được hồ sơ cho lịch sử cuộc gọi:', err)
   }
 }
 
@@ -375,7 +375,7 @@ const fetchHistory = async (force = false) => {
     // muộn sau hủy/đổi phiên.
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
     calls.value = [...list]
-    void hydrateHistoryDepartments(list, request, context)
+    void hydrateHistoryContacts(list, request, context)
     syncRecordingsAvailability()
   } catch (err) {
     logger.error('API', 'Lỗi khi tải lịch sử cuộc gọi:', err)

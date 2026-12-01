@@ -170,6 +170,7 @@ const props = defineProps({
   peekContacts: { type: Function, default: null },
   loadDepartments: { type: Function, default: null },
   refreshPresence: { type: Function, required: true },
+  hydrateContacts: { type: Function, default: null },
 })
 const emit = defineEmits([
   'call',
@@ -402,10 +403,13 @@ function syncPresence(event) {
     props.refreshPresence(contacts, !event || event.type === 'smartcall-directory-reconnect')
 }
 
-/** Nạp presence khi dữ liệu đổi, tách khỏi computed lọc để sự kiện không lặp request. */
+/** Nạp presence và bổ sung định danh/email còn thiếu khi dữ liệu đổi. */
 function syncLoadedContacts() {
   const contacts = showRecent.value ? props.recentContacts : results.contacts.value
-  if (props.active && contacts.length) props.refreshPresence(contacts, false)
+  if (props.active && contacts.length) {
+    props.refreshPresence(contacts, false)
+    props.hydrateContacts?.(contacts)
+  }
 }
 watch(
   [results.contacts, showRecent, () => props.active, () => props.recentContacts],

@@ -19,7 +19,7 @@
               :name="callerName"
               :email="callerEmail"
               :fallback-text="initials"
-              size="md"
+              size="org"
               transparent-fallback
             />
           </div>

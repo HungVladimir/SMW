@@ -1,6 +1,6 @@
 import { requestSingleId } from './singleIdApi.js'
 import { getSdkAuthenticationGate } from './sdkAuthenticationGate.js'
-import { mapUserProfile } from '../../utils/userProfile.js'
+import { extractProfileEmail, mapUserProfile } from '../../utils/userProfile.js'
 import {
   captureSessionContext,
   assertSessionContext,
@@ -90,6 +90,8 @@ export class AuthService {
     this.isRefreshingToken = false
     this.refreshPromise = null
     this.refreshTokenRevoked = false
+    this.profileEmailLookupPromise = null
+    this.pendingProfileEmailUuid = ''
     this.getOrCreateBrowserClientId()
   }
 
@@ -199,6 +201,8 @@ export class AuthService {
     }
     this._clearTabSessionStorage()
     clearFailedAvatars()
+    this.profileEmailLookupPromise = null
+    this.pendingProfileEmailUuid = ''
     userSessionState.extension = ''
     userSessionState.userUuid = ''
     userSessionState.displayName = ''
@@ -586,6 +590,8 @@ export class AuthService {
       Boolean(previousSession) || this.sdkAuthentication.isAuthenticationPending
     this.isSessionRevoked = revoked
     invalidateSession()
+    this.profileEmailLookupPromise = null
+    this.pendingProfileEmailUuid = ''
     this.isRefreshingToken = false
     this.refreshPromise = null
     logger.clearLogs()
@@ -1218,6 +1224,87 @@ export class AuthService {
     })
   }
 
+  /** Đọc JSON hồ sơ an toàn theo từng URL; chỉ giữ lỗi hủy/đổi phiên để tránh dùng dữ liệu cũ. */
+  async _fetchOptionalProfileJson(url, token, context, request) {
+    const isSameOrigin = url.startsWith('/')
+    try {
+      const response = await request(url, {
+        ...(isSameOrigin ? { credentials: 'same-origin' } : {}),
+        headers: { 'X-Auth-Token': token, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      })
+      if (!response.ok) return null
+      return await response.json()
+    } catch (error) {
+      if (error?.name === 'StaleSessionError' || !isSessionContextCurrent(context)) throw error
+      return null
+    }
+  }
+
+  /** Bổ sung email khi Confd users/{uuid} thiếu trường email hoặc chặn quyền đọc của user thường. */
+  async _resolveMissingProfileEmail(userUuid, context, request) {
+    if (!userUuid) return ''
+    const host = this.getHostUrl()
+    const uuid = encodeURIComponent(userUuid)
+    const fallbackUrls = [
+      `${host}/api/confd/1.1/users/me`,
+      `${host}/api/auth/0.1/users/${uuid}`,
+      `/api/directory/members?ids=${uuid}`,
+    ]
+    for (const url of fallbackUrls) {
+      const token = this.getToken()
+      if (!token || !this.isAuthenticated() || !isSessionContextCurrent(context)) return ''
+      const data = await this._fetchOptionalProfileJson(url, token, context, request)
+      const record = Array.isArray(data?.items) ? data.items[0] : data
+      const resolved = extractProfileEmail(record)
+      if (resolved) return resolved
+    }
+    return ''
+  }
+
+  /** Nạp bổ sung email cho avatar tài khoản sau khi vào màn hình gọi mà không chặn bước đăng nhập. */
+  async ensureProfileEmail() {
+    if (!this.isAuthenticated()) return ''
+    if (userSessionState.email) return userSessionState.email
+    const context = captureSessionContext()
+    const targetUuid = this.getCurrentUserUuid()
+    if (!targetUuid || this.pendingProfileEmailUuid !== targetUuid) {
+      return userSessionState.email || ''
+    }
+    if (this.profileEmailLookupPromise) return await this.profileEmailLookupPromise
+
+    const service = this
+    /** Kiểm tra lần lượt các nguồn email dự phòng và chỉ ghi state nếu phiên gốc còn hiệu lực. */
+    const lookupPromise = (async () => {
+      try {
+        const request = createSessionFetch(context)
+        const resolved = await service._resolveMissingProfileEmail(targetUuid, context, request)
+        if (
+          !isSessionContextCurrent(context) ||
+          !service.isAuthenticated() ||
+          service.getCurrentUserUuid() !== targetUuid
+        ) {
+          return ''
+        }
+        service.pendingProfileEmailUuid = ''
+        if (resolved && !userSessionState.email) {
+          userSessionState.email = resolved
+        }
+        return userSessionState.email || resolved || ''
+      } catch (error) {
+        if (error?.name === 'StaleSessionError' || !isSessionContextCurrent(context)) return ''
+        return ''
+      } finally {
+        if (service.profileEmailLookupPromise === lookupPromise) {
+          service.profileEmailLookupPromise = null
+        }
+      }
+    })()
+
+    this.profileEmailLookupPromise = lookupPromise
+    return await lookupPromise
+  }
+
   /** Hoàn thiện và commit hồ sơ ở tầng auth; LoginView không tự gọi Confd. */
   async synchronizeUserProfile(session, username = '') {
     const context = captureSessionContext(),
@@ -1247,6 +1334,7 @@ export class AuthService {
       profile.department = this.singleIdProfile.department || profile.department
       profile.email = this.singleIdProfile.email || profile.email
     }
+    this.pendingProfileEmailUuid = !profile.email && session?.uuid ? session.uuid : ''
     this._persistUserProfile(profile)
     return profile
   }

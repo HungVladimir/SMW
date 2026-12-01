@@ -70,7 +70,7 @@
               @click.stop="toggleContact(c)"
             />
           </div>
-          <UserAvatar class="add-item-avatar" :name="c.name" :email="c.email" size="sm" />
+          <UserAvatar class="add-item-avatar" :name="c.name" :email="c.email" size="org" />
           <div class="add-item-info">
             <div class="add-item-name">{{ c.name }}</div>
             <div class="add-item-sub">

@@ -92,6 +92,7 @@
         :peek-contacts="peekDirectoryContacts"
         :load-departments="loadDepartments"
         :refresh-presence="refreshVisiblePresence"
+        :hydrate-contacts="hydrateMissingDirectoryContacts"
         @call="handleCallFromPanel"
         @remember="rememberContact"
         @favorite="toggleFavorite"
@@ -124,6 +125,7 @@ import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  authService,
   callService,
   groupCallService,
   contactService,
@@ -140,6 +142,7 @@ import AddParticipantModal from '@/components/call/AddParticipantModal.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
 import CallGroupsView from './CallGroupsView.vue'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
+import { isWazoUserUuid } from '@/utils/contactMapper.js'
 
 // View chỉ nối router/state với service và chuyển dữ liệu cho các cụm giao diện.
 const searchTerm = ref('')
@@ -165,6 +168,16 @@ function peekDirectoryContacts(query) {
 /** Chuyển lệnh tải presence khi panel lấy lại focus hoặc khi socket mở lại. */
 function refreshVisiblePresence(contacts, force, signal) {
   void contactService.refreshDirectoryPresence(contacts, force, signal)
+}
+
+/** Bổ sung email/phòng ban từ backend cho liên hệ gần đây hoặc yêu thích chưa có email. */
+function hydrateMissingDirectoryContacts(contacts) {
+  const uuids = contacts
+    .filter((contact) => isWazoUserUuid(contact?.uuid) && !contact.email)
+    .map((contact) => String(contact.uuid).trim())
+  if (uuids.length && typeof contactService.hydrateContactsByUuid === 'function') {
+    void contactService.hydrateContactsByUuid(uuids).catch(() => {})
+  }
 }
 
 /** Lấy tên các bộ phận trước khi chọn, tránh đoán từ trang hiện tại. */
@@ -631,6 +644,7 @@ function registerCallViewListeners() {
 function activateCallsView() {
   directoryActive.value = true
   if (route.query.q) searchTerm.value = String(route.query.q)
+  void authService?.ensureProfileEmail?.()
 }
 
 /** Hủy truy vấn tìm khi rời tab giữ bằng KeepAlive. */

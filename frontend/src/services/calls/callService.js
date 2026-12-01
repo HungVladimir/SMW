@@ -626,6 +626,7 @@ export class CallService {
             ? `Máy lẻ ${incoming.extension || incoming.number}`
             : 'Đồng nghiệp'),
         extension: incoming.extension || incoming.number || '',
+        peerUuid: incoming.peerUuid || '',
         dept: incoming.dept || '',
         duration: 0,
         direction: 'inbound',
@@ -660,6 +661,7 @@ export class CallService {
         this.historyService.addRecord({
           name: active.name || (active.number ? `Máy lẻ ${active.number}` : 'Đồng nghiệp'),
           extension: active.number || '',
+          peerUuid: active.peerUuid || '',
           dept: active.dept || '',
           duration: finalDuration,
           direction: active.direction || 'outbound',

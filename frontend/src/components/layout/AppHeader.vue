@@ -36,7 +36,7 @@
       </select>
 
       <div class="user-profile">
-        <UserAvatar class="avatar-sm" :name="userName" :email="userSessionState.email" size="sm" />
+        <UserAvatar class="avatar-sm" :name="userName" :email="userSessionState.email" size="org" />
         <div class="user-info">
           <span class="user-name">{{ userDisplayName }}</span>
         </div>

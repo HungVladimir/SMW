@@ -36,6 +36,7 @@ function rejectBusyIncomingCall(callService, callSession, extension) {
   callService.historyService.addRecord({
     name,
     extension,
+    peerUuid: contact?.uuid || '',
     dept,
     duration: 0,
     direction: 'inbound',
