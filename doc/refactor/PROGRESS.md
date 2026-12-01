@@ -2,7 +2,9 @@
 
 ## URL danh bạ cho App và Postman
 
-01/12/2026. Bổ sung `GET /api/user`, `GET /api/department`, `GET /api/department/user` và `GET /api/favorite/user` với token Wazo của người gọi. Ba route danh bạ dùng chung kiểm tra quyền và cấu hình nguồn Dird/PostgreSQL hiện có. Danh sách toàn nguồn phân trang tối đa 50 mục mỗi request. Danh sách theo bộ phận trả đủ trong một request. Yêu thích đọc từ Dird bằng token của chính chủ và chuẩn hóa về `items`. [Hướng dẫn gọi và Postman Collection](../SMARTCALL_API_POSTMAN.md#bốn-api-danh-bạ-cho-app)
+01/12/2026. Bổ sung `GET /api/user`, `GET /api/department`, `GET /api/department/user` và `GET /api/favorite/user` với token Wazo của người gọi. Ba route danh bạ dùng chung kiểm tra quyền và cấu hình nguồn Dird/PostgreSQL hiện có. Danh sách toàn nguồn phân trang tối đa 50 mục mỗi request. Danh sách theo bộ phận trả đủ trong một request. Yêu thích đọc từ Dird bằng token của chính chủ và chuẩn hóa về `items`. [Hướng dẫn Postman, Android Java và Web](../SMARTCALL_API_POSTMAN.md#bốn-api-danh-bạ-cho-app-và-web)
+
+01/12/2026. Người dùng báo đã thử chạy SmartCall với nguồn PostgreSQL trong buổi sáng và các thao tác đã thử hoạt động ổn. Chưa ghi nhận chi tiết từng request hoặc số liệu tải từ lượt thử này.
 
 ## Xem ảnh đại diện lớn
 

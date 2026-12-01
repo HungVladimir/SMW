@@ -29,6 +29,8 @@ if (!(Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
 
 ## API danh bạ cho Web và App
 
+Bốn URL ngắn dùng chung cho Postman, Android và Web gồm `GET /api/user`, `GET /api/department`, `GET /api/department/user` và `GET /api/favorite/user`. Xem cách truyền token, lấy từng trang và chọn nguồn Dird hoặc PostgreSQL. [Hướng dẫn và ví dụ tích hợp](doc/SMARTCALL_API_POSTMAN.md#bốn-api-danh-bạ-cho-app-và-web)
+
 Gửi token Wazo của người đăng nhập trong header X-Auth-Token. App có thể bỏ source để backend lấy nguồn Wazo đầu tiên trong profile Dird của người đó. Khi chỉ định source, backend kiểm tra quyền đọc nguồn đó.
 
 ~~~http

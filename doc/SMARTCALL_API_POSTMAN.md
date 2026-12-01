@@ -15,7 +15,7 @@ Tài liệu tham khảo thêm:
 
 ---
 
-## Bốn API danh bạ cho App
+## Bốn API danh bạ cho App và Web
 
 Import collection và environment mẫu, chọn thư mục **API danh bạ cho App** rồi điền `backend_base` và `wazo_user_token`. Cả bốn request gửi `X-Auth-Token: {{wazo_user_token}}` tới SmartCall.
 
@@ -27,6 +27,71 @@ Import collection và environment mẫu, chọn thư mục **API danh bạ cho A
 | `/api/favorite/user` | Không bắt buộc | `items` là danh sách Yêu thích của chủ token. `uuid` có thể rỗng đối với mục Dird thiếu liên kết tài khoản. `id` và `source` giữ định danh mục khi Dird cung cấp. |
 
 Các danh sách người dùng từ `/api/user` và `/api/department/user` bỏ qua chính tài khoản gọi API, theo hành vi danh bạ hiện tại. Ba route danh bạ đầu tiên hỗ trợ `source` và `refresh` như API danh bạ hiện hành.
+
+Mỗi liên hệ có `uuid`, `name`, `number`, `email`, `employee_id`, `department` và `department_state`. Đọc `number` và `employee_id` dưới dạng chuỗi để giữ số 0 đầu. Danh sách Yêu thích có thể thiếu số máy lẻ, mã nhân viên hoặc UUID tùy dữ liệu Wazo Dird trả về. `items: []` là kết quả hợp lệ. Với `401`, làm mới phiên Wazo hoặc đăng nhập lại. Với `403`, kiểm tra tenant và quyền token. `502` báo lỗi khi đọc Wazo, còn `503` trên route dùng PostgreSQL báo nguồn DB đang gián đoạn.
+
+### Postman
+
+1. Import [Collection](postman/SmartCall_Open_Endpoints.postman_collection.json) và [Environment mẫu](postman/SmartCall_Local.postman_environment.json). Chọn environment vừa import, đặt `backend_base` thành `http://127.0.0.1:8801` khi chạy local hoặc URL HTTPS SmartCall đã triển khai.
+2. Điền `wazo_user_token` bằng token người dùng Wazo còn hiệu lực. Bốn request trong thư mục **API danh bạ cho App** đã cài sẵn header và có kiểm tra HTTP `200` cùng mảng `items`.
+3. Gọi **Danh sách người dùng**, bắt đầu `offset=0`. Nếu `offset + items.length < total`, gọi tiếp với `offset` bằng tổng đó. Dừng khi `items` rỗng hoặc đã đủ `total`.
+4. Gọi **Danh sách bộ phận**, sao chép một tên trong `items` vào biến `test_department`, rồi gọi **Người dùng thuộc bộ phận**. Gọi **Người dùng yêu thích của tài khoản** bằng cùng token để xem các liên hệ đã đánh dấu sao.
+
+### App Android bằng Java và Retrofit
+
+Dùng base URL HTTPS của **SmartCall**, có dấu `/` cuối, cùng Gson converter trong Retrofit. Với Android Emulator chạy cùng máy backend, có thể dùng `http://10.0.2.2:8801/` trong bản debug đã cho phép HTTP. Truyền token Wazo của phiên hiện tại vào từng lời gọi. Retrofit tự mã hóa tên bộ phận qua `@Query`.
+
+```java
+import com.google.gson.JsonObject;
+import retrofit2.Call;
+import retrofit2.http.GET;
+import retrofit2.http.Header;
+import retrofit2.http.Query;
+
+interface SmartCallDirectoryApi {
+    // Lấy một trang danh bạ và đọc total, offset để tải tiếp.
+    @GET("api/user")
+    Call<JsonObject> listUsers(@Header("X-Auth-Token") String token,
+                              @Query("limit") int limit, @Query("offset") int offset);
+
+    // Lấy danh sách tên bộ phận để hiển thị trong bộ chọn.
+    @GET("api/department")
+    Call<JsonObject> listDepartments(@Header("X-Auth-Token") String token);
+
+    // Lấy đủ liên hệ thuộc bộ phận mà người dùng đã chọn.
+    @GET("api/department/user")
+    Call<JsonObject> listDepartmentUsers(@Header("X-Auth-Token") String token,
+                                        @Query("department") String department);
+
+    // Lấy danh sách Yêu thích của chủ token.
+    @GET("api/favorite/user")
+    Call<JsonObject> listFavoriteUsers(@Header("X-Auth-Token") String token);
+}
+```
+
+Khởi tạo interface bằng `retrofit.create(SmartCallDirectoryApi.class)`. Gọi `listUsers(token, 50, 0)` cho trang đầu, `listDepartments(token)` để nạp bộ chọn, `listDepartmentUsers(token, selectedDepartment)` khi chọn bộ phận và `listFavoriteUsers(token)` khi mở Yêu thích. Dùng `enqueue()` và chỉ đọc `response.body().getAsJsonArray("items")` sau khi đã kiểm tra `response.isSuccessful()` và body có dữ liệu. Dùng `response.code()` để xử lý lỗi HTTP.
+
+### Web SmartCall
+
+Trong service frontend, lấy token bằng `authService.getToken()` và dùng `requestSmartCall` từ `services/common/smartCallApi.js`. Helper tự thêm `/api/` và header `X-Auth-Token`. Vite chuyển `/api` từ cổng `8800` sang FastAPI cổng `8801`. Khi triển khai Web, các đường dẫn tương đối dưới đây cần được phục vụ qua cùng origin của Web.
+
+```js
+// Ví dụ trong service có sẵn requestSmartCall và authService.
+const token = authService.getToken()
+const usersPage = await requestSmartCall('user?limit=50&offset=0', token)
+const departments = await requestSmartCall('department', token)
+
+// Gọi khi người dùng chọn một tên trong departments.items.
+const departmentQuery = new URLSearchParams({ department: selectedDepartment })
+const departmentUsers = await requestSmartCall(`department/user?${departmentQuery}`, token)
+
+// Gọi khi người dùng mở danh sách Yêu thích.
+const favorites = await requestSmartCall('favorite/user', token)
+```
+
+Các màn hình Web hiện tại vẫn gọi `/api/directory/*` cho danh bạ và Wazo Dird cho Yêu thích. Ví dụ trên dành cho Web muốn tích hợp bốn URL ngắn. [Helper Web](../frontend/src/services/common/smartCallApi.js)
+
+### Chọn nguồn Dird hoặc PostgreSQL
 
 Trong `backend/.env`, đặt `SMARTCALL_DIRECTORY_SOURCE=dird` để lấy danh bạ từ API Wazo Dird. Với `SMARTCALL_DIRECTORY_SOURCE=postgres`, điền `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` và các biến `SMARTCALL_WAZO_PG_*`, sau đó khởi động lại backend. Ba route danh bạ đầu tiên đọc PostgreSQL khi nguồn được phân giải khớp UUID nội bộ đã cấu hình. Backend vẫn kiểm tra token, tenant và quyền đọc nguồn qua Wazo. Nguồn khác và truy vấn `/api/user` dùng lọc `presence` ở chế độ phân trang vẫn đi qua Dird. `/api/favorite/user` luôn dùng Dird để đọc dấu sao của chủ token. [Cấu hình và nghiệm thu nguồn PostgreSQL](refactor/KE_HOACH_DOC_DANH_BA_POSTGRESQL_WAZO.md)
 
@@ -258,6 +323,7 @@ Tất cả endpoint dưới đây do Backend FastAPI trong thư mục `backend/`
 | **Proxy Ảnh đại diện** | `GET /api/avatar` | Web (`<UserAvatar>`) và App Android. Không bắt buộc header token. | Phương thức `GET` không kiểm tra `Origin`. |
 | **Cổng Wrapper Admin & Đăng ký nhanh** | `GET /api/wrapper/contexts`<br>`POST /api/wrapper`<br>`GET \| POST /api/register/check-email`<br>`POST /api/register` | App Android, Web thử nghiệm, Postman.<br>Bắt buộc `X-SmartCall-Test-Key: {{wrapper_test_key}}`. | **Postman / App Android:** không gửi `Origin` (`origin is None`) → backend **cho đi qua**.<br>**Trình duyệt:** `Origin` bắt buộc bằng `{{smartcall_origin}}`, sai → `403 ORIGIN_INVALID`. |
 | **Danh bạ SmartCall** | `GET /api/directory/contacts`<br>`GET /api/directory/departments`<br>`GET /api/directory/members` | App Android & Web (`ContactService`).<br>Bắt buộc `X-Auth-Token: {{wazo_user_token}}`. | Phương thức `GET` không kiểm tra `Origin`. |
+| **URL danh bạ ngắn** | `GET /api/user`<br>`GET /api/department`<br>`GET /api/department/user`<br>`GET /api/favorite/user` | App Android, Web và Postman. Bắt buộc `X-Auth-Token: {{wazo_user_token}}`. [Hướng dẫn tích hợp](#bốn-api-danh-bạ-cho-app-và-web) | Phương thức `GET` không kiểm tra `Origin`. |
 | **Nhóm gọi cá nhân** | `GET \| POST /api/call-groups`<br>`PUT \| DELETE /api/call-groups/{group}` | App Android & Web (`CallGroupsView`).<br>Bắt buộc `X-Auth-Token: {{wazo_user_token}}`. | **Postman / App Android:** `POST`, `PUT`, `DELETE` được phép khi `origin is None`.<br>**Trình duyệt:** bắt buộc `Origin == {{smartcall_origin}}`. |
 | **Single ID OIDC *(chỉ dành cho trình duyệt Web)*** | `GET /api/auth/login`, `callback`, `user_info`, `idp-logout/continue`; `POST /api/auth/wazo-session`, `logout`, `idp-logout` | Chỉ trình duyệt Web SSO (dùng Cookie `smartcall_session` + `X-CSRF-Token`). | Xem chi tiết ở **Phần 3**. |
 
