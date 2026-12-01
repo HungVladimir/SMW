@@ -15,6 +15,21 @@ Tài liệu tham khảo thêm:
 
 ---
 
+## Bốn API danh bạ cho App
+
+Import collection và environment mẫu, chọn thư mục **API danh bạ cho App** rồi điền `backend_base` và `wazo_user_token`. Cả bốn request gửi `X-Auth-Token: {{wazo_user_token}}` tới SmartCall.
+
+| GET | Tham số | Kết quả |
+| --- | --- | --- |
+| `/api/user` | `limit=50&offset=0` | `items`, `total`, `offset`. `limit` mặc định 30, tối đa 50. Lấy từng trang đến khi đủ `total`. |
+| `/api/department` | Không bắt buộc | `items` là tên các bộ phận. `has_unassigned` cho biết có liên hệ chưa khai báo bộ phận. |
+| `/api/department/user` | `department={{test_department}}` | `items` gồm toàn bộ liên hệ thuộc bộ phận. Lấy đúng tên từ `/api/department`. Có thể gửi `__unassigned__` khi `has_unassigned=true`. Thiếu tên hoặc tên trống trả `422`. |
+| `/api/favorite/user` | Không bắt buộc | `items` là danh sách Yêu thích của chủ token. `uuid` có thể rỗng đối với mục Dird thiếu liên kết tài khoản. `id` và `source` giữ định danh mục khi Dird cung cấp. |
+
+Các danh sách người dùng từ `/api/user` và `/api/department/user` bỏ qua chính tài khoản gọi API, theo hành vi danh bạ hiện tại. Ba route danh bạ đầu tiên hỗ trợ `source` và `refresh` như API danh bạ hiện hành.
+
+Trong `backend/.env`, đặt `SMARTCALL_DIRECTORY_SOURCE=dird` để lấy danh bạ từ API Wazo Dird. Với `SMARTCALL_DIRECTORY_SOURCE=postgres`, điền `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` và các biến `SMARTCALL_WAZO_PG_*`, sau đó khởi động lại backend. Ba route danh bạ đầu tiên đọc PostgreSQL khi nguồn được phân giải khớp UUID nội bộ đã cấu hình. Backend vẫn kiểm tra token, tenant và quyền đọc nguồn qua Wazo. Nguồn khác và truy vấn `/api/user` dùng lọc `presence` ở chế độ phân trang vẫn đi qua Dird. `/api/favorite/user` luôn dùng Dird để đọc dấu sao của chủ token. [Cấu hình và nghiệm thu nguồn PostgreSQL](refactor/KE_HOACH_DOC_DANH_BA_POSTGRESQL_WAZO.md)
+
 ## Phân biệt nhanh 2 nhóm máy chủ khi gọi API
 
 | Nhóm URL gốc | Biến Postman | Đường đi của request | Khi nào dùng |

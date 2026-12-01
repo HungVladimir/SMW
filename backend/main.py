@@ -67,6 +67,7 @@ class WazoSessionRequest(BaseModel):
 wrapper_register_router = APIRouter(tags=["wrapper_register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 directory_router = APIRouter(prefix="/api/directory", tags=["directory"])
+app_directory_router = APIRouter(prefix="/api", tags=["app_directory"])
 call_groups_router = APIRouter(prefix="/api/call-groups", tags=["call_groups"])
 avatar_router = APIRouter(tags=["avatar"])
 
@@ -443,6 +444,7 @@ async def logout(request: Request):
 
 # Lọc nguồn mà user được đọc trước khi cắt trang cố định.
 @directory_router.get("/contacts")
+@app_directory_router.get("/user", name="app_users")
 async def directory_contacts(
     request: Request,
     source: UUID | None = None,
@@ -517,6 +519,7 @@ async def directory_members(
 
 # Lấy danh mục bộ phận từ toàn bộ nguồn đã xác minh quyền.
 @directory_router.get("/departments")
+@app_directory_router.get("/department", name="app_departments")
 async def directory_departments(
     request: Request,
     source: UUID | None = None,
@@ -538,6 +541,38 @@ async def directory_departments(
         "fetched_at": snapshot.fetched_at,
         "refresh_state": refresh_state,
     }
+
+
+# Đọc đủ thành viên của một bộ phận từ cùng nguồn danh bạ đã xác minh quyền.
+@app_directory_router.get("/department/user")
+async def app_department_users(
+    request: Request,
+    department: str = Query(..., min_length=1, max_length=160),
+    source: UUID | None = None,
+    refresh: bool = False,
+    x_auth_token: str = Header(""),
+):
+    directory = request.app.state.directory
+    owner, token, key = await directory.actor(x_auth_token)
+    department = department.strip()
+    # Từ chối bộ phận trống để truy vấn luôn có phạm vi rõ ràng.
+    if not normalize(department):
+        raise HTTPException(422, "Cần tên bộ phận.")
+    snapshot, refresh_state = await directory.contacts(str(source) if source else None, token, key, refresh)
+    return dict(
+        search_contacts(snapshot.rows, "department", "", department, owner),
+        notice=snapshot.notice,
+        fetched_at=snapshot.fetched_at,
+        refresh_state=refresh_state,
+    )
+
+
+# Đọc mục Yêu thích theo chủ token đã xác thực, dùng token đó khi gọi Wazo Dird.
+@app_directory_router.get("/favorite/user")
+async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
+    directory = request.app.state.directory
+    _, token, _ = await directory.actor(x_auth_token)
+    return {"items": await directory.favorites(token)}
 
 
 # Đọc nhóm gọi của tài khoản đã xác thực.
@@ -585,6 +620,7 @@ def create_app(settings=None):
     app.include_router(wrapper_register_router)
     app.include_router(auth_router)
     app.include_router(directory_router)
+    app.include_router(app_directory_router)
     app.include_router(call_groups_router)
     app.include_router(avatar_router)
     return app

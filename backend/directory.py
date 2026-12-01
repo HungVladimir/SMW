@@ -98,6 +98,25 @@ def public_contact(row):
     )
 
 
+# Đổi hàng Yêu thích Dird sang dữ liệu liên hệ công khai và giữ ID mục theo nguồn.
+def favorite_contact(row, columns):
+    if not isinstance(row, dict):
+        raise HTTPException(502, "Wazo Dird trả mục Yêu thích không hợp lệ.")
+    contact = row
+    if columns is not None:
+        values = row.get("column_values")
+        if not isinstance(values, list):
+            raise HTTPException(502, "Wazo Dird trả hàng Yêu thích thiếu giá trị cột.")
+        contact = dict(zip(columns, values))
+    relations = row.get("relations")
+    if not isinstance(relations, dict):
+        relations = {}
+    user_uuid = relations.get("user_uuid") or row.get("user_uuid") or contact.get("uuid") or contact.get("user_uuid")
+    entry_id = relations.get("source_entry_id") or row.get("id") or contact.get("id") or contact.get("contact_id")
+    source = row.get("source") or row.get("backend") or contact.get("source")
+    return published_row(dict(contact, id=entry_id, source=source), user_uuid)
+
+
 # Dựng tên hiển thị từ các dạng dữ liệu mà Dird có thể trả.
 def contact_name(row):
     return str(row.get("name") or row.get("display_name") or row.get("displayName") or
@@ -254,7 +273,7 @@ class Directory:
         return user, token, key
 
     # Gọi API bằng token người dùng và nêu rõ bước lỗi mà không trả URL, token hay payload upstream.
-    async def read(self, path, token, *, operation, **params):
+    async def read(self, path, token, *, operation, allow_list=False, **params):
         headers = {"X-Auth-Token": token}
         # Với Dird, dùng tenant gốc của token như Web gọi trực tiếp. actor đã đối chiếu tenant này.
         if not path.startswith("/api/dird/"):
@@ -271,9 +290,27 @@ class Directory:
             data = response.json()
         except ValueError:
             raise HTTPException(502, f"{operation} trả dữ liệu không hợp lệ.") from None
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) and not (allow_list and isinstance(data, list)):
             raise HTTPException(502, f"{operation} trả dữ liệu không hợp lệ.")
         return data
+
+    # Đọc danh sách riêng từ Dird, hỗ trợ cả danh sách mục và bảng cột cùng một cấu trúc trả về.
+    async def favorites(self, token):
+        data = await self.read(
+            "/api/dird/0.1/directories/favorites/default", token,
+            operation="Wazo Dird (Yêu thích)", allow_list=True,
+        )
+        columns = None
+        items = data if isinstance(data, list) else data.get("items")
+        if not isinstance(items, list) and isinstance(data, dict):
+            items = data.get("results")
+            columns = data.get("column_types")
+            if not isinstance(columns, list) or not all(isinstance(name, str) for name in columns):
+                raise HTTPException(502, "Wazo Dird trả bảng Yêu thích không hợp lệ.")
+        if not isinstance(items, list):
+            raise HTTPException(502, "Wazo Dird trả danh sách Yêu thích không hợp lệ.")
+        rows = [favorite_contact(item, columns) for item in items]
+        return [public_contact(row) for row in rows]
 
     # Kiểm tra nguồn đã phân giải có dùng đường đọc PostgreSQL hay vẫn đi qua Dird.
     def _is_postgres_source(self, is_internal):

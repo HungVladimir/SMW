@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## URL danh bạ cho App và Postman
+
+01/12/2026. Bổ sung `GET /api/user`, `GET /api/department`, `GET /api/department/user` và `GET /api/favorite/user` với token Wazo của người gọi. Ba route danh bạ dùng chung kiểm tra quyền và cấu hình nguồn Dird/PostgreSQL hiện có. Danh sách toàn nguồn phân trang tối đa 50 mục mỗi request. Danh sách theo bộ phận trả đủ trong một request. Yêu thích đọc từ Dird bằng token của chính chủ và chuẩn hóa về `items`. [Hướng dẫn gọi và Postman Collection](../SMARTCALL_API_POSTMAN.md#bốn-api-danh-bạ-cho-app)
+
 ## Xem ảnh đại diện lớn
 
 30/11/2026. Bấm vào ảnh đã tải trong `UserAvatar` mở hộp thoại xem ảnh lớn. Web chỉ yêu cầu biến thể `xl` khi mở và thử `lg` rồi ảnh thu nhỏ nếu biến thể lớn không tải được. Thao tác trên avatar dừng ở nút xem ảnh để các thẻ danh bạ và hàng chọn thành viên giữ đúng trạng thái.

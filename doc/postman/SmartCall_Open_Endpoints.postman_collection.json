@@ -648,6 +648,79 @@
       ]
     },
     {
+      "name": "API danh bạ cho App",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('API trả danh sách thành công', function () {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().items).to.be.an('array');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Danh sách người dùng",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
+            "url": {
+              "raw": "{{backend_base}}/api/user?limit=50&offset=0",
+              "host": ["{{backend_base}}"],
+              "path": ["api", "user"],
+              "query": [{ "key": "limit", "value": "50" }, { "key": "offset", "value": "0" }]
+            },
+            "description": "Đọc danh bạ theo quyền của token. Tăng offset thêm 50 cho tới khi đã lấy đủ total."
+          }
+        },
+        {
+          "name": "Danh sách bộ phận",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
+            "url": {
+              "raw": "{{backend_base}}/api/department",
+              "host": ["{{backend_base}}"],
+              "path": ["api", "department"]
+            },
+            "description": "Lấy tên bộ phận từ items để dùng cho request Người dùng thuộc bộ phận."
+          }
+        },
+        {
+          "name": "Người dùng thuộc bộ phận",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
+            "url": {
+              "raw": "{{backend_base}}/api/department/user?department={{test_department}}",
+              "host": ["{{backend_base}}"],
+              "path": ["api", "department", "user"],
+              "query": [{ "key": "department", "value": "{{test_department}}" }]
+            },
+            "description": "Đặt test_department theo tên trả về từ API bộ phận. Dùng __unassigned__ để đọc mục chưa khai báo khi có has_unassigned."
+          }
+        },
+        {
+          "name": "Người dùng yêu thích của tài khoản",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
+            "url": {
+              "raw": "{{backend_base}}/api/favorite/user",
+              "host": ["{{backend_base}}"],
+              "path": ["api", "favorite", "user"]
+            },
+            "description": "Trả items từ Yêu thích Wazo Dird của chủ token. Dùng cùng backend_base ở cả chế độ dird và postgres."
+          }
+        }
+      ]
+    },
+    {
       "name": "2. API SmartCall dùng User Token (Port 8801 / 8800)",
       "item": [
         {
