@@ -177,7 +177,8 @@ Mở terminal thứ hai, chạy `npm --prefix frontend run dev`, rồi mở `htt
 
 | Bạn thấy gì | Kiểm tra ở đâu |
 | --- | --- |
-| Không có dòng `Single ID authorize` | Kiểm tra phản hồi của `/api/auth/login`, Redis và khả năng backend truy cập discovery. |
+| Không có dòng `Single ID authorize` | Kiểm tra cờ log đã được nạp, phản hồi của `/api/auth/login` và khả năng backend truy cập discovery. |
+| Có dòng `Single ID authorize` nhưng `/api/auth/login` trả `SESSION_STORE_UNAVAILABLE` | Kiểm tra Redis. FastAPI ghi log authorize trước khi lưu giao dịch và trả `302` sang IdP. |
 | Có dòng `Single ID authorize` nhưng browser dừng ở trang IdP | Đối chiếu client đã bật, endpoint, redirect URI, scope và PKCE với đội Single ID. Gửi giờ xảy ra lỗi và mã tham chiếu trên trang IdP nếu có. |
 | Callback báo `STATE_INVALID` hoặc `STATE_EXPIRED` | Mở lại trang login đúng origin, giữ cùng trình duyệt và bắt đầu lượt đăng nhập mới. |
 | Callback về SmartCall rồi báo `502 UPSTREAM_UNAVAILABLE` | Kiểm tra giới hạn mạng/CA phía backend và xác nhận phương thức xác thực token của client. Kiểm tra JWKS nếu IdP đã đổi code thành công. |
