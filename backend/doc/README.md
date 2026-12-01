@@ -44,6 +44,7 @@ Chỉ chạy frontend không tự khởi động Python. Proxy /api của Vite g
 | SMARTCALL_IDP_SCOPE | Mặc định openid |
 | SMARTCALL_IDP_PKCE_ENABLED | Mặc định true/S256; chỉ tắt khi xác nhận IdP/client không hỗ trợ |
 | SMARTCALL_IDP_REQUIRE_VERIFIED_EMAIL | Mặc định false cho IdP nội bộ không có claim email_verified. Nếu claim là false vẫn từ chối. Nếu true thì bắt buộc claim true |
+| SMARTCALL_IDP_LOG_AUTH_REQUEST | Mặc định false. Bật tạm để xem endpoint authorize, callback, scope, PKCE và mã lỗi nếu IdP quay lại |
 | SMARTCALL_ALLOWED_EMAIL_DOMAINS | Mặc định samsung.com; email từ JWT đã xác minh, không nhận từ form/frontend |
 | SMARTCALL_REDIS_URL | Redis chứa giao dịch/phiên, namespace smartcall riêng |
 | SMARTCALL_TLS_CA_FILE | Đường dẫn PEM CA nội bộ, dùng cho HTTP tới IdP/Wazo; không tắt verify TLS |
@@ -127,6 +128,60 @@ Logout hiện tại hủy phiên ứng dụng và SDK Wazo, **không đăng xu�
 Trang /callback hiển thị hồ sơ và lỗi nếu chưa cấu hình Wazo. Khi đủ cấu hình và SDK nhận phiên thành công, trang tự chuyển /calls; không cần quay lại form mật khẩu. Không đặt token/password vào URL.
 
 ## 6. Lỗi thường gặp
+
+### Đổi sang client Single ID của SmartCall
+
+Nếu trang IdP hiện `OAuth Processing Error Message` ngay khi bấm Single ID, bắt đầu ở request authorize. Mẫu `redirect.jsp` của IdP nhận authorization code cho ứng dụng Java. SmartCall nhận code bằng `GET /api/auth/callback` và sau đó chuyển trình duyệt đến `/callback` để hiển thị hồ sơ.
+
+1. Xác nhận với đội Single ID rằng client mới đã được bật trên đúng môi trường IdP và đã đăng ký chính xác `SMARTCALL_PUBLIC_ORIGIN` cộng `/api/auth/callback`. Ví dụ dev local theo cấu hình mẫu dùng `http://localhost:8800/api/auth/callback`. Với Web công ty đăng ký URL HTTPS đang dùng thực tế.
+2. Nạp `SMARTCALL_IDP_CLIENT_ID` và `SMARTCALL_IDP_CLIENT_SECRET` mới qua cấu hình riêng của tiến trình backend. Xác nhận `SMARTCALL_IDP_ISSUER` và `SMARTCALL_IDP_DISCOVERY_URL` theo metadata mà đội IdP cung cấp. Kiểm tra `authorization_endpoint` và `token_endpoint` trong discovery thuộc môi trường của client. `SMARTCALL_IDP_JWKS_URI` chỉ cần khi có override được xác nhận.
+3. Đặt `SMARTCALL_IDP_LOG_AUTH_REQUEST=true`, khởi động lại FastAPI và bấm Single ID một lần. Dòng `Single ID authorize` cho biết endpoint, callback, scope và PKCE được gửi. Nếu IdP quay lại callback với state hợp lệ, dòng `Single ID authorize response` ghi mã OAuth đã lọc. Nếu trình duyệt dừng ở IdP, gửi giờ xảy ra lỗi, callback và mã tham chiếu trên trang lỗi cho đội Single ID để họ tra log đăng ký client. Tắt biến sau khi chẩn đoán.
+4. Nếu authorize được chấp nhận nhưng đổi code lỗi, hỏi phương thức xác thực token endpoint được đăng ký cho client. `backend/oidc.py::exchange_code` hiện gửi `client_secret_post`. Chỉ bổ sung phương thức khác khi IdP xác nhận yêu cầu. Giữ PKCE `S256` khi client hỗ trợ. Nếu xác thực xong nhưng thiếu hồ sơ, đối chiếu scope và vị trí các claim `email`, `department`, `employeeNumber` trước khi sửa `build_profile`.
+
+#### Chạy thử client mới bằng PowerShell
+
+Mở repo trên máy có mạng công ty hoặc VPN. Cần Redis đang chạy theo cấu hình backend và quyền truy cập Wazo để kiểm tra đến bước mở `/calls`. Nếu môi trường đã chạy bản cũ, giữ cấu hình Redis, Wazo và CA đang dùng. Trên máy mới, cài Python theo mục 1 và chạy `npm --prefix frontend ci` một lần.
+
+Trong terminal chạy FastAPI, nhập discovery URL do đội Single ID cấp. Lệnh GET metadata không cần credential. Đối chiếu `authorization_endpoint`, `token_endpoint` và `jwks_uri` với môi trường của client trước khi chạy tiếp. Danh sách phương thức xác thực trong discovery mô tả khả năng của IdP. Phương thức được gán riêng cho client cần xác nhận với đội Single ID.
+
+~~~powershell
+$smartCallDiscoveryUrl = Read-Host 'URL discovery do doi Single ID cap'
+$smartCallMetadata = Invoke-RestMethod -Uri $smartCallDiscoveryUrl -ErrorAction Stop
+$smartCallMetadata | Select-Object issuer, authorization_endpoint, token_endpoint, jwks_uri, code_challenge_methods_supported, token_endpoint_auth_methods_supported
+~~~
+
+Sau khi đối chiếu metadata và callback đã đăng ký, chạy các lệnh sau trong cùng terminal. Giá trị môi trường của tiến trình có ưu tiên cao hơn `backend/.env`. Secret được nhập ẩn. Nếu đội IdP xác nhận phải dùng JWKS riêng, đặt `SMARTCALL_IDP_JWKS_URI` thành URL được cấp thay cho giá trị từ discovery.
+
+~~~powershell
+$env:SMARTCALL_PUBLIC_ORIGIN = 'http://localhost:8800'
+$env:SMARTCALL_IDP_ISSUER = $smartCallMetadata.issuer
+$env:SMARTCALL_IDP_DISCOVERY_URL = $smartCallDiscoveryUrl
+$env:SMARTCALL_IDP_JWKS_URI = $smartCallMetadata.jwks_uri
+$env:SMARTCALL_IDP_CLIENT_ID = Read-Host 'Client ID cua SmartCall'
+$smartCallSecret = Read-Host 'Client secret cua SmartCall' -AsSecureString
+$env:SMARTCALL_IDP_CLIENT_SECRET = [System.Net.NetworkCredential]::new('', $smartCallSecret).Password
+$env:SMARTCALL_IDP_SCOPE = 'openid'
+$env:SMARTCALL_IDP_PKCE_ENABLED = 'true'
+$env:SMARTCALL_IDP_LOG_AUTH_REQUEST = 'true'
+try {
+    .\backend\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8801 --no-access-log
+} finally {
+    Remove-Item Env:\SMARTCALL_IDP_CLIENT_SECRET -ErrorAction SilentlyContinue
+    $smartCallSecret.Dispose()
+}
+~~~
+
+Điều chỉnh `SMARTCALL_IDP_SCOPE` nếu đội IdP cung cấp scope riêng cho client. Lệnh chạy thử dùng `--no-access-log` để query callback chứa authorization code không đi vào access log. Log chẩn đoán `Single ID authorize` vẫn xuất hiện.
+
+Mở terminal thứ hai, chạy `npm --prefix frontend run dev`, rồi mở `http://localhost:8800/login` và bấm **Đăng nhập Single ID**. Có thể mở `http://localhost:8800/api/health` trước để kiểm tra Vite chuyển được request tới FastAPI.
+
+| Bạn thấy gì | Kiểm tra ở đâu |
+| --- | --- |
+| Không có dòng `Single ID authorize` | Kiểm tra phản hồi của `/api/auth/login`, Redis và khả năng backend truy cập discovery. |
+| Có dòng `Single ID authorize` nhưng browser dừng ở trang IdP | Đối chiếu client đã bật, endpoint, redirect URI, scope và PKCE với đội Single ID. Gửi giờ xảy ra lỗi và mã tham chiếu trên trang IdP nếu có. |
+| Callback báo `STATE_INVALID` hoặc `STATE_EXPIRED` | Mở lại trang login đúng origin, giữ cùng trình duyệt và bắt đầu lượt đăng nhập mới. |
+| Callback về SmartCall rồi báo `502 UPSTREAM_UNAVAILABLE` | Kiểm tra giới hạn mạng/CA phía backend và xác nhận phương thức xác thực token của client. Kiểm tra JWKS nếu IdP đã đổi code thành công. |
+| Trang `/callback` đã hiện hồ sơ, nhưng báo lỗi kết nối Wazo | Luồng OIDC đã tạo phiên SmartCall. Xem mã lỗi từ `/api/auth/wazo-session` để kiểm tra cấp phiên Wazo. |
 
 | Mã | Cách kiểm tra |
 |---|---|

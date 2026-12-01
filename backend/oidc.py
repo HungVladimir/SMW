@@ -65,8 +65,19 @@ class OidcClient:
         if self.settings.idp_pkce_enabled:
             challenge = base64.urlsafe_b64encode(hashlib.sha256(transaction["verifier"].encode()).digest()).rstrip(b"=").decode()
             params.update(code_challenge=challenge, code_challenge_method="S256")
-        separator = "&" if "?" in metadata["authorization_endpoint"] else "?"
-        return state, transaction, metadata["authorization_endpoint"] + separator + urlencode(params)
+        endpoint = metadata["authorization_endpoint"]
+        if self.settings.idp_log_auth_request:
+            target = urlsplit(endpoint)
+            callback = urlsplit(self.settings.callback_uri)
+            # Chỉ ghi đích và tham số cấu hình cần đối chiếu. Query authorize có state, nonce và challenge.
+            logger.info(
+                "Single ID authorize: endpoint=%s://%s%s callback=%s://%s%s scope=%s pkce=%s",
+                target.scheme, target.netloc.rsplit("@", 1)[-1], target.path,
+                callback.scheme, callback.netloc.rsplit("@", 1)[-1], callback.path,
+                self.settings.idp_scope, "S256" if self.settings.idp_pkce_enabled else "off",
+            )
+        separator = "&" if "?" in endpoint else "?"
+        return state, transaction, endpoint + separator + urlencode(params)
 
     # Tạo URL kết thúc phiên tại IdP từ metadata và ID token của phiên backend.
     async def logout_location(self, session):

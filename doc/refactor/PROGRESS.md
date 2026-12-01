@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Chẩn đoán đăng nhập với client Single ID mới
+
+01/12/2026. Bổ sung `SMARTCALL_IDP_LOG_AUTH_REQUEST` để đối chiếu endpoint authorize, callback, scope, PKCE và mã lỗi OAuth nếu IdP quay lại đúng giao dịch. Log chẩn đoán mặc định tắt và loại thông tin xác thực, tham số giao dịch cùng mô tả lỗi thô. [Quy trình đối chiếu client mới](../../backend/doc/README.md#đổi-sang-client-single-id-của-smartcall)
+
 ## URL danh bạ cho App và Postman
 
 01/12/2026. Bổ sung `GET /api/user`, `GET /api/department`, `GET /api/department/user` và `GET /api/favorite/user` với token Wazo của người gọi. Ba route danh bạ dùng chung kiểm tra quyền và cấu hình nguồn Dird/PostgreSQL hiện có. Danh sách toàn nguồn phân trang tối đa 50 mục mỗi request. Danh sách theo bộ phận trả đủ trong một request. Yêu thích đọc từ Dird bằng token của chính chủ và chuẩn hóa về `items`. [Hướng dẫn Postman, Android Java và Web](../SMARTCALL_API_POSTMAN.md#bốn-api-danh-bạ-cho-app-và-web)

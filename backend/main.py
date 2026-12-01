@@ -332,7 +332,18 @@ async def callback(request: Request):
     # Mỗi transaction OIDC chỉ dùng một lần; bỏ qua kiểm tra này sẽ cho phép replay callback.
     if not transaction:
         fail("STATE_EXPIRED", "Giao dịch đăng nhập hết hạn hoặc đã sử dụng.", 400)
-    if request.query_params.get("error"):
+    oauth_error = request.query_params.get("error")
+    if oauth_error:
+        if settings.idp_log_auth_request:
+            # IdP có thể trả mô tả chứa dữ liệu riêng. Chỉ ghi các mã OAuth/OIDC cố định sau khi xác nhận state.
+            known_errors = {
+                "access_denied", "invalid_request", "unauthorized_client", "unsupported_response_type",
+                "invalid_scope", "server_error", "temporarily_unavailable", "interaction_required",
+                "login_required", "consent_required", "account_selection_required",
+            }
+            logging.getLogger("uvicorn.error").info(
+                "Single ID authorize response: error=%s", oauth_error if oauth_error in known_errors else "other",
+            )
         response = RedirectResponse(settings.public_origin + "/callback?error=idp_denied", status_code=302)
         response.delete_cookie("smartcall_oidc_state", path="/api/auth")
         return response
