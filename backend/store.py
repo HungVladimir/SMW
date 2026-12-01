@@ -91,6 +91,79 @@ class Store:
     async def mapping(self, identity, tenant, value=None):
         return await asyncio.to_thread(self._mapping, identity, tenant, value)
 
+    # Tự chuyển liên kết sang issuer mới (vd dev.idp -> ssodev.idp) nếu trùng user_uuid và khác issuer; chặn 2 sub cùng issuer.
+    def _migrate_issuer_mapping(self, identity, tenant, value):
+        path = self.settings.database_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new_issuer = identity.partition("\0")[0]
+        with closing(sqlite3.connect(path, timeout=10)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("""CREATE TABLE IF NOT EXISTS identities (
+                identity TEXT NOT NULL, tenant TEXT NOT NULL, user_uuid TEXT NOT NULL,
+                username TEXT NOT NULL, managed INTEGER NOT NULL,
+                PRIMARY KEY(identity, tenant), UNIQUE(tenant, user_uuid))""")
+            db.execute("BEGIN IMMEDIATE")
+            by_identity = db.execute(
+                "SELECT * FROM identities WHERE identity=? AND tenant=?",
+                (identity, tenant),
+            ).fetchone()
+            if by_identity is not None:
+                if by_identity["user_uuid"] != value["user_uuid"]:
+                    raise sqlite3.IntegrityError("identity already linked to another user_uuid")
+                if bool(by_identity["managed"]) != bool(value["managed"]) or by_identity["username"] != value["username"]:
+                    db.execute(
+                        "UPDATE identities SET username=?, managed=? WHERE identity=? AND tenant=? AND user_uuid=?",
+                        (value["username"], int(value["managed"]), identity, tenant, value["user_uuid"]),
+                    )
+                row = db.execute("SELECT * FROM identities WHERE identity=? AND tenant=?", (identity, tenant)).fetchone()
+                return dict(row) if row else None
+
+            by_user = db.execute(
+                "SELECT * FROM identities WHERE tenant=? AND user_uuid=?",
+                (tenant, value["user_uuid"]),
+            ).fetchone()
+            if by_user is None:
+                db.execute(
+                    "INSERT INTO identities VALUES (?, ?, ?, ?, ?)",
+                    (identity, tenant, value["user_uuid"], value["username"], int(value["managed"])),
+                )
+            else:
+                old_issuer = by_user["identity"].partition("\0")[0]
+                # Hai subject khác nhau thuộc cùng một issuer tuyệt đối không được chiếm cùng user_uuid.
+                if old_issuer == new_issuer:
+                    raise sqlite3.IntegrityError("same issuer subject conflict for user_uuid")
+                updated = db.execute(
+                    "UPDATE identities SET identity=?, username=?, managed=? WHERE tenant=? AND user_uuid=? AND identity=?",
+                    (identity, value["username"], int(value["managed"]), tenant, value["user_uuid"], by_user["identity"]),
+                )
+                if updated.rowcount != 1:
+                    raise sqlite3.IntegrityError("failed to migrate issuer mapping")
+            row = db.execute("SELECT * FROM identities WHERE identity=? AND tenant=?", (identity, tenant)).fetchone()
+            return dict(row) if row else None
+
+    # Chuyển/cập nhật mapping an toàn giữa các issuer khi được phép trong giai đoạn chuyển đổi.
+    async def migrate_issuer_mapping(self, identity, tenant, value):
+        return await asyncio.to_thread(self._migrate_issuer_mapping, identity, tenant, value)
+
+    # Tra liên kết hiện có theo user_uuid trong tenant để phát hiện xung đột cùng issuer trước khi đổi mật khẩu.
+    def _user_mapping(self, tenant, user_uuid):
+        path = self.settings.database_path
+        if not path.is_file():
+            return None
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+            db.row_factory = sqlite3.Row
+            try:
+                row = db.execute(
+                    "SELECT * FROM identities WHERE tenant=? AND user_uuid=?",
+                    (tenant, user_uuid),
+                ).fetchone()
+            except sqlite3.OperationalError:
+                return None
+            return dict(row) if row else None
+
+    async def user_mapping(self, tenant, user_uuid):
+        return await asyncio.to_thread(self._user_mapping, tenant, user_uuid)
+
     # Thay binding cũ theo UUID kỳ vọng trong một transaction; không ghi đè sửa đổi khác.
     def _replace_mapping(self, identity, tenant, expected_user_uuid, value):
         with closing(sqlite3.connect(self.settings.database_path, timeout=10)) as database, database:

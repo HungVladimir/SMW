@@ -15,7 +15,7 @@ from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
 from config import Settings
 from directory import Directory, department_name, normalize, search_contacts, search_page
-from oidc import OidcClient, fail
+from oidc import OidcClient, fail, log_oidc_failure
 from store import Store
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
@@ -141,6 +141,9 @@ async def protect_response(request: Request, call_next):
         response.headers.setdefault("Referrer-Policy", "no-referrer")
     else:
         response.headers.update({"Cache-Control": "no-store", "Pragma": "no-cache", "Referrer-Policy": "no-referrer"})
+    request_id = getattr(request.state, "oidc_request_id", None)
+    if request_id:
+        response.headers["X-Request-ID"] = request_id
     return response
 
 
@@ -319,27 +322,34 @@ async def login(request: Request):
     return response
 
 
-# Chỉ nhận callback đúng browser/state; hoàn tất OIDC trước khi cấp session ID riêng.
+# Chỉ nhận callback đúng browser/state, hoàn tất OIDC rồi cấp cookie phiên Web.
 @auth_router.get("/callback")
 async def callback(request: Request):
     settings = request.app.state.settings
+    # Dùng mã đối chiếu do server sinh, tách khỏi code/state để có thể gửi mã này khi báo lỗi.
+    request_id = secrets.token_hex(12)
+    request.state.oidc_request_id = request_id
     state = request.query_params.get("state", "")
     cookie_state = request.cookies.get("smartcall_oidc_state", "")
     # Ràng buộc state query với cookie HttpOnly của đúng trình duyệt bắt đầu đăng nhập để chặn login CSRF.
-    if not state or not cookie_state or not secrets.compare_digest(state, cookie_state):
+    if not state or not cookie_state or not secrets.compare_digest(state.encode(), cookie_state.encode()):
+        log_oidc_failure(request_id, "callback", "state_invalid")
         fail("STATE_INVALID", "Callback không thuộc trình duyệt bắt đầu đăng nhập.", 400)
     transaction = await request.app.state.store.get("transactions", state, consume=True)
     # Mỗi transaction OIDC chỉ dùng một lần; bỏ qua kiểm tra này sẽ cho phép replay callback.
     if not transaction:
+        log_oidc_failure(request_id, "callback", "state_expired")
         fail("STATE_EXPIRED", "Giao dịch đăng nhập hết hạn hoặc đã sử dụng.", 400)
     if request.query_params.get("error"):
+        log_oidc_failure(request_id, "callback", "idp_denied")
         response = RedirectResponse(settings.public_origin + "/callback?error=idp_denied", status_code=302)
         response.delete_cookie("smartcall_oidc_state", path="/api/auth")
         return response
     code = request.query_params.get("code")
     if not code:
+        log_oidc_failure(request_id, "callback", "code_missing")
         fail("CODE_MISSING", "IdP chưa trả authorization code.", 400)
-    session, ttl = await request.app.state.oidc.finish(code, transaction)
+    session, ttl = await request.app.state.oidc.finish(code, transaction, request_id=request_id)
     session_id = secrets.token_urlsafe(48)
     await request.app.state.store.put("sessions", session_id, session, ttl)
     # Xoay phiên ứng dụng khi đổi tài khoản; không dùng session_state của IdP làm cookie.
@@ -385,6 +395,8 @@ async def wazo_session(body: WazoSessionRequest, request: Request):
         current_session = await require_session(request, csrf=True)
         if current_session["identity"] != session["identity"]:
             fail("SESSION_CHANGED", "Phiên đã thay đổi trong lúc cấp tài khoản.", 401)
+        if current_session["expires_at"] <= time.time():
+            fail("SESSION_EXPIRED", "Phiên Single ID đã hết hạn. Vui lòng đăng nhập lại.", 401)
         employee_id = str(session["profile"].get("employee_id") or "").strip()
         if employee_id:
             await request.app.state.store.remember_employee_id(settings.wazo_tenant_uuid, result["user_uuid"], employee_id)

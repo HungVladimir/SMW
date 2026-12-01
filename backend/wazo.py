@@ -145,9 +145,12 @@ class WazoClient:
             auth=BasicAuth(username, password),
             json={"backend": "wazo_user", "expiration": expiration, **(
                 {"access_type": "offline", "client_id": client_id} if user else {})})
-        if response.status_code in (401, 403) and user:
+        if response.status_code == 401 and user:
             fail("WAZO_CREDENTIALS_REQUIRED",
                  "Tài khoản Wazo đã có nhưng không đăng nhập được bằng mật khẩu cấu hình. Không tự đổi mật khẩu tài khoản cũ.", 409)
+        if response.status_code == 403 and user:
+            fail("WAZO_AUTH_FORBIDDEN",
+                 "Tài khoản Wazo không có quyền đăng nhập hoặc đang bị hạn chế truy cập.", 403)
         if response.status_code >= 400:
             fail("WAZO_AUTH_FAILED", "Không đăng nhập được Wazo. Kiểm tra credential/quyền quản trị hoặc trạng thái tài khoản.", 502)
         data = response.json().get("data", {})
@@ -585,6 +588,17 @@ class WazoClient:
             json={"password": new_password},
         )
 
+    # Thử đăng nhập Wazo; chỉ reset mật khẩu đúng 1 lần khi được phép và lỗi trả về là 401 sai mật khẩu.
+    async def _login_or_reset_user(self, username, password, client_id, user_uuid, admin_token, *, allow_reset):
+        try:
+            return await self._login_verified_user(username, password, client_id, user_uuid)
+        except HTTPException as error:
+            detail = error.detail if isinstance(error.detail, dict) else {}
+            if not allow_reset or detail.get("code") != "WAZO_CREDENTIALS_REQUIRED":
+                raise
+            await self._reset_user_password(user_uuid, password, admin_token)
+            return await self._login_verified_user(username, password, client_id, user_uuid)
+
     # Xác thực tài khoản hiện có (khi đang bật) để cấp user token; nếu sai mật khẩu thì đặt lại theo cấu hình rồi đăng nhập lại.
     async def _resolve_existing_user_session(
         self,
@@ -605,19 +619,9 @@ class WazoClient:
             return summary, False, "", "", "WAZO_USERNAME_MISSING"
 
         effective_password = self.settings.wazo_default_password if password is None else password
-        try:
-            user_token = await self._login_verified_user(
-                existing_username, effective_password, client_id, record["uuid"],
-            )
-        except HTTPException as error:
-            detail = error.detail if isinstance(error.detail, dict) else {}
-            if detail.get("code") != "WAZO_CREDENTIALS_REQUIRED":
-                raise
-            # Tài khoản cũ từ nguồn khác có mật khẩu riêng: đồng bộ về mật khẩu hiệu lực rồi xin lại token cho App/Postman.
-            await self._reset_user_password(record["uuid"], effective_password, admin_token)
-            user_token = await self._login_verified_user(
-                existing_username, effective_password, client_id, record["uuid"],
-            )
+        user_token = await self._login_or_reset_user(
+            existing_username, effective_password, client_id, record["uuid"], admin_token, allow_reset=True,
+        )
 
         authenticated = True
         token_value = user_token["token"]
@@ -878,39 +882,66 @@ class WazoClient:
                 # Tài khoản bị khóa hoặc thuộc tenant khác không được phép liên kết vào phiên hiện tại.
                 if user and (user.get("tenant_uuid") not in (None, settings.wazo_tenant_uuid) or user.get("enabled") is False):
                     fail("WAZO_USER_UNAVAILABLE", "Tài khoản Wazo bị khóa hoặc không thuộc tenant cấu hình.", 403)
-                managed = bool(mapping and mapping["managed"]) or bool(user and user.get("userfield") == marker)
+                auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
+                can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
+                was_originally_managed = (
+                    bool(mapping and mapping["managed"])
+                    or bool(user and user.get("userfield") == marker)
+                )
                 created = False
                 if not user:
                     user, _ = await self._create_user_with_extension(
                         profile, default_username, marker, admin_token, lock,
                     )
-                    managed = True
+                    was_originally_managed = True
                     created = True
                 if not user.get("uuid"):
                     fail("WAZO_RESPONSE_INVALID", "Wazo chưa trả UUID user sau cấp phát.", 502)
-                if not managed and not settings.wazo_existing_password_login:
+                if not was_originally_managed and not can_login_existing:
                     fail("WAZO_ACCOUNT_LINK_REQUIRED",
                          "Email đã có tài khoản Wazo. Cần cơ chế SSO hoặc cho phép thử mật khẩu cấu hình; backend không đổi mật khẩu cũ.", 409)
-                if managed and not created:
+                managed = bool(was_originally_managed or auto_link_old_issuer)
+                if was_originally_managed and not created:
                     await self.repair_managed_sip_name(user["uuid"], admin_token)
                 username = await self.resolve_account_username(
                     user, mapping, created, default_username, admin_token,
                 )
+                # Không để hai sub thuộc cùng một issuer chiếm chung tài khoản trước khi thử reset mật khẩu.
+                if not created and not mapping:
+                    existing_binding = await self.store.user_mapping(settings.wazo_tenant_uuid, user["uuid"])
+                    if existing_binding and existing_binding["identity"] != identity:
+                        old_issuer = existing_binding["identity"].partition("\0")[0]
+                        new_issuer = identity.partition("\0")[0]
+                        if not auto_link_old_issuer or old_issuer == new_issuer:
+                            fail("IDENTITY_CONFLICT", "Tài khoản Wazo đã được liên kết với danh tính khác.", 409)
                 # Gia hạn khóa trước khi ghi mapping để tránh mất quyền giữ chỗ khi Wazo phản hồi chậm.
                 if not await lock.owned():
                     fail("WAZO_PROVISION_BUSY", "Khóa cấp phát đã hết hạn; vui lòng thử lại.", 409)
                 await lock.extend(180, replace_ttl=True)
-                # Lưu ngay sau tạo, trước đăng nhập: retry không được tạo thêm một user khác.
                 mapping_value = dict(user_uuid=user["uuid"], username=username, managed=managed)
-                if stale_mapping:
-                    # Thay đúng binding đã xác nhận mất user; nếu công cụ khác sửa DB thì dừng.
-                    await self.store.replace_mapping(identity, settings.wazo_tenant_uuid,
-                                                     stale_mapping["user_uuid"], mapping_value)
-                elif not mapping:
-                    await self.store.mapping(identity, settings.wazo_tenant_uuid, mapping_value)
-                user_token = await self._login_verified_user(
-                    username, settings.wazo_default_password, client_id, user["uuid"],
+                if created:
+                    # Lưu ngay sau khi tạo mới: retry không được phép tạo trùng user thứ hai.
+                    if stale_mapping:
+                        await self.store.replace_mapping(identity, settings.wazo_tenant_uuid,
+                                                         stale_mapping["user_uuid"], mapping_value)
+                    else:
+                        await self.store.mapping(identity, settings.wazo_tenant_uuid, mapping_value)
+                user_token = await self._login_or_reset_user(
+                    username,
+                    settings.wazo_default_password,
+                    client_id,
+                    user["uuid"],
+                    admin_token,
+                    allow_reset=bool(settings.wazo_sso_reset_password),
                 )
+                if not created:
+                    if stale_mapping:
+                        await self.store.replace_mapping(identity, settings.wazo_tenant_uuid,
+                                                         stale_mapping["user_uuid"], mapping_value)
+                    elif auto_link_old_issuer:
+                        await self.store.migrate_issuer_mapping(identity, settings.wazo_tenant_uuid, mapping_value)
+                    elif not mapping:
+                        await self.store.mapping(identity, settings.wazo_tenant_uuid, mapping_value)
                 # Chỉ cập nhật tài khoản cũ sau khi token đã được xác nhận đúng UUID đã liên kết.
                 await self._sync_description_or_rollback(
                     user, profile, admin_token, user["uuid"], user_token["token"], client_id,

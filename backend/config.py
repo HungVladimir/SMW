@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     wazo_extension_min: int = 1000
     wazo_extension_max: int = 9999
     wazo_existing_password_login: bool = False
+    wazo_sso_auto_link_old_issuer: bool = False
+    wazo_sso_reset_password: bool = False
     avatar_base_url: str = "http://oneai.sdv.com"
     avatar_tls_verify: bool = True
     directory_source: str = "dird"

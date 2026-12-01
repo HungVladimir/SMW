@@ -1,11 +1,13 @@
 """Xử lý OIDC Authorization Code, xác minh ID token và tạo phiên Single ID."""
 import base64
+from datetime import datetime, timezone
 import hashlib
 import json
 import logging
 import secrets
 import time
 from urllib.parse import urlencode, urlsplit
+import httpx
 import jwt
 from fastapi import HTTPException
 
@@ -20,6 +22,26 @@ def field_schema(payload):
 # Trả lỗi có mã ổn định, không trả token/credential hoặc nội dung lỗi upstream.
 def fail(code, message, status=400):
     raise HTTPException(status, detail={"code": code, "message": message})
+
+
+# Ghi lý do dạng mã nội bộ để đối chiếu request, không ghi nội dung lỗi upstream hoặc dữ liệu phiên.
+def log_oidc_failure(request_id, stage, reason):
+    logger.warning(
+        "Single ID stage=%s reason=%s request_id=%s utc=%s",
+        stage, reason, request_id, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+
+
+# Giữ thông báo an toàn cho trình duyệt và log nguyên nhân kỹ thuật đã phân nhóm.
+def reject_id_token(request_id, reason, message="ID token không hợp lệ hoặc đã hết hạn."):
+    log_oidc_failure(request_id, "id_token", reason)
+    fail("ID_TOKEN_INVALID", message, 401)
+
+
+# Băm verifier theo PKCE S256 để so khớp với challenge mà bên khởi tạo đã gửi.
+def s256_challenge(verifier):
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
 class OidcClient:
@@ -63,8 +85,7 @@ class OidcClient:
                       redirect_uri=self.settings.callback_uri, scope=self.settings.idp_scope,
                       state=state, nonce=transaction["nonce"])
         if self.settings.idp_pkce_enabled:
-            challenge = base64.urlsafe_b64encode(hashlib.sha256(transaction["verifier"].encode()).digest()).rstrip(b"=").decode()
-            params.update(code_challenge=challenge, code_challenge_method="S256")
+            params.update(code_challenge=s256_challenge(transaction["verifier"]), code_challenge_method="S256")
         separator = "&" if "?" in metadata["authorization_endpoint"] else "?"
         return state, transaction, metadata["authorization_endpoint"] + separator + urlencode(params)
 
@@ -105,30 +126,54 @@ class OidcClient:
         return response.json()
 
     # Xác thực chữ ký và ràng buộc token với giao dịch đăng nhập đã bắt đầu.
-    async def validate_id_token(self, tokens, transaction):
+    async def validate_id_token(self, tokens, transaction, *, request_id):
         settings = self.settings
+        if not isinstance(tokens, dict):
+            reject_id_token(request_id, "invalid_token_response")
+        id_token = tokens.get("id_token")
+        if not isinstance(id_token, str) or not id_token:
+            reject_id_token(request_id, "missing_id_token")
         try:
-            header = jwt.get_unverified_header(tokens["id_token"])
+            header = jwt.get_unverified_header(id_token)
+            # Chỉ chọn khóa sau khi kiểm tra thuật toán được phép và có kid để tra JWKS.
             if header.get("alg") != "RS256" or not header.get("kid"):
-                fail("ID_TOKEN_INVALID", "Thuật toán/kid ID token không hợp lệ.", 401)
+                reject_id_token(request_id, "invalid_algorithm_or_key_id", "Thuật toán/kid ID token không hợp lệ.")
             key = await self.signing_key(header["kid"])
-            claims = jwt.decode(tokens["id_token"], key, algorithms=["RS256"], audience=settings.idp_client_id,
+            claims = jwt.decode(id_token, key, algorithms=["RS256"], audience=settings.idp_client_id,
                                 issuer=settings.idp_issuer, options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]})
-            if not secrets.compare_digest(str(claims["nonce"]), transaction["nonce"]):
-                fail("NONCE_INVALID", "Nonce của phiên đăng nhập không khớp.", 401)
-            audience = claims["aud"]
-            authorized_party = claims.get("azp")
-            multiple_audiences = isinstance(audience, list) and len(audience) > 1
-            # Với nhiều audience, azp phải chỉ đúng client đã bắt đầu đăng nhập.
-            if (multiple_audiences or authorized_party) and authorized_party != settings.idp_client_id:
-                fail("ID_TOKEN_INVALID", "Authorized party không khớp client.", 401)
-            if claims.get("at_hash"):
-                digest = hashlib.sha256(tokens["access_token"].encode()).digest()
-                expected = base64.urlsafe_b64encode(digest[:len(digest)//2]).rstrip(b"=").decode()
-                if not secrets.compare_digest(expected, claims["at_hash"]):
-                    fail("ID_TOKEN_INVALID", "Access token không khớp ID token.", 401)
-        except (jwt.PyJWTError, KeyError, ValueError):
-            fail("ID_TOKEN_INVALID", "ID token không hợp lệ hoặc đã hết hạn.", 401)
+        except httpx.HTTPError as error:
+            log_oidc_failure(request_id, "jwks", type(error).__name__)
+            raise
+        except HTTPException as error:
+            if isinstance(error.detail, dict) and error.detail.get("code") == "IDP_KEY_NOT_FOUND":
+                log_oidc_failure(request_id, "jwks", "key_not_found")
+            raise
+        except (jwt.PyJWTError, KeyError, ValueError, TypeError) as error:
+            reject_id_token(request_id, type(error).__name__)
+
+        nonce = claims["nonce"]
+        # Nonce backend tạo là ASCII. Từ chối kiểu/giá trị khác trước compare_digest để tránh lỗi 500.
+        if not isinstance(nonce, str) or not nonce.isascii() or not secrets.compare_digest(nonce, transaction["nonce"]):
+            log_oidc_failure(request_id, "id_token", "nonce_mismatch")
+            fail("NONCE_INVALID", "Nonce của phiên đăng nhập không khớp.", 401)
+        audience = claims["aud"]
+        authorized_party = claims.get("azp")
+        multiple_audiences = isinstance(audience, list) and len(audience) > 1
+        # Với nhiều audience, azp phải chỉ đúng client đã bắt đầu đăng nhập.
+        if (multiple_audiences or authorized_party) and authorized_party != settings.idp_client_id:
+            reject_id_token(request_id, "authorized_party_mismatch", "Authorized party không khớp client.")
+        access_token_hash = claims.get("at_hash")
+        if access_token_hash:
+            access_token = tokens.get("access_token")
+            if not isinstance(access_token, str) or not access_token:
+                reject_id_token(request_id, "missing_access_token")
+            if not access_token.isascii():
+                reject_id_token(request_id, "invalid_access_token")
+            digest = hashlib.sha256(access_token.encode()).digest()
+            expected = base64.urlsafe_b64encode(digest[:len(digest)//2]).rstrip(b"=").decode()
+            if (not isinstance(access_token_hash, str) or not access_token_hash.isascii()
+                or not secrets.compare_digest(expected, access_token_hash)):
+                reject_id_token(request_id, "access_token_hash_mismatch", "Access token không khớp ID token.")
         return claims
 
     # Áp dụng chính sách email và chuẩn hóa các thuộc tính dùng trong SmartCall.
@@ -154,9 +199,15 @@ class OidcClient:
                        lastname=claims.get("family_name") or " ".join(name_parts[:-1]))
 
     # Hoàn tất đăng nhập và giới hạn phiên SmartCall theo hạn ID token.
-    async def finish(self, code, transaction):
-        tokens = await self.exchange_code(code, transaction)
-        claims = await self.validate_id_token(tokens, transaction)
+    async def finish(self, code, transaction, *, request_id):
+        try:
+            tokens = await self.exchange_code(code, transaction)
+        except httpx.HTTPError as error:
+            log_oidc_failure(request_id, "token_exchange", type(error).__name__)
+            raise
+        except ValueError:
+            reject_id_token(request_id, "invalid_token_response")
+        claims = await self.validate_id_token(tokens, transaction, request_id=request_id)
         profile = self.build_profile(claims)
         if self.settings.idp_log_claim_schema:
             logger.info(
@@ -169,6 +220,7 @@ class OidcClient:
             )
         ttl = min(self.settings.session_ttl, int(claims["exp"] - time.time()))
         if ttl <= 0:
+            log_oidc_failure(request_id, "id_token", "session_expired")
             fail("ID_TOKEN_EXPIRED", "Phiên IdP đã hết hạn.", 401)
         return dict(id_token_hint=tokens["id_token"], profile=profile, identity=claims["iss"] + "\0" + claims["sub"],
                     expires_at=int(time.time()) + ttl, csrf_token=secrets.token_urlsafe(32)), ttl

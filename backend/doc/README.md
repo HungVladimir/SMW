@@ -133,6 +133,7 @@ Trang /callback hiển thị hồ sơ và lỗi nếu chưa cấu hình Wazo. Kh
 | IDP_NOT_CONFIGURED | Issuer/client/secret trong .env |
 | ISSUER_MISMATCH | Discovery issuer và claim iss phải đúng cấu hình |
 | STATE_INVALID / STATE_EXPIRED | Sai origin/cookie, giao dịch quá 5 phút, callback đã dùng |
+| ID_TOKEN_INVALID | Đối chiếu `X-Request-ID` trong response callback với `Single ID stage=id_token` trong log backend |
 | SESSION_STORE_UNAVAILABLE | Redis, ACL/mật khẩu/network và namespace |
 | UPSTREAM_UNAVAILABLE | CA PEM, mạng nội bộ và URL IdP/Wazo |
 | WAZO_NOT_CONFIGURED | Điền tài khoản cấp phát và tenant |
@@ -140,11 +141,18 @@ Trang /callback hiển thị hồ sơ và lỗi nếu chưa cấu hình Wazo. Kh
 | WAZO_TEMPLATE_NOT_FOUND | Label template thật, UUID lấy từ API |
 | WAZO_EXTENSION_POOL_EMPTY | Dải số trống trong context |
 | WAZO_REQUEST_FAILED | Method/path/HTTP được trả về nhưng không lộ credential; kiểm tra ACL/schema trên máy chủ |
-| WAZO_ACCOUNT_LINK_REQUIRED | Tài khoản cũ chưa có cơ chế cấp token |
-| WAZO_CREDENTIALS_REQUIRED | Không đăng nhập được bằng password cấu hình, không tự reset |
-| IDENTITY_CONFLICT / WAZO_EMAIL_CONFLICT | Quản trị xử lý liên kết trùng, không chọn user tùy ý |
+| WAZO_ACCOUNT_LINK_REQUIRED | Tài khoản cũ chưa có cơ chế cấp token (hoặc chưa bật cờ chuyển đổi SSO) |
+| WAZO_CREDENTIALS_REQUIRED | HTTP `401` sai mật khẩu Wazo; bật `SMARTCALL_WAZO_SSO_RESET_PASSWORD=true` nếu cần tự đồng bộ về `WAZO_DEFAULT_PASSWORD` |
+| WAZO_AUTH_FORBIDDEN | HTTP `403` từ Wazo Auth (tài khoản bị khóa hoặc thiếu quyền); backend không reset mật khẩu |
+| IDENTITY_CONFLICT / WAZO_EMAIL_CONFLICT | Hai `sub` khác nhau trong cùng issuer hoặc trùng email trên Wazo; quản trị kiểm tra trước khi liên kết |
 
 Không sao chép lỗi chi tiết từ upstream có thể chứa token/secret vào thông báo Web hoặc log.
+
+### Thu log Single ID trên máy test
+
+1. Trong cấu hình backend của máy test, xác nhận đủ `SMARTCALL_PUBLIC_ORIGIN`, `SMARTCALL_IDP_ISSUER`, `SMARTCALL_IDP_DISCOVERY_URL` và `SMARTCALL_IDP_JWKS_URI`. Origin phải khớp URL Web thực tế và callback đã đăng ký. Issuer phải khớp metadata của `ssodev.idp`. Discovery và JWKS phải thuộc cấu hình được xác nhận cho cùng môi trường. Nạp client ID/secret đúng bộ và khởi động lại FastAPI.
+2. Trước khi bấm Single ID, mở DevTools → **Network** và **bật Preserve log** để giữ request qua các lần chuyển trang. Sau lượt thử, chọn request `/api/auth/callback` và đọc `X-Request-ID` ở **Response Headers**. [Hướng dẫn Chrome DevTools](https://developer.chrome.com/docs/devtools/network/reference#save-requests-across-page-loads)
+3. Tìm đúng `request_id` ở terminal FastAPI. Log có giờ UTC, `stage` và `reason`. `ImmatureSignatureError` chỉ ra cần kiểm tra `iat`/`nbf` và đồng bộ thời gian FastAPI với IdP. `InvalidIssuerError`, `InvalidAudienceError` và `InvalidSignatureError` hướng tới cấu hình hoặc khóa ký. `stage=callback reason=state_invalid` có thể xảy ra khi hai tab cùng mở giao dịch trên một trình duyệt. Có thể chạy Uvicorn với `--no-access-log` khi thử để access log mặc định của Uvicorn không ghi query callback.
 
 ## 7. Quản lý cấu hình và liên kết SQLite
 
@@ -156,6 +164,22 @@ Hai tiện ích cục bộ dưới đây cần có sẵn trên máy để chạy
 - `manage_identity_db.py list` xem liên kết. Dùng `list --username USERNAME` để lọc hoặc đặt `--db FILE` trước lệnh để chọn DB khác. `add` cần issuer, subject, tenant, UUID và username. `delete` cần tenant và UUID. Mỗi lần ghi vào DB hiện có tạo backup cạnh DB. Việc xóa một liên kết chỉ tác động SQLite; backend vẫn có thể tìm lại tài khoản theo email khi đăng nhập tiếp theo.
 
 Thao tác ghi mapping nên thực hiện khi backend đã dừng. Dùng `sub` thật của IdP và chỉ đặt `--managed` cho tài khoản thuộc luồng cấp phát SmartCall. [Cú pháp chi tiết và khôi phục backup](lich-su/IDENTITY_DB_GUIDE.md)
+
+### Chuyển đổi tự động từ IdP cũ (`dev.idp` → `ssodev.idp`) và sang tenant mới
+
+Khi chuyển từ IdP cũ (`dev.idp`) sang `ssodev.idp` trên tenant đang có sẵn tài khoản test, bật tạm hai biến sau trong `backend/.env` rồi khởi động lại backend (không cần chạy công cụ CLI tay cho từng tài khoản):
+
+~~~env
+SMARTCALL_WAZO_SSO_AUTO_LINK_OLD_ISSUER=true
+SMARTCALL_WAZO_SSO_RESET_PASSWORD=true
+~~~
+
+Luồng xử lý ở bước `POST /api/auth/wazo-session` trên Web (cùng dùng chung tài khoản Wazo theo email với App qua `POST /api/register/check-email` → `POST /api/register`):
+1. Chưa có tài khoản trong tenant → tạo mới `user + auth + line + extension + SIP`, lưu SQLite `managed=true` và trả token.
+2. Đã có tài khoản trong tenant trùng email đã IdP xác minh:
+   - Nếu SQLite đang gắn với một `issuer` cũ khác (như `dev.idp`), backend tự động chuyển liên kết sang `issuer/sub` mới (`ssodev.idp`) và đặt `managed=true`; nếu hai `subject` khác nhau nằm trong **cùng một `issuer`** vẫn bị chặn `409 IDENTITY_CONFLICT`.
+   - Thử đăng nhập Wazo bằng `SMARTCALL_WAZO_DEFAULT_PASSWORD`. Nếu Wazo trả `401` sai mật khẩu, backend gọi reset về `SMARTCALL_WAZO_DEFAULT_PASSWORD` đúng 1 lần rồi đăng nhập lại lấy token. Nếu Wazo trả `403` (`WAZO_AUTH_FORBIDDEN`), luồng dừng ngay và không reset mật khẩu.
+3. Khi chuyển sang **tenant mới công ty** (chưa có user cũ): đổi cả `SMARTCALL_WAZO_SSO_AUTO_LINK_OLD_ISSUER=false` và `SMARTCALL_WAZO_SSO_RESET_PASSWORD=false` để quay về chế độ chuẩn chặt chẽ.
 
 ## 8. Kiểm chứng và lịch sử triển khai
 

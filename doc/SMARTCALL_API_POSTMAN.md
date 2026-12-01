@@ -578,8 +578,8 @@ Mục này tổng hợp trọn bộ những gì bên App cần cấu hình và t
 
 | API Public | Method | App phải truyền những gì | Lấy giá trị đó ở đâu trong luồng App |
 | --- | --- | --- | --- |
-| `api/register/check-email` | `GET` hoặc `POST` *(khuyến nghị `POST`)* | Header `X-SmartCall-Test-Key`; Body `{ email, client_id = "smartcall-android", password? }` | `email` nhập từ màn đăng nhập / SSO của App. Nếu tài khoản đã tồn tại, nhận ngay `token`, `refresh_token`, `user.user_uuid`, `user.extension`. |
-| `api/register` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ firstname, lastname, email, username?, department?, password?, client_id }` | Nếu `check-email` trả `exists = false` → nhập thêm `firstname`, `lastname` (bắt buộc) và `department` rồi gọi `/register`. Nếu `exists = true` → chỉ cần gửi `{ email, client_id }` vẫn trả lại `token` và cập nhật `department` nếu có gửi. |
+| `api/register/check-email` | `GET` hoặc `POST` *(khuyến nghị `POST`)* | Header `X-SmartCall-Test-Key`; Body `{ email, client_id = "smartcall-android", password? }` | `email` nhập từ màn đăng nhập / SSO của App. Nếu tài khoản đã tồn tại (sai pass `401` sẽ tự reset về `SMARTCALL_WAZO_DEFAULT_PASSWORD`), nhận ngay `token`, `refresh_token`, `user.user_uuid`, `user.extension`. |
+| `api/register` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ firstname, lastname, email, username?, department?, password?, client_id }` | Nếu `check-email` trả `exists = false` → nhập thêm `firstname`, `lastname` (bắt buộc) và `department` rồi gọi `/register`. Nếu `exists = true` → vẫn trả lại `token` và cập nhật `department` nếu có gửi. |
 | `api/wrapper/contexts` | `GET` | Header `X-SmartCall-Test-Key`; Query `limit` (`1..50`), `offset` (`0..10000`) | Dùng lúc App cần xem danh sách context trên tổng đài. |
 | `api/wrapper` | `POST` | Header `X-SmartCall-Test-Key`; Body `{ method, path, query?, body? }` | Truyền `method` (`GET`/`POST`/`PUT`/`DELETE`/`PATCH`), `path` bắt đầu bằng 1 trong 5 prefix Wazo được mở (`/api/confd/1.1/`, `/api/dird/0.1/`, `/api/chatd/1.0/`, `/api/calld/1.0/`, `/api/call-logd/1.0/`). Tham số query tách riêng vào object `query` (không nối `?` vào `path`). |
 | `api/directory/contacts` | `GET` | Header `X-Auth-Token`; Query `field`, `term`, `department`, `presence`, `source`, `offset`, `limit`, `refresh` | Dùng để tìm theo `field=name\|extension\|employee_id\|email\|department` hoặc duyệt phân trang (bỏ `field`). Lưu ý `field=extension` phải đủ 4 hoặc 5 số; `name`/`email`/`employee_id` tối thiểu 2 ký tự; khuyến nghị truyền `source = null` để backend tự chọn nguồn mặc định (`postgres` hoặc `dird`). |
@@ -873,17 +873,18 @@ Retrofit retrofit = new Retrofit.Builder()
     .build();
 
 SmartCallApiService api = retrofit.create(SmartCallApiService.class);
+
 String testKey = BuildConfig.SMARTCALL_TEST_KEY;
 String email = "test.user01@samsung.com";
 
-// 1) Kiểm tra email trước khi đăng ký hoặc đăng nhập
+// 1) Kiểm tra email trước khi đăng ký hoặc đăng nhập (nếu có sẽ thử login, sai pass 401 tự reset rồi trả token)
 Response<CheckEmailResponse> checkRes = api.checkEmail(testKey, new CheckEmailRequest(email)).execute();
 String wazoToken = "";
 if (checkRes.isSuccessful() && checkRes.body() != null
         && checkRes.body().exists && checkRes.body().authenticated) {
     wazoToken = checkRes.body().token; // Đã có tài khoản -> lấy token đăng nhập Wazo luôn
 } else {
-    // 2) Chưa có -> gọi /api/register tạo mới user + máy lẻ + lấy token
+    // 2) Chưa có -> gọi /api/register truyền đủ firstname, lastname, email, department để tạo mới user + máy lẻ + lấy token
     RegisterRequest req = new RegisterRequest(
         "Test",
         "User 01",
@@ -1197,7 +1198,7 @@ Chuẩn bị: trong `backend/.env` đặt `SMARTCALL_DIRECTORY_SOURCE=postgres` 
 
 ## Phần 3. API nội bộ luồng Single ID OIDC cho Trình duyệt Web (`/api/auth/...` & IdP)
 
-Các API này phục vụ luồng đăng nhập SSO doanh nghiệp trên trình duyệt Web (`LoginView` → `CallbackView`). Người test **App Android** dùng API `/api/register` ở Phần 2; khi test phần Single ID trên Postman cần lấy `smartcall_session` và `csrf_token` từ trình duyệt trước.
+Các API này phục vụ luồng đăng nhập SSO doanh nghiệp trên trình duyệt Web (`LoginView` → `CallbackView`). Người test **App Android** dùng API `/api/register/check-email` → `/api/register` ở Phần 2; khi test phần Single ID trên Postman cần lấy `smartcall_session` và `csrf_token` từ trình duyệt trước.
 
 ### 3.1. Các API Single ID trên Backend SmartCall (`{{smartcall_origin}}/api/auth/...`)
 
@@ -1209,7 +1210,7 @@ Trường `profile.employee_id` chứa claim `employeeNumber` từ ID token đã
 | `GET {{smartcall_origin}}/api/auth/callback` | Nhận `code` & `state` từ IdP sau khi user nhập tài khoản SSO, xác minh `id_token`, tạo cookie `smartcall_session` rồi `302` về `/callback`. | Cần cookie `smartcall_oidc_state` khớp đúng `state` trên URL. | **Test bảo mật Postman:** Gọi `?code=fake&state=fake` (thiếu cookie) → `400 STATE_INVALID`.<br>**Test luồng thật:** Thực hiện qua trình duyệt vì `code` OIDC chỉ dùng 1 lần. |
 | `GET {{smartcall_origin}}/api/auth/user_info` | Trả về `profile` Single ID (7 trường), `csrf_token`, `wazo_user_uuid` đã liên kết và `expires_at`.<br>• Web: `CallbackView` gọi khi mount. | • **Headers:** `Accept: application/json`, `Cookie: smartcall_session={{smartcall_session}}` *(lấy từ DevTools `F12 → Application → Cookies` sau khi login SSO trên trình duyệt)*. | **Response `200 OK`:**<br>`{"profile": {"name", "email", "department", "employee_id", "subject", "firstname", "lastname"}, "csrf_token": "...", "wazo_user_uuid": "...", "expires_at": ...}`.<br>Copy `csrf_token` vào `{{csrf_token}}`. Thiếu/hết hạn cookie → `401 SESSION_EXPIRED`. |
 | `GET {{smartcall_origin}}/api/auth/idp-logout/continue` | Tiêu thụ vé một lần (`GETDEL`) và redirect trình duyệt sang IdP để đăng xuất SSO. | • **Headers:** `Cookie: smartcall_logout=<ticket>` (lấy từ `Set-Cookie` của bước `POST /api/auth/idp-logout`). | **Settings Postman:** Tắt *Automatically follow redirects*.<br>**Response `302 Found`:** trỏ về `end_session_endpoint`. Bấm **Send** lần 2 với cùng ticket → `400 IDP_LOGOUT_EXPIRED`. |
-| `POST {{smartcall_origin}}/api/auth/wazo-session` | Tìm/liên kết/tạo mới user Wazo từ `session["profile"]`, đồng bộ `description` và trả `token` Wazo.<br>• Web: `AuthService.completeSingleIdLogin()` | • **Headers:** `Origin: {{smartcall_origin}}`, `Content-Type: application/json`, `X-CSRF-Token: {{csrf_token}}`, `Cookie: smartcall_session={{smartcall_session}}`. | **Body (raw JSON):** `{"client_id": "postman-lab"}`<br>**Response `200 OK`:** trả `token`, `refresh_token`, `user_uuid`, `username`, `host`, `created`, `profile`. Sai `Origin` hoặc sai `X-CSRF-Token` → `403`. |
+| `POST {{smartcall_origin}}/api/auth/wazo-session` | Tìm/liên kết/tạo mới user Wazo từ `session["profile"]`, đồng bộ `description` và trả `token` Wazo.<br>• Web: `AuthService.completeSingleIdLogin()` | • **Headers:** `Origin: {{smartcall_origin}}`, `Content-Type: application/json`, `X-CSRF-Token: {{csrf_token}}`, `Cookie: smartcall_session={{smartcall_session}}`. | **Body (raw JSON):** `{"client_id": "postman-lab"}`<br>**Response `200 OK`:** trả `token`, `refresh_token`, `user_uuid`, `username`, `host`, `created`, `profile`. Khi bật `SMARTCALL_WAZO_SSO_AUTO_LINK_OLD_ISSUER` / `SMARTCALL_WAZO_SSO_RESET_PASSWORD` cho tenant cũ, tự chuyển issuer (`dev.idp` → `ssodev.idp`) và reset 1 lần nếu `401` (không reset `403`). |
 | `POST {{smartcall_origin}}/api/auth/logout` | Xóa phiên `smartcall_session` khỏi Redis (không đăng xuất trên IdP). | • **Headers:** `Origin: {{smartcall_origin}}`, `X-CSRF-Token: {{csrf_token}}`, `Cookie: smartcall_session={{smartcall_session}}`. | **Body:** `none`<br>**Response `200 OK`:** `{"status": "logged_out"}`. Gọi lại `GET /api/auth/user_info` ngay sau đó → `401`. |
 | `POST {{smartcall_origin}}/api/auth/idp-logout` | Xóa phiên `smartcall_session` và cấp vé 1 lần `smartcall_logout` dùng cho bước `/continue`.<br>• Web: `AuthService.logoutSingleId()` | • **Headers:** `Origin: {{smartcall_origin}}`, `X-CSRF-Token: {{csrf_token}}`, `Cookie: smartcall_session={{smartcall_session}}`. | **Body:** `none`<br>**Response `200 OK`:** `{"redirect_url": "/api/auth/idp-logout/continue"}` kèm `Set-Cookie: smartcall_logout=<ticket>`. |
 

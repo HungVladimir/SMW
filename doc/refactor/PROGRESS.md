@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Chẩn đoán lỗi Single ID và tự động chuyển đổi user cũ qua SSO
+
+01/12/2026. Callback Single ID trả `X-Request-ID` và ghi giai đoạn, loại lỗi cùng giờ UTC để phân biệt lỗi token với `state` bị ghi đè. Bỏ công cụ CLI `relink_identity.py` và gỡ luồng App OIDC PKCE (`/api/auth/app/*`, Android dùng `POST /api/register/check-email` → `POST /api/register` để tự kiểm tra/reset `401`/tạo tài khoản); thay bằng hai cờ cấu hình tự động trong luồng `provision()` cho Web SSO: `SMARTCALL_WAZO_SSO_AUTO_LINK_OLD_ISSUER` (tự nhận user cũ hoặc user tạo từ App theo email trong tenant và chuyển liên kết SQLite khi đổi issuer, vẫn chặn xung đột hai `sub` cùng một issuer) và `SMARTCALL_WAZO_SSO_RESET_PASSWORD` (tách riêng HTTP `401` khỏi `403` để chỉ tự reset mật khẩu 1 lần khi sai mật khẩu, tắt mặc định trên tenant mới). [Hướng dẫn chuyển đổi và vận hành](../../backend/doc/README.md#chuyển-đổi-tự-động-từ-idp-cũ-devidp--ssodevidp-và-sang-tenant-mới)
+
 ## URL danh bạ cho App và Postman
 
 01/12/2026. Bổ sung `GET /api/user`, `GET /api/department`, `GET /api/department/user` và `GET /api/favorite/user` với token Wazo của người gọi. Ba route danh bạ dùng chung kiểm tra quyền và cấu hình nguồn Dird/PostgreSQL hiện có. Danh sách toàn nguồn phân trang tối đa 50 mục mỗi request. Danh sách theo bộ phận trả đủ trong một request. Yêu thích đọc từ Dird bằng token của chính chủ và chuẩn hóa về `items`. [Hướng dẫn Postman, Android Java và Web](../SMARTCALL_API_POSTMAN.md#bốn-api-danh-bạ-cho-app-và-web)
