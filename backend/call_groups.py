@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, field_validator
 
-from postgres_store import StorageDatabaseUnavailable, affected_rows
+from postgres_store import StorageDatabaseUnavailable, affected_rows, clean_pg_text
 
 
 class CallGroupInput(BaseModel):
@@ -18,7 +18,7 @@ class CallGroupInput(BaseModel):
     @field_validator("name")
     @classmethod
     def clean_name(cls, value):
-        cleaned = " ".join(value.split())
+        cleaned = " ".join(clean_pg_text(value).split())
         if not cleaned:
             raise ValueError("Cần nhập tên nhóm.")
         return cleaned

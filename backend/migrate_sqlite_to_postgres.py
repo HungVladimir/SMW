@@ -14,6 +14,8 @@ from postgres_store import (
     StorageConflictError,
     StorageDatabaseUnavailable,
     affected_rows,
+    clean_pg_text,
+    normalize_pg_identity,
     validate_pg_schema,
 )
 
@@ -111,14 +113,18 @@ async def migrate_database(
 
     async with pg_db.transaction() as conn:
         for row in snapshot["identities"]:
+            clean_identity = normalize_pg_identity(row["identity"])
+            clean_tenant = clean_pg_text(row["tenant"])
+            if not clean_identity or not clean_tenant:
+                continue
             status = await conn.execute(
                 f"""INSERT INTO {schema}.identities (identity, tenant, user_uuid, username, managed)
                 VALUES ($1, $2, $3, $4, $5)
                 ON CONFLICT DO NOTHING""",
-                str(row["identity"]),
-                str(row["tenant"]),
-                str(row["user_uuid"]),
-                str(row["username"]),
+                clean_identity,
+                clean_tenant,
+                clean_pg_text(row["user_uuid"]),
+                clean_pg_text(row["username"]),
                 bool(row.get("managed")),
             )
             summary["migrated"]["identities"] += affected_rows(status)
@@ -129,15 +135,15 @@ async def migrate_database(
                 VALUES ($1, $2, $3)
                 ON CONFLICT (tenant, user_uuid) DO UPDATE
                 SET employee_id = EXCLUDED.employee_id""",
-                str(row["tenant"]),
-                str(row["user_uuid"]),
-                str(row["employee_id"]),
+                clean_pg_text(row["tenant"]),
+                clean_pg_text(row["user_uuid"]),
+                clean_pg_text(row["employee_id"]),
             )
             summary["migrated"]["directory_employee_ids"] += affected_rows(status)
 
         for row in snapshot["sso_registration_requests"]:
-            clean_email = str(row.get("email") or "").strip().casefold()
-            clean_tenant = str(row.get("tenant") or "")
+            clean_email = clean_pg_text(row.get("email")).strip().casefold()
+            clean_tenant = clean_pg_text(row.get("tenant"))
             if not clean_email or not clean_tenant:
                 continue
             status = await conn.execute(
@@ -148,17 +154,17 @@ async def migrate_database(
                 ON CONFLICT (tenant, email) DO NOTHING""",
                 clean_email,
                 clean_tenant,
-                str(row.get("name") or clean_email),
-                str(row.get("firstname") or ""),
-                str(row.get("lastname") or ""),
-                str(row.get("department") or ""),
-                str(row.get("employee_id") or ""),
-                str(row.get("identity") or ""),
+                clean_pg_text(row.get("name") or clean_email),
+                clean_pg_text(row.get("firstname")),
+                clean_pg_text(row.get("lastname")),
+                clean_pg_text(row.get("department")),
+                clean_pg_text(row.get("employee_id")),
+                normalize_pg_identity(row.get("identity") or ""),
                 bool(row.get("approved")),
-                str(row.get("created_at") or ""),
-                str(row.get("updated_at") or ""),
-                str(row.get("approved_at") or ""),
-                str(row.get("approved_by") or ""),
+                clean_pg_text(row.get("created_at")),
+                clean_pg_text(row.get("updated_at")),
+                clean_pg_text(row.get("approved_at")),
+                clean_pg_text(row.get("approved_by")),
             )
             summary["migrated"]["sso_registration_requests"] += affected_rows(status)
 
@@ -167,11 +173,11 @@ async def migrate_database(
                 f"""INSERT INTO {schema}.saved_call_groups (id, tenant, owner, name, members)
                 VALUES ($1, $2, $3, $4, $5)
                 ON CONFLICT (id) DO NOTHING""",
-                str(row["id"]),
-                str(row["tenant"]),
-                str(row["owner"]),
-                str(row["name"]),
-                str(row["members"]),
+                clean_pg_text(row["id"]),
+                clean_pg_text(row["tenant"]),
+                clean_pg_text(row["owner"]),
+                clean_pg_text(row["name"]),
+                clean_pg_text(row["members"]),
             )
             summary["migrated"]["saved_call_groups"] += affected_rows(status)
 

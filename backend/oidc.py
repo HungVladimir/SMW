@@ -11,6 +11,8 @@ import httpx
 import jwt
 from fastapi import HTTPException
 
+from postgres_store import encode_identity
+
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -222,5 +224,5 @@ class OidcClient:
         if ttl <= 0:
             log_oidc_failure(request_id, "id_token", "session_expired")
             fail("ID_TOKEN_EXPIRED", "Phiên IdP đã hết hạn.", 401)
-        return dict(id_token_hint=tokens["id_token"], profile=profile, identity=claims["iss"] + "\0" + claims["sub"],
+        return dict(id_token_hint=tokens["id_token"], profile=profile, identity=encode_identity(claims["iss"], claims["sub"]),
                     expires_at=int(time.time()) + ttl, csrf_token=secrets.token_urlsafe(32)), ttl

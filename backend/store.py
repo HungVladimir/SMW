@@ -9,12 +9,15 @@ from postgres_store import (
     StorageConflictError,
     StorageDatabaseUnavailable,
     affected_rows,
+    clean_pg_text,
+    normalize_pg_identity,
+    split_identity,
 )
 
 
 # Chuẩn hóa email về chữ thường không khoảng trắng để làm khóa tra cứu thống nhất.
 def _normalize_email(email) -> str:
-    return str(email or "").strip().casefold()
+    return clean_pg_text(email).strip().casefold()
 
 
 # Chuẩn hóa bản ghi liên kết danh tính từ PostgreSQL/pool giả lập về dict thuần Python.
@@ -90,11 +93,12 @@ class Store:
     # Đọc toàn bộ mã nhân viên theo tenant để ghép với UUID danh bạ đã xác minh quyền.
     async def employee_ids(self, tenant) -> dict[str, str]:
         schema = self.pg.schema
+        clean_tenant = clean_pg_text(tenant)
         rows = await self.pg.fetch(
             f"""SELECT user_uuid, employee_id
             FROM {schema}.directory_employee_ids
             WHERE tenant = $1""",
-            tenant,
+            clean_tenant,
         )
         return {row["user_uuid"]: row["employee_id"] for row in rows}
 
@@ -104,7 +108,11 @@ class Store:
 
     # Nhập lô mã nhân viên đã xác minh trong một giao dịch upsert nguyên tử.
     async def remember_employee_ids(self, tenant, updates) -> None:
-        records = [(tenant, user, employee_id) for user, employee_id in (updates or ())]
+        clean_tenant = clean_pg_text(tenant)
+        records = [
+            (clean_tenant, clean_pg_text(user), clean_pg_text(employee_id))
+            for user, employee_id in (updates or ())
+        ]
         if not records:
             return
         schema = self.pg.schema
@@ -119,73 +127,81 @@ class Store:
     # Đọc hoặc chèn mapping danh tính trong PostgreSQL; trùng khóa duy nhất sẽ ném StorageConflictError.
     async def mapping(self, identity, tenant, value=None):
         schema = self.pg.schema
+        clean_identity = normalize_pg_identity(identity)
+        clean_tenant = clean_pg_text(tenant)
         select_query = f"""SELECT identity, tenant, user_uuid, username, managed
             FROM {schema}.identities
             WHERE identity = $1 AND tenant = $2"""
         if not value:
-            row = await self.pg.fetchrow(select_query, identity, tenant)
+            row = await self.pg.fetchrow(select_query, clean_identity, clean_tenant)
             return _serialize_identity_row(row)
+        clean_user_uuid = clean_pg_text(value["user_uuid"])
+        clean_username = clean_pg_text(value["username"])
         async with self.pg.transaction() as conn:
             await conn.execute(
                 f"""INSERT INTO {schema}.identities (identity, tenant, user_uuid, username, managed)
                 VALUES ($1, $2, $3, $4, $5)""",
-                identity,
-                tenant,
-                value["user_uuid"],
-                value["username"],
+                clean_identity,
+                clean_tenant,
+                clean_user_uuid,
+                clean_username,
                 bool(value["managed"]),
             )
-            row = await conn.fetchrow(select_query, identity, tenant)
+            row = await conn.fetchrow(select_query, clean_identity, clean_tenant)
             return _serialize_identity_row(row)
 
     # Tự chuyển liên kết sang issuer mới (vd dev.idp -> ssodev.idp) nếu trùng user_uuid và khác issuer; chặn 2 sub cùng issuer.
     async def migrate_issuer_mapping(self, identity, tenant, value):
         schema = self.pg.schema
-        new_issuer = identity.partition("\0")[0]
+        clean_identity = normalize_pg_identity(identity)
+        clean_tenant = clean_pg_text(tenant)
+        clean_user_uuid = clean_pg_text(value["user_uuid"])
+        clean_username = clean_pg_text(value["username"])
+        new_issuer = split_identity(clean_identity)[0]
         select_by_identity = f"""SELECT identity, tenant, user_uuid, username, managed
             FROM {schema}.identities
             WHERE identity = $1 AND tenant = $2"""
         async with self.pg.transaction() as conn:
-            by_identity = await conn.fetchrow(select_by_identity + " FOR UPDATE", identity, tenant)
+            by_identity = await conn.fetchrow(select_by_identity + " FOR UPDATE", clean_identity, clean_tenant)
             if by_identity is not None:
-                if by_identity["user_uuid"] != value["user_uuid"]:
+                if by_identity["user_uuid"] != clean_user_uuid:
                     raise StorageConflictError("identity already linked to another user_uuid")
                 if (
                     bool(by_identity["managed"]) != bool(value["managed"])
-                    or by_identity["username"] != value["username"]
+                    or by_identity["username"] != clean_username
                 ):
                     await conn.execute(
                         f"""UPDATE {schema}.identities
                         SET username = $1, managed = $2
                         WHERE identity = $3 AND tenant = $4 AND user_uuid = $5""",
-                        value["username"],
+                        clean_username,
                         bool(value["managed"]),
-                        identity,
-                        tenant,
-                        value["user_uuid"],
+                        clean_identity,
+                        clean_tenant,
+                        clean_user_uuid,
                     )
-                row = await conn.fetchrow(select_by_identity, identity, tenant)
+                row = await conn.fetchrow(select_by_identity, clean_identity, clean_tenant)
                 return _serialize_identity_row(row)
 
             by_user = await conn.fetchrow(
                 f"""SELECT identity, tenant, user_uuid, username, managed
                 FROM {schema}.identities
                 WHERE tenant = $1 AND user_uuid = $2 FOR UPDATE""",
-                tenant,
-                value["user_uuid"],
+                clean_tenant,
+                clean_user_uuid,
             )
             if by_user is None:
                 await conn.execute(
                     f"""INSERT INTO {schema}.identities (identity, tenant, user_uuid, username, managed)
                     VALUES ($1, $2, $3, $4, $5)""",
-                    identity,
-                    tenant,
-                    value["user_uuid"],
-                    value["username"],
+                    clean_identity,
+                    clean_tenant,
+                    clean_user_uuid,
+                    clean_username,
                     bool(value["managed"]),
                 )
             else:
-                old_issuer = by_user["identity"].partition("\0")[0]
+                old_issuer = split_identity(by_user["identity"])[0]
                 # Hai subject khác nhau thuộc cùng một issuer tuyệt đối không được chiếm cùng user_uuid.
                 if old_issuer == new_issuer:
                     raise StorageConflictError("same issuer subject conflict for user_uuid")
@@ -193,16 +209,16 @@ class Store:
                     f"""UPDATE {schema}.identities
                     SET identity = $1, username = $2, managed = $3
                     WHERE tenant = $4 AND user_uuid = $5 AND identity = $6""",
-                    identity,
-                    value["username"],
+                    clean_identity,
+                    clean_username,
                     bool(value["managed"]),
-                    tenant,
-                    value["user_uuid"],
+                    clean_tenant,
+                    clean_user_uuid,
                     by_user["identity"],
                 )
                 if affected_rows(status) != 1:
                     raise StorageConflictError("failed to migrate issuer mapping")
-            row = await conn.fetchrow(select_by_identity, identity, tenant)
+            row = await conn.fetchrow(select_by_identity, clean_identity, clean_tenant)
             return _serialize_identity_row(row)
 
     # Tra liên kết hiện có theo user_uuid trong tenant để phát hiện xung đột cùng issuer trước khi đổi mật khẩu.
@@ -212,8 +228,8 @@ class Store:
             f"""SELECT identity, tenant, user_uuid, username, managed
             FROM {schema}.identities
             WHERE tenant = $1 AND user_uuid = $2""",
-            tenant,
-            user_uuid,
+            clean_pg_text(tenant),
+            clean_pg_text(user_uuid),
         )
         return _serialize_identity_row(row)
 
@@ -224,12 +240,12 @@ class Store:
             f"""UPDATE {schema}.identities
             SET user_uuid = $1, username = $2, managed = $3
             WHERE identity = $4 AND tenant = $5 AND user_uuid = $6""",
-            value["user_uuid"],
-            value["username"],
+            clean_pg_text(value["user_uuid"]),
+            clean_pg_text(value["username"]),
             bool(value["managed"]),
-            identity,
-            tenant,
-            expected_user_uuid,
+            normalize_pg_identity(identity),
+            clean_pg_text(tenant),
+            clean_pg_text(expected_user_uuid),
         )
         if affected_rows(status) != 1:
             from oidc import fail
@@ -237,31 +253,33 @@ class Store:
 
     # Đọc yêu cầu phê duyệt đăng nhập Single ID theo tenant và email đã chuẩn hóa.
     async def get_registration_approval(self, tenant, email):
+        clean_tenant = clean_pg_text(tenant)
         clean_email = _normalize_email(email)
-        if not tenant or not clean_email:
+        if not clean_tenant or not clean_email:
             return None
         schema = self.pg.schema
         row = await self.pg.fetchrow(
             f"""SELECT *
             FROM {schema}.sso_registration_requests
             WHERE tenant = $1 AND email = $2""",
-            tenant,
+            clean_tenant,
             clean_email,
         )
         return _serialize_approval_row(row)
 
     # Tạo hoặc cập nhật hồ sơ chờ duyệt mà không ghi đè trạng thái đã phê duyệt trước đó.
     async def upsert_pending_approval(self, tenant, email, profile, identity):
+        clean_tenant = clean_pg_text(tenant)
         clean_email = _normalize_email(email)
-        if not tenant or not clean_email:
+        if not clean_tenant or not clean_email:
             raise ValueError("Cần tenant và email hợp lệ để lưu yêu cầu phê duyệt.")
         info = profile or {}
-        name = str(info.get("name") or "").strip() or clean_email
-        firstname = str(info.get("firstname") or "").strip()
-        lastname = str(info.get("lastname") or "").strip()
-        department = str(info.get("department") or "").strip()
-        employee_id = str(info.get("employee_id") or "").strip()
-        clean_identity = str(identity or "")
+        name = clean_pg_text(info.get("name")).strip() or clean_email
+        firstname = clean_pg_text(info.get("firstname")).strip()
+        lastname = clean_pg_text(info.get("lastname")).strip()
+        department = clean_pg_text(info.get("department")).strip()
+        employee_id = clean_pg_text(info.get("employee_id")).strip()
+        clean_identity = normalize_pg_identity(identity)
         now = datetime.now(timezone.utc).isoformat()
         schema = self.pg.schema
         async with self.pg.transaction() as conn:
@@ -279,7 +297,7 @@ class Store:
                     identity = EXCLUDED.identity,
                     updated_at = EXCLUDED.updated_at""",
                 clean_email,
-                tenant,
+                clean_tenant,
                 name,
                 firstname,
                 lastname,
@@ -293,14 +311,15 @@ class Store:
                 f"""SELECT *
                 FROM {schema}.sso_registration_requests
                 WHERE tenant = $1 AND email = $2""",
-                tenant,
+                clean_tenant,
                 clean_email,
             )
             return _serialize_approval_row(row)
 
     # Liệt kê các yêu cầu theo tenant, ưu tiên hàng chờ duyệt mới cập nhật lên đầu.
     async def list_registration_approvals(self, tenant):
-        if not tenant:
+        clean_tenant = clean_pg_text(tenant)
+        if not clean_tenant:
             return []
         schema = self.pg.schema
         rows = await self.pg.fetch(
@@ -308,19 +327,20 @@ class Store:
             FROM {schema}.sso_registration_requests
             WHERE tenant = $1
             ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC""",
-            tenant,
+            clean_tenant,
         )
         return [_serialize_approval_row(row) for row in rows]
 
     # Đánh dấu phê duyệt (hoặc hoàn tác duyệt) cho yêu cầu đã tồn tại.
     async def set_registration_approved(self, tenant, email, approved_by, approved=True):
+        clean_tenant = clean_pg_text(tenant)
         clean_email = _normalize_email(email)
-        if not tenant or not clean_email:
+        if not clean_tenant or not clean_email:
             return None
         now = datetime.now(timezone.utc).isoformat()
         approved_flag = bool(approved)
         approved_at = now if approved_flag else ""
-        actor = str(approved_by or "").strip() if approved_flag else ""
+        actor = clean_pg_text(approved_by).strip() if approved_flag else ""
         schema = self.pg.schema
         async with self.pg.transaction() as conn:
             status = await conn.execute(
@@ -331,7 +351,7 @@ class Store:
                 actor,
                 approved_at,
                 now,
-                tenant,
+                clean_tenant,
                 clean_email,
             )
             if affected_rows(status) != 1:
@@ -340,21 +360,22 @@ class Store:
                 f"""SELECT *
                 FROM {schema}.sso_registration_requests
                 WHERE tenant = $1 AND email = $2""",
-                tenant,
+                clean_tenant,
                 clean_email,
             )
             return _serialize_approval_row(row)
 
     # Xóa yêu cầu phê duyệt theo tenant và email; trả về True nếu có dòng bị xóa.
     async def delete_registration_approval(self, tenant, email) -> bool:
+        clean_tenant = clean_pg_text(tenant)
         clean_email = _normalize_email(email)
-        if not tenant or not clean_email:
+        if not clean_tenant or not clean_email:
             return False
         schema = self.pg.schema
         status = await self.pg.execute(
             f"""DELETE FROM {schema}.sso_registration_requests
             WHERE tenant = $1 AND email = $2""",
-            tenant,
+            clean_tenant,
             clean_email,
         )
         return affected_rows(status) > 0

@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import inspect
+import json
 import logging
 import re
 
@@ -38,6 +39,68 @@ class StorageDatabaseUnavailable(Exception):
 
 class StorageConflictError(Exception):
     """Ngoại lệ khi thao tác ghi vi phạm ràng buộc duy nhất hoặc xung đột danh tính."""
+
+
+_QUERY_FAILURE_ERRORS = (
+    asyncpg.DataError,
+    asyncpg.InsufficientPrivilegeError,
+    asyncpg.PostgresSyntaxError,
+)
+
+
+# Phân biệt lỗi dữ liệu/truy vấn SQL với lỗi mất kết nối thực sự tới PostgreSQL.
+def _db_error_message(error: Exception) -> str:
+    if isinstance(error, _QUERY_FAILURE_ERRORS):
+        return f"Truy vấn PostgreSQL SmartCall thất bại ({type(error).__name__})."
+    return "Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL."
+
+
+# Loại bỏ byte NUL (0x00) trước khi truyền chuỗi vào truy vấn/lưu trữ PostgreSQL UTF8.
+def clean_pg_text(value: object) -> str:
+    if value is None:
+        return ""
+    return str(value).replace("\x00", "")
+
+
+# Tách chuỗi identity dạng JSON mới hoặc dạng cũ chứa NUL thành (issuer, subject, has_pair).
+def _parse_identity_pair(identity: object) -> tuple[str, str, bool]:
+    text = "" if identity is None else str(identity)
+    if not text:
+        return "", "", False
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+        except (TypeError, ValueError):
+            parsed = None
+        if isinstance(parsed, list) and len(parsed) == 2 and all(isinstance(part, str) for part in parsed):
+            return clean_pg_text(parsed[0]), clean_pg_text(parsed[1]), True
+    if "\x00" in text:
+        issuer, _, subject = text.partition("\x00")
+        return clean_pg_text(issuer), clean_pg_text(subject), True
+    return clean_pg_text(text), "", False
+
+
+# Mã hóa cặp (issuer, subject) thành chuỗi JSON ASCII an toàn cho PostgreSQL, không chứa byte NUL.
+def encode_identity(issuer: object, subject: object) -> str:
+    return json.dumps(
+        [clean_pg_text(issuer), clean_pg_text(subject)],
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+
+
+# Tách chuỗi identity (JSON hoặc dạng cũ iss\0sub) thành cặp (issuer, subject).
+def split_identity(identity: object) -> tuple[str, str]:
+    issuer, subject, _ = _parse_identity_pair(identity)
+    return issuer, subject
+
+
+# Chuẩn hóa mọi định dạng identity thành chuỗi không chứa NUL trước khi lưu hoặc truy vấn PostgreSQL.
+def normalize_pg_identity(identity: object) -> str:
+    issuer, subject, has_pair = _parse_identity_pair(identity)
+    if has_pair:
+        return encode_identity(issuer, subject)
+    return issuer
 
 
 # Kiểm tra chặt tên schema trước khi ghép vào câu SQL cố định để chặn SQL injection.
@@ -388,9 +451,9 @@ class PostgresAppDB:
         except _DB_ERRORS as error:
             self._last_error = type(error).__name__
             logger.warning("Giao dịch PostgreSQL SmartCall thất bại (%s).", self._last_error)
-            if isinstance(error, _RESET_POOL_ERRORS):
+            if isinstance(error, _RESET_POOL_ERRORS) and not isinstance(error, _QUERY_FAILURE_ERRORS):
                 await self._reset_pool(pool)
-            raise StorageDatabaseUnavailable("Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL.") from None
+            raise StorageDatabaseUnavailable(_db_error_message(error)) from None
         self._last_error = ""
 
     # Chạy một thao tác đơn lẻ trên pool (hoặc connection mượn từ pool) và chuẩn hóa lỗi PostgreSQL.
@@ -419,9 +482,9 @@ class PostgresAppDB:
         except _DB_ERRORS as error:
             self._last_error = type(error).__name__
             logger.warning("Truy vấn PostgreSQL SmartCall thất bại (%s).", self._last_error)
-            if isinstance(error, _RESET_POOL_ERRORS):
+            if isinstance(error, _RESET_POOL_ERRORS) and not isinstance(error, _QUERY_FAILURE_ERRORS):
                 await self._reset_pool(pool)
-            raise StorageDatabaseUnavailable("Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL.") from None
+            raise StorageDatabaseUnavailable(_db_error_message(error)) from None
         self._last_error = ""
         return result
 

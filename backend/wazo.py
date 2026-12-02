@@ -9,6 +9,7 @@ from fastapi import HTTPException
 import httpx
 from httpx import BasicAuth
 from oidc import fail
+from postgres_store import normalize_pg_identity, split_identity
 
 logger = logging.getLogger(__name__)
 
@@ -871,10 +872,16 @@ class WazoClient:
             fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác. Vui lòng thử lại sau.", 409)
         try:
             async with self.admin_token_scope("smartcall-provision", expiration=3600) as admin_token:
-                identity = session["identity"]
+                identity = normalize_pg_identity(session["identity"])
                 profile = session["profile"]
+                issuer, subject = split_identity(identity)
                 digest = hashlib.sha256(identity.encode()).hexdigest()
                 marker = "smartcall:sso:" + digest
+                # Chấp nhận thêm hash theo định dạng cũ (iss\0sub) để không mất liên kết tài khoản Wazo đã cấp trước đó.
+                legacy_markers = {marker}
+                if subject:
+                    legacy_identity = f"{issuer}\0{subject}"
+                    legacy_markers.add("smartcall:sso:" + hashlib.sha256(legacy_identity.encode()).hexdigest())
                 default_username = self.username_from_email(profile["email"])
                 user, mapping, stale_mapping = await self.find_provisioning_user(
                     identity, profile["email"], admin_token,
@@ -899,7 +906,7 @@ class WazoClient:
                 can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
                 was_originally_managed = (
                     bool(mapping and mapping["managed"])
-                    or bool(user and user.get("userfield") == marker)
+                    or bool(user and user.get("userfield") in legacy_markers)
                 )
                 created = False
                 if not user:
@@ -922,9 +929,9 @@ class WazoClient:
                 # Không để hai sub thuộc cùng một issuer chiếm chung tài khoản trước khi thử reset mật khẩu.
                 if not created and not mapping:
                     existing_binding = await self.store.user_mapping(settings.wazo_tenant_uuid, user["uuid"])
-                    if existing_binding and existing_binding["identity"] != identity:
-                        old_issuer = existing_binding["identity"].partition("\0")[0]
-                        new_issuer = identity.partition("\0")[0]
+                    if existing_binding and normalize_pg_identity(existing_binding["identity"]) != identity:
+                        old_issuer = split_identity(existing_binding["identity"])[0]
+                        new_issuer = issuer
                         if not auto_link_old_issuer or old_issuer == new_issuer:
                             fail("IDENTITY_CONFLICT", "Tài khoản Wazo đã được liên kết với danh tính khác.", 409)
                 # Gia hạn khóa trước khi ghi mapping để tránh mất quyền giữ chỗ khi Wazo phản hồi chậm.
