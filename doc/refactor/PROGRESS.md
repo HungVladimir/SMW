@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Nút làm mới trong Admin
+
+03/12/2026. Bỏ nút làm mới ở thanh đầu trang. Tab Tìm kiếm dùng icon sẵn có của `DirectoryPanel`. Tab Phê duyệt dùng một icon cạnh hai tab trạng thái để tải lại danh sách và cập nhật số đếm, giữ nguyên tab đang mở.
+
 ## Dọn mã thừa và gia cố xác thực, danh bạ, lịch sử, cuộc gọi
 
 02/12/2026. Tổng hợp đợt sửa lỗi và dọn mã thừa trên backend và frontend:

@@ -100,15 +100,6 @@
           </span>
           <button
             type="button"
-            class="admin-btn-secondary"
-            :disabled="refreshingAll || loggingOut"
-            @click="handleRefresh"
-          >
-            <UiIcon name="refresh-arrow" class="admin-btn-icon" />
-            <span>Làm mới</span>
-          </button>
-          <button
-            type="button"
             class="admin-btn-danger-outline"
             :disabled="loggingOut"
             @click="handleLogout"
@@ -168,7 +159,6 @@
           </div>
           <div class="admin-directory-wrap">
             <DirectoryPanel
-              ref="directoryPanelRef"
               :active="activeMainTab === 'search'"
               :admin-mode="true"
               :load-contacts="loadAdminContacts"
@@ -191,28 +181,40 @@
             </p>
           </div>
 
-          <div class="admin-sub-tabs" role="tablist" aria-label="Trạng thái phê duyệt">
+          <div class="admin-approval-toolbar">
+            <div class="admin-sub-tabs" role="tablist" aria-label="Trạng thái phê duyệt">
+              <button
+                type="button"
+                role="tab"
+                class="admin-sub-tab"
+                :class="{ active: approvalSubTab === 'pending' }"
+                :aria-selected="approvalSubTab === 'pending'"
+                @click="selectApprovalSubTab('pending')"
+              >
+                <span>Chờ phê duyệt</span>
+                <span class="admin-sub-badge">{{ pendingApprovals.length }}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="admin-sub-tab"
+                :class="{ active: approvalSubTab === 'approved' }"
+                :aria-selected="approvalSubTab === 'approved'"
+                @click="selectApprovalSubTab('approved')"
+              >
+                <span>Đã phê duyệt</span>
+                <span class="admin-sub-badge is-approved">{{ approvedApprovals.length }}</span>
+              </button>
+            </div>
             <button
               type="button"
-              role="tab"
-              class="admin-sub-tab"
-              :class="{ active: approvalSubTab === 'pending' }"
-              :aria-selected="approvalSubTab === 'pending'"
-              @click="selectApprovalSubTab('pending')"
+              class="admin-approval-refresh"
+              aria-label="Làm mới danh sách phê duyệt"
+              title="Làm mới danh sách phê duyệt"
+              :disabled="loadingApprovals || loggingOut"
+              @click="refreshApprovals"
             >
-              <span>Chờ phê duyệt</span>
-              <span class="admin-sub-badge">{{ pendingApprovals.length }}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              class="admin-sub-tab"
-              :class="{ active: approvalSubTab === 'approved' }"
-              :aria-selected="approvalSubTab === 'approved'"
-              @click="selectApprovalSubTab('approved')"
-            >
-              <span>Đã phê duyệt</span>
-              <span class="admin-sub-badge is-approved">{{ approvedApprovals.length }}</span>
+              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
             </button>
           </div>
 
@@ -360,12 +362,10 @@ const activeMainTab = ref('search')
 const approvalSubTab = ref('pending')
 const approvals = ref([])
 const loadingApprovals = ref(false)
-const refreshingAll = ref(false)
 const approvalError = ref('')
 const approvalNotice = ref('')
 const pendingEmails = ref({})
 const confirmingRejectEmail = ref('')
-const directoryPanelRef = ref(null)
 
 let active = true
 
@@ -554,22 +554,6 @@ function selectApprovalSubTab(subTab) {
   confirmingRejectEmail.value = ''
 }
 
-/** Làm mới dữ liệu danh sách phê duyệt và kết quả tra cứu đang mở trên tab hiện tại. */
-async function handleRefresh() {
-  if (refreshingAll.value) return
-  refreshingAll.value = true
-  consoleError.value = ''
-  approvalNotice.value = ''
-  try {
-    await refreshApprovals()
-    if (activeMainTab.value === 'search') {
-      directoryPanelRef.value?.refresh()
-    }
-  } finally {
-    if (active) refreshingAll.value = false
-  }
-}
-
 /** Phê duyệt một yêu cầu đăng ký và cập nhật bản ghi sang danh sách Đã phê duyệt. */
 async function handleApprove(item) {
   const email = item?.email
@@ -742,7 +726,6 @@ onUnmounted(cleanupAdminView)
   flex-shrink: 0;
 }
 
-.admin-btn-secondary,
 .admin-btn-danger-outline {
   display: inline-flex;
   align-items: center;
@@ -752,16 +735,6 @@ onUnmounted(cleanupAdminView)
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
-}
-
-.admin-btn-secondary {
-  border: 1px solid #475569;
-  background: #334155;
-  color: #f8fafc;
-}
-
-.admin-btn-secondary:hover:not(:disabled) {
-  background: #475569;
 }
 
 .admin-btn-danger-outline {
@@ -908,7 +881,7 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-btn-primary:disabled,
-.admin-btn-secondary:disabled,
+.admin-approval-refresh:disabled,
 .admin-btn-danger-outline:disabled,
 .admin-btn-approve:disabled,
 .admin-btn-reject:disabled,
@@ -1005,12 +978,36 @@ onUnmounted(cleanupAdminView)
   flex-basis: 100%;
 }
 
+.admin-approval-toolbar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 12px;
+}
+
 .admin-sub-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  border-bottom: 1px solid #e2e8f0;
-  padding-bottom: 12px;
+}
+
+.admin-approval-refresh {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 38px;
+  min-height: 38px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
+  background: #fff;
+  color: #475569;
+  cursor: pointer;
+}
+
+.admin-approval-refresh:hover:not(:disabled) {
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .admin-sub-tab {

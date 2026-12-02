@@ -215,6 +215,8 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 2. `main.js` tạo ứng dụng Vue, cài router và chờ `router.isReady()` rồi mount `App.vue` (không còn import `assets/main.css`).
 3. `services/index.js` sử dụng `createServices` để tạo các instance. SDK thật chỉ được lắp ở điểm này.
 4. `router/index.js` chọn `CallbackView` (`/callback`), `CallsView` (`/calls`), `CallGroupsView` (`/call-groups`), `HistoryView` (`/history`) hoặc `AdminView` (`/admin`); các đường dẫn `/`, `/login`, `/logout`, `/messages` đều chuyển về `/calls`.
+
+Trong `AdminView.vue`, nút làm mới danh bạ nằm trong `DirectoryPanel` cạnh ô tìm kiếm hoặc bộ lọc bộ phận. Icon cạnh hai tab Chờ phê duyệt và Đã phê duyệt gọi `refreshApprovals()` để cập nhật danh sách và số đếm mà vẫn giữ tab đang mở.
 5. `App.vue` quản lý `AppHeader`, `AppSidebar`, `KeepAlive`, `SettingsModal` và `IncomingCallModal`. Khi chưa đăng nhập hoặc bị thu hồi phiên, `App.vue` ẩn layout riêng tư và điều hướng qua Single ID (`authService.beginSingleIdLogin()`).
 6. View tải dữ liệu qua service và truyền dữ liệu cho component. Service đổi state; Vue vẽ lại phần phụ thuộc.
 

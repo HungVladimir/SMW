@@ -467,8 +467,6 @@ function stopPresenceRefresh() {
 }
 onMounted(listenForPresenceRefresh)
 onUnmounted(stopPresenceRefresh)
-
-defineExpose({ refresh })
 </script>
 
 <style scoped>
