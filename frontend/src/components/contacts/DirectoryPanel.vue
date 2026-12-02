@@ -166,7 +166,6 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { normalizeDirectoryText } from '@/utils/contactMapper.js'
 import { directorySearchHint } from '@/utils/directorySearch.js'
-import { getFeatures } from '@/config/features.js'
 
 const props = defineProps({
   active: Boolean,
@@ -217,7 +216,6 @@ const hasUnassigned = ref(false)
 const departmentError = ref('')
 const departmentNotice = ref('')
 const loadingDepartments = ref(false)
-const groupsEnabled = ref(getFeatures().callGroups)
 let departmentRequest
 
 /** Đóng bảng chọn và trả focus về nút trạng thái sau khi chọn hoặc nhấn Escape. */
@@ -252,10 +250,10 @@ function isAdminDirectoryTab(tab) {
   return tab.id === 'all' || tab.id === 'department'
 }
 
-/** Ở chế độ quản trị chỉ hiển thị Tất cả và Bộ phận; chế độ thường phụ thuộc cài đặt gọi nhóm. */
+/** Ở chế độ quản trị chỉ hiển thị Tất cả và Bộ phận; chế độ thường luôn hiển thị đủ các tab gồm Gọi nhóm. */
 const tabs = computed(function getVisibleTabs() {
   if (props.adminMode) return directoryTabs.filter(isAdminDirectoryTab)
-  return groupsEnabled.value ? directoryTabs : directoryTabs.slice(0, 3)
+  return directoryTabs
 })
 
 /** Nếu chuyển sang chế độ quản trị khi đang ở Yêu thích/Gọi nhóm thì đưa về tab Tất cả. */
@@ -451,19 +449,12 @@ watch(
   { immediate: true },
 )
 
-/** Giữ lối vào nhóm đã lưu khớp cài đặt. */
-function updateFeatures(event) {
-  groupsEnabled.value = event.detail.callGroups
-  if (!groupsEnabled.value && activeTab.value === 'group') activeTab.value = 'all'
-}
-
-/** Theo dõi mở lại tab, kết nối lại và thay đổi cài đặt. */
+/** Theo dõi mở lại tab, kết nối lại và đóng bộ lọc trạng thái khi bấm ra ngoài. */
 function listenForPresenceRefresh() {
   document.addEventListener('pointerdown', dismissPresenceOptions)
   window.addEventListener('smartcall-directory-reconnect', syncPresence)
   window.addEventListener('focus', syncPresence)
   document.addEventListener('visibilitychange', syncPresence)
-  window.addEventListener('smartcall-features-changed', updateFeatures)
 }
 
 /** Dọn request và listener khi rời panel. */
@@ -473,7 +464,6 @@ function stopPresenceRefresh() {
   window.removeEventListener('smartcall-directory-reconnect', syncPresence)
   window.removeEventListener('focus', syncPresence)
   document.removeEventListener('visibilitychange', syncPresence)
-  window.removeEventListener('smartcall-features-changed', updateFeatures)
 }
 onMounted(listenForPresenceRefresh)
 onUnmounted(stopPresenceRefresh)

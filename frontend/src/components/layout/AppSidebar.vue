@@ -1,21 +1,21 @@
 <template>
   <aside class="app-sidebar">
     <ul class="sidebar-menu">
-      <li v-if="features.calls">
+      <li>
         <router-link to="/calls" class="nav-btn" active-class="active">
           <UiIcon name="phone-text" class="icon" />
           <span>Gọi điện & Danh bạ</span>
         </router-link>
       </li>
 
-      <li v-if="features.callGroups">
+      <li>
         <router-link to="/call-groups" class="nav-btn" active-class="active">
           <UiIcon name="users-text" class="icon" />
           <span>Gọi nhóm</span>
         </router-link>
       </li>
 
-      <li v-if="features.history">
+      <li>
         <router-link to="/history" class="nav-btn" active-class="active">
           <UiIcon name="history" class="icon" />
           <span>Lịch sử cuộc gọi</span>
@@ -33,27 +33,6 @@
 
 <script setup>
 import UiIcon from '@/components/common/UiIcon.vue'
-import { ref, onMounted, onUnmounted } from 'vue'
-import { getFeatures } from '@/config/features.js'
-
-const features = ref(getFeatures())
-/** Nhận cấu hình màn hình mới để Sidebar cập nhật điều hướng. */
-function onFeaturesChanged(event) {
-  features.value = event.detail || getFeatures()
-}
-
-/** Đăng ký lắng nghe thay đổi cờ màn hình khi Sidebar được gắn vào DOM. */
-function registerFeaturesListener() {
-  window.addEventListener('smartcall-features-changed', onFeaturesChanged)
-}
-
-/** Gỡ listener cấu hình màn hình khi Sidebar bị hủy để tránh rò rỉ tham chiếu. */
-function unregisterFeaturesListener() {
-  window.removeEventListener('smartcall-features-changed', onFeaturesChanged)
-}
-
-onMounted(registerFeaturesListener)
-onUnmounted(unregisterFeaturesListener)
 </script>
 
 <style scoped>

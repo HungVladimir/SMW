@@ -1,10 +1,7 @@
-import { WazoApiClient } from './common/apiClient.js'
-import { SettingsService } from './data/settingsService.js'
 import { handleWazoEvent } from './realtime/wazoEventHandler.js'
 import { AuthService } from './auth/authService.js'
 import { ContactService } from './data/contactService.js'
 import { HistoryService } from './data/historyService.js'
-import { RecordingService } from './audio/recordingService.js'
 import { CallService } from './calls/callService.js'
 import { GroupCallService } from './calls/groupCallService.js'
 import { PhoneAdapter } from './audio/wazoPhone.js'
@@ -19,11 +16,8 @@ export function createServices(sdk) {
   const eventHub = new EventHub()
   const phoneAdapter = new PhoneAdapter({ sdk, isCallActive: () => Boolean(callState.activeCall) })
   const authService = new AuthService({ sdk, phoneAdapter })
-  const apiClient = new WazoApiClient({ authService })
-  const settingsService = new SettingsService({ apiClient })
   const contactService = new ContactService({ authService })
   const historyService = new HistoryService({ authService })
-  const recordingService = new RecordingService({ authService })
   const callControlApi = new CallControlApi({ authService })
   const callService = new CallService({
     sdk,
@@ -31,7 +25,6 @@ export function createServices(sdk) {
     phoneAdapter,
     contactService,
     historyService,
-    recordingService,
     callToneService,
     callControlApi,
   })
@@ -75,15 +68,12 @@ export function createServices(sdk) {
     eventConnection,
     contactService,
     historyService,
-    recordingService,
   })
   return {
     authService,
-    settingsService,
     contactService,
     callControlApi,
     historyService,
-    recordingService,
     callService,
     groupCallService,
     eventConnection,

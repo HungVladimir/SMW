@@ -29,11 +29,16 @@
           @click="startCertificateWatcher"
           >{{ certificateUrl }}</a
         >
-        để xác nhận tin cậy rồi bấm "Thử kết nối Wazo lại".
+        để xác nhận tin cậy rồi quay lại trang này để hệ thống tự động kết nối tiếp.
       </p>
     </div>
     <p v-else-if="errorMessage" role="alert">{{ errorMessage }}</p>
-    <div class="callback-actions">
+    <div
+      v-if="
+        (certificateUntrusted && certificateUrl) || (!profile && !approvalPending && errorMessage)
+      "
+      class="callback-actions"
+    >
       <button
         v-if="certificateUntrusted && certificateUrl"
         type="button"
@@ -44,17 +49,13 @@
         Xác nhận chứng chỉ tổng đài
       </button>
       <button
-        v-if="profile && errorMessage && !approvalPending"
+        v-else-if="!profile && !approvalPending && errorMessage"
+        type="button"
         :disabled="working"
-        @click="retryWazoConnection"
+        @click="restartLogin"
       >
-        Thử kết nối Wazo lại
+        Đăng nhập lại Single ID
       </button>
-      <button v-if="profile" :disabled="working" @click="logoutSingleId">
-        Đăng xuất Single ID / Đổi tài khoản
-      </button>
-      <button v-else :disabled="working" @click="restartLogin">Đăng nhập Single ID</button>
-      <button :disabled="working" @click="returnToLogin">Về trang đăng nhập</button>
     </div>
   </main>
 </template>
@@ -74,12 +75,14 @@ const certificateUntrusted = ref(false)
 const popupBlocked = ref(false)
 const certificateUrl = ref('')
 const working = ref(false)
+
 let active = true
 let completed = false
 let csrfToken = ''
 let certWindow = null
-let certPollTimer = null
-let certVerifyInFlight = false
+let watcherRunId = 0
+let wakeCurrentWait = null
+let inFlightProbePromise = null
 
 /** Lấy URL kiểm tra chứng chỉ động theo host tổng đài hiện tại. */
 function resolveCertificateUrl() {
@@ -88,23 +91,99 @@ function resolveCertificateUrl() {
     : ''
 }
 
-/** Ngừng lắng nghe cửa sổ popup xác nhận chứng chỉ khi đã xong hoặc rời trang. */
+/** Kiểm tra trình duyệt có đang trực tuyến để tránh gửi probe mạng vô ích khi rớt mạng. */
+function isBrowserOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false
+}
+
+/** Dừng vòng theo dõi chứng chỉ hiện tại và đánh thức ngay tác vụ ngủ nếu có. */
 function stopCertificateWatcher() {
-  if (certPollTimer) {
-    clearInterval(certPollTimer)
-    certPollTimer = null
+  watcherRunId += 1
+  if (wakeCurrentWait) {
+    const wake = wakeCurrentWait
+    wakeCurrentWait = null
+    wake('stopped')
   }
-  window.removeEventListener('focus', handleWindowFocus)
+}
+
+/** Gọi API probe TLS thông qua hàm chuẩn hoá, hỗ trợ tương thích mock cũ nếu chỉ có probeWazoCertificate. */
+async function probeCertificateStatus() {
+  if (typeof authService.probeWazoCertificateStatus === 'function') {
+    const result = await authService.probeWazoCertificateStatus()
+    return {
+      trusted: Boolean(result?.trusted),
+      timedOut: Boolean(result?.timedOut),
+    }
+  }
+  if (typeof authService.probeWazoCertificate === 'function') {
+    const trusted = Boolean(await authService.probeWazoCertificate())
+    return { trusted, timedOut: false }
+  }
+  return { trusted: true, timedOut: false }
+}
+
+/** Đảm bảo không bao giờ chạy hai probe TLS mạng chồng chéo nhau tại cùng một thời điểm. */
+async function runSingleProbe() {
+  if (inFlightProbePromise) return inFlightProbePromise
+  const promise = probeCertificateStatus().finally(() => {
+    if (inFlightProbePromise === promise) {
+      inFlightProbePromise = null
+    }
+  })
+  inFlightProbePromise = promise
+  return promise
+}
+
+/** Chờ khoảng thời gian có thể hủy hoặc ngắt ngay khi có tín hiệu mạng/tab hoạt động lại. */
+function waitForWatcherSignal(runId, delayMs) {
+  if (!active || watcherRunId !== runId) {
+    return Promise.resolve('stopped')
+  }
+  return new Promise((resolve) => {
+    let settled = false
+    let timerId = null
+
+    /** Giải phóng listener/timer của lần chờ hiện tại và trả về lý do đánh thức. */
+    const finish = (reason) => {
+      if (settled) return
+      settled = true
+      if (timerId !== null) {
+        clearTimeout(timerId)
+        timerId = null
+      }
+      if (wakeCurrentWait === finish) {
+        wakeCurrentWait = null
+      }
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      resolve(reason)
+    }
+
+    /** Đánh thức vòng theo dõi ngay khi kết nối mạng trở lại. */
+    const onOnline = () => finish('online')
+    /** Đánh thức vòng theo dõi ngay khi cửa sổ chính nhận lại focus. */
+    const onFocus = () => finish('focus')
+    /** Đánh thức vòng theo dõi ngay khi tab quay lại trạng thái hiển thị. */
+    const onVisibilityChange = () => {
+      if (!document.hidden) finish('visible')
+    }
+
+    wakeCurrentWait = finish
+    window.addEventListener('online', onOnline)
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
+    if (typeof delayMs === 'number' && delayMs >= 0) {
+      timerId = setTimeout(() => finish('timeout'), delayMs)
+    }
+  })
 }
 
 /** Kiểm tra kết nối TLS tới tổng đài trước khi gọi phiên Wazo để tránh lỗi giả lệch danh tính. */
 async function checkCertificateBeforeConnect() {
   certificateUrl.value = resolveCertificateUrl()
-  if (typeof authService.probeWazoCertificate !== 'function') {
-    certificateUntrusted.value = false
-    return true
-  }
-  const trusted = await authService.probeWazoCertificate()
+  const { trusted } = await runSingleProbe()
   if (!active) return false
   if (trusted) {
     certificateUntrusted.value = false
@@ -119,51 +198,97 @@ async function checkCertificateBeforeConnect() {
   return false
 }
 
-/** Kiểm tra lại TLS sau khi người dùng tương tác popup; hễ thông sẽ tự động nối Wazo tiếp. */
-async function verifyCertificateAfterPopup() {
-  if (!active || !certificateUntrusted.value || working.value || certVerifyInFlight) return
-  certVerifyInFlight = true
-  try {
-    const ready = await checkCertificateBeforeConnect()
-    if (ready && active) {
-      if (certWindow && !certWindow.closed) {
-        try {
-          certWindow.close()
-        } catch {
-          /* Trình duyệt có thể không cho đóng tab mở độc lập. */
-        }
-      }
-      certWindow = null
-      await connectWazo()
+/** Đóng popup an toàn, dọn watcher và tự động tiếp tục nối phiên Wazo ngay khi TLS thông suốt. */
+async function handleCertificateTrusted() {
+  if (certWindow && !certWindow.closed) {
+    try {
+      certWindow.close()
+    } catch {
+      /* Trình duyệt có thể không cho đóng cửa sổ nếu đã mở độc lập. */
     }
-  } finally {
-    certVerifyInFlight = false
+  }
+  certWindow = null
+  try {
+    window.focus?.()
+  } catch {
+    /* Bỏ qua nếu môi trường hiện tại không hỗ trợ focus cửa sổ. */
+  }
+  popupBlocked.value = false
+  certificateUntrusted.value = false
+  stopCertificateWatcher()
+  await connectWazo()
+}
+
+/** Vòng tuần tự thích ứng kiểm tra TLS, tự dãn nhịp khi timeout và tạm dừng khi ngoại tuyến. */
+async function runCertificateWatcherLoop(runId) {
+  let timeoutBackoffMs = 1000
+  if (isBrowserOnline() && !(certWindow && certWindow.closed)) {
+    await waitForWatcherSignal(runId, 350)
+  }
+
+  while (active && watcherRunId === runId && certificateUntrusted.value) {
+    if (certWindow && certWindow.closed) {
+      certWindow = null
+      if (!isBrowserOnline() || working.value) {
+        stopCertificateWatcher()
+        return
+      }
+      if (inFlightProbePromise) {
+        await inFlightProbePromise.catch(() => {})
+        if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
+      }
+      const { trusted } = await runSingleProbe()
+      if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
+      if (trusted) {
+        await handleCertificateTrusted()
+      } else {
+        stopCertificateWatcher()
+      }
+      return
+    }
+
+    if (!isBrowserOnline()) {
+      await waitForWatcherSignal(runId, certWindow ? 500 : null)
+      continue
+    }
+
+    if (working.value) {
+      await waitForWatcherSignal(runId, 350)
+      continue
+    }
+
+    if (inFlightProbePromise) {
+      await inFlightProbePromise.catch(() => {})
+      if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
+    }
+
+    const { trusted, timedOut } = await runSingleProbe()
+    if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
+
+    if (trusted) {
+      await handleCertificateTrusted()
+      return
+    }
+
+    let delayMs = 350
+    if (timedOut) {
+      delayMs = timeoutBackoffMs
+      timeoutBackoffMs = 2000
+    } else {
+      timeoutBackoffMs = 1000
+    }
+    await waitForWatcherSignal(runId, delayMs)
   }
 }
 
-/** Kiểm tra lại TLS khi tab chính nhận lại focus sau thao tác trên popup chứng chỉ. */
-function handleWindowFocus() {
-  void verifyCertificateAfterPopup()
-}
-
-/** Theo dõi thời điểm người dùng đóng popup hoặc quay lại tab để tự tiếp tục đăng nhập. */
+/** Khởi động vòng theo dõi chứng chỉ mới và hủy mọi vòng chạy cũ nếu còn tồn tại. */
 function startCertificateWatcher() {
   stopCertificateWatcher()
-  window.addEventListener('focus', handleWindowFocus)
-  certPollTimer = setInterval(() => {
-    if (!active || !certificateUntrusted.value) {
-      stopCertificateWatcher()
-      return
-    }
-    if (certWindow && certWindow.closed) {
-      certWindow = null
-      stopCertificateWatcher()
-      void verifyCertificateAfterPopup()
-    }
-  }, 500)
+  const runId = watcherRunId
+  void runCertificateWatcherLoop(runId)
 }
 
-/** Mở popup tới endpoint tổng đài trực tiếp từ thao tác bấm nút để tránh bị chặn pop-up. */
+/** Mở popup tới endpoint tổng đài trực tiếp từ thao tác bấm nút (không dùng noopener để tự đóng được). */
 function openCertificateTrustPopup() {
   const targetUrl = certificateUrl.value || resolveCertificateUrl()
   if (!targetUrl) return
@@ -175,14 +300,6 @@ function openCertificateTrustPopup() {
   }
   popupBlocked.value = false
   startCertificateWatcher()
-}
-
-/** Kiểm tra lại chứng chỉ rồi mới thử kết nối lại phiên Wazo. */
-async function retryWazoConnection() {
-  if (working.value || !active) return
-  if (await checkCertificateBeforeConnect()) {
-    await connectWazo()
-  }
 }
 
 /** Lấy phiên Wazo qua backend rồi công bố đăng nhập khi SDK đã chấp nhận đúng user. */
@@ -224,29 +341,9 @@ async function connectWazo() {
   }
 }
 
-/** Kết thúc SSO; lỗi backend vẫn giữ hồ sơ để người dùng thử lại. */
-async function logoutSingleId() {
-  if (working.value) return
-  working.value = true
-  errorMessage.value = ''
-  try {
-    await authService.logoutSingleId()
-  } catch (error) {
-    if (active) errorMessage.value = error.message
-  } finally {
-    working.value = false
-  }
-}
-
 /** Bắt đầu giao dịch OIDC mới; không tái sử dụng code/state của lần trước. */
 function restartLogin() {
   authService.beginSingleIdLogin()
-}
-
-/** Hủy phiên tạm khi rời callback theo nút quay lại đăng nhập. */
-async function returnToLogin() {
-  await authService.endSingleIdSession().catch(() => {})
-  await router.replace('/login')
 }
 
 // Callback là route công khai nhưng profile chỉ được API cookie backend xác minh trả về.

@@ -4,10 +4,8 @@ import { createServices } from './createServices.js'
 /** Các instance dùng trong trình duyệt. Chỉ điểm lắp ghép này nạp SDK Wazo thật. */
 export const {
   authService,
-  settingsService,
   contactService,
   historyService,
-  recordingService,
   callService,
   groupCallService,
   eventConnection,

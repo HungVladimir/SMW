@@ -70,13 +70,11 @@
         :call="callState.activeCall"
         :group="groupCallService.state"
         :contacts="contacts"
-        :recording="recordingState"
         :my-extension="userSessionState.extension"
         :duration-text="durationText"
         :dtmf-log="dtmfLog"
         :can-add-participant="groupCallService.canInviteParticipants()"
         @mute="toggleMute"
-        @record="toggleRecord"
         @hangup="hangupCall"
         @add-participant="openAddParticipantModal"
       />
@@ -124,16 +122,9 @@
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import {
-  authService,
-  callService,
-  groupCallService,
-  contactService,
-  recordingService,
-} from '@/services/index.js'
+import { authService, callService, groupCallService, contactService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
 import { userSessionState } from '@/state/sessionState.js'
-import { recordingState } from '@/state/callState.js'
 import { callToneService } from '@/services/audio/audioService.js'
 import { logger } from '@/services/common/loggerService.js'
 import DialerPanel from '@/components/call/DialerPanel.vue'
@@ -252,20 +243,11 @@ const contacts = computed(() => contactService.getKnownContacts())
 /** Cho biết có cuộc gọi đang được quản lý để bật/tắt vùng đàm thoại và chặn thao tác gọi chồng. */
 const isCalling = computed(() => Boolean(callState.activeCall))
 
-/**
- * Lấy trạng thái hiện tại của cuộc gọi; dùng idle khi chưa có cuộc gọi để giao diện hiển thị đúng
- * nhánh.
- */
-const callStatus = computed(() => (callState.activeCall ? callState.activeCall.status : 'idle'))
-
 /** Đọc trạng thái tắt microphone của cuộc gọi để đồng bộ biểu tượng và nút điều khiển. */
 const isMuted = computed(() => Boolean(callState.activeCall?.isMuted))
 
 /** Cho biết lệnh quay số còn đang xử lý để giao diện khóa thao tác gọi lặp. */
 const isDialing = computed(() => Boolean(callService.isDialing))
-
-/** Cho biết ghi âm trên tổng đài đang hoạt động; không đồng nghĩa đang phát lại một file audio. */
-const isRecording = computed(() => recordingState.isRecording)
 
 const matchedDialContact = ref(null)
 const dialPreviewMessage = ref('')
@@ -485,94 +467,11 @@ const onCallEnded = () => {
   cleanCallQueryParams()
 }
 
-/** Ghi cảnh báo nếu lệnh dừng ghi âm khi cúp máy thất bại nhưng không chặn việc ngắt cuộc gọi. */
-function handleStopRecordingOnHangupError(err) {
-  logger.warn('AUDIO', 'Không thể dừng ghi âm khi cúp máy:', err)
-}
-
-/** Yêu cầu dừng ghi âm nếu cần rồi cúp qua CallService, dọn trạng thái nhập của màn hình. */
+/** Cúp cuộc gọi hiện tại qua CallService và dọn trạng thái nhập của màn hình. */
 const hangupCall = () => {
-  if (recordingService.isRecording()) {
-    try {
-      recordingService.stopRecording().catch(handleStopRecordingOnHangupError)
-    } catch (err) {
-      handleStopRecordingOnHangupError(err)
-    }
-  }
   callService.hangupCurrentCall()
   extension.value = ''
   cleanCallQueryParams()
-}
-
-/** Bắt đầu/dừng ghi âm server cho đúng cuộc gọi; chỉ đánh dấu recorded khi API đã xác nhận. */
-const toggleRecord = async () => {
-  if (isRecording.value) {
-    try {
-      await recordingService.stopRecording()
-      window.dispatchEvent(
-        new CustomEvent('app-toast', {
-          detail: {
-            message: `${iconGlyphs['stop-text']} Đã dừng ghi âm cuộc gọi trên máy chủ tổng đài.`,
-            type: 'info',
-          },
-        }),
-      )
-    } catch (e) {
-      logger.warn('AUDIO', 'Lỗi khi dừng ghi âm máy chủ:', e)
-      window.dispatchEvent(
-        new CustomEvent('app-toast', {
-          detail: {
-            message: e.message || 'Chưa xác nhận dừng ghi âm. Vui lòng thử lại.',
-            type: 'error',
-          },
-        }),
-      )
-    }
-  } else if (callState.activeCall) {
-    if (callStatus.value !== 'connected') {
-      window.dispatchEvent(
-        new CustomEvent('app-toast', {
-          detail: {
-            message: `${iconGlyphs['hourglass']} Xin vui lòng chờ đối phương nhấc máy để bắt đầu ghi âm!`,
-            type: 'warning',
-          },
-        }),
-      )
-      return
-    }
-
-    try {
-      const recordingCallId = callState.activeCall.callId
-      const started = await recordingService.startRecording(null, {
-        name: callState.activeCall.name,
-        number: callState.activeCall.number,
-        extension: callState.activeCall.number,
-        dept: callState.activeCall.dept,
-        direction: callState.activeCall.direction,
-      })
-      // Đối chiếu ID nhánh/hội nghị hiện tại; không dùng sự kiện hoặc kết quả của cuộc gọi khác để
-      // đổi state.
-      if (!started || callState.activeCall?.callId !== recordingCallId) return
-      callState.activeCall.isRecorded = true
-      window.dispatchEvent(
-        new CustomEvent('app-toast', {
-          detail: {
-            message: `${iconGlyphs['status-busy']} Đang ghi âm cuộc gọi trực tiếp trên máy chủ tổng đài...`,
-            type: 'success',
-          },
-        }),
-      )
-    } catch (err) {
-      window.dispatchEvent(
-        new CustomEvent('app-toast', {
-          detail: {
-            message: `${iconGlyphs['warning']} Không thể ghi âm trên tổng đài: ${err.message || 'Lỗi phân quyền'}`,
-            type: 'error',
-          },
-        }),
-      )
-    }
-  }
 }
 
 /** Chuyển yêu cầu tắt/bật microphone tới CallService thay vì sửa trực tiếp SDK từ component. */
@@ -802,43 +701,6 @@ onUnmounted(disposeCallsView)
   }
   100% {
     box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
-  }
-}
-
-@keyframes calls-view-blink-rec-dot {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.25;
-  }
-}
-
-@keyframes calls-view-pulse-rec-btn {
-  0% {
-    transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
-  }
-  50% {
-    transform: scale(1.04);
-    box-shadow: 0 0 0 8px rgba(239, 68, 68, 0);
-  }
-  100% {
-    transform: scale(1);
-    box-shadow: 0 0 0 0 rgba(239, 68, 68, 0);
-  }
-}
-
-@keyframes calls-view-pulse-rec-border {
-  0% {
-    border-color: rgba(239, 68, 68, 0.5);
-  }
-  50% {
-    border-color: rgba(239, 68, 68, 0.9);
-  }
-  100% {
-    border-color: rgba(239, 68, 68, 0.5);
   }
 }
 

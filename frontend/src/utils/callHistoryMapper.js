@@ -20,7 +20,6 @@ export function mapCallHistoryRecord(cdr, { myExtension = '', index = 0 } = {}) 
     (outbound ? cdr.destination_name : cdr.source_name) ||
     (extension ? `Máy lẻ ${extension}` : 'Số ngoài')
   const status = answered ? 'success' : outbound ? 'declined' : 'missed'
-  const recordings = cdr.recordings || []
   return {
     id: cdr.id || `cdr-${index}`,
     date: formatCdrDate(cdr.start),
@@ -34,7 +33,5 @@ export function mapCallHistoryRecord(cdr, { myExtension = '', index = 0 } = {}) 
     status,
     statusLabel: answered ? 'Success' : outbound ? 'Declined' : 'Missed',
     answered,
-    recordings,
-    hasRecording: recordings.length > 0,
   }
 }

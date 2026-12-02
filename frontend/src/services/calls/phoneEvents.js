@@ -264,7 +264,6 @@ function createCallAcceptedHandler(callService) {
         startTime: Date.now(),
         duration: 0,
         isMuted: false,
-        isRecorded: false,
       }
     }
 
@@ -278,8 +277,6 @@ function createCallAcceptedHandler(callService) {
     } else {
       void callService.confirmDirectCallPeer()
     }
-
-    callService.scheduleAutomaticRecording()
 
     // Gắn luồng âm thanh đàm thoại WebRTC ngay khi nhận ACK nếu SDK đã có sẵn stream.
     try {

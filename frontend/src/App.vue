@@ -1,66 +1,61 @@
 <template>
   <div id="app" class="app-container">
-    <!-- 1. Thanh Top Header (Chỉ hiện khi đã đăng nhập và không ở trang xác thực/quản trị) -->
-    <AppHeader
-      v-if="isLoggedIn && !isPublicAuthPage && !isAdminPage"
-      @logout="handleLogout"
-      @open-settings="showSettings = true"
-    />
-
-    <!-- 2. Thân ứng dụng chính -->
-    <div v-if="isLoggedIn && !isPublicAuthPage && !isAdminPage" class="app-body">
-      <!-- Sidebar điều hướng bên trái -->
-      <AppSidebar />
-
-      <!-- Nội dung chính của từng trang với KeepAlive mượt mà, chuyển tab 0ms -->
-      <main class="app-content">
-        <router-view v-slot="{ Component }">
-          <keep-alive>
-            <component
-              :is="Component"
-              :key="`${userSessionState.userUuid || 'guest'}-${$route.name}`"
-            />
-          </keep-alive>
-        </router-view>
-      </main>
-    </div>
-
-    <!-- Màn hình quản trị độc lập hiển thị toàn màn hình, tách biệt khỏi phiên thoại WebRTC -->
-    <div v-else-if="isAdminPage" class="admin-fullscreen">
+    <!-- 1. Trang công khai (/callback) hoặc trang quản trị độc lập (/admin) -->
+    <div
+      v-if="isPublicAuthPage || isAdminPage"
+      :class="isAdminPage ? 'admin-fullscreen' : 'auth-fullscreen'"
+    >
       <router-view />
     </div>
 
-    <!-- Màn hình Login hiển thị toàn màn hình nếu chưa đăng nhập hoặc đang ở trang Login -->
-    <div v-else class="login-fullscreen">
-      <!-- Không render lại route riêng tư trong lúc chuyển về login sau khi mất phiên. -->
-      <router-view v-if="isPublicAuthPage" />
+    <!-- 2. Layout ứng dụng chính (Chỉ mount khi đã xác thực đầy đủ) -->
+    <div v-else-if="isLoggedIn" class="main-layout">
+      <AppHeader @open-settings="showSettings = true" />
+
+      <div class="app-body">
+        <AppSidebar />
+
+        <main class="app-content">
+          <router-view v-slot="{ Component }">
+            <keep-alive>
+              <component
+                :is="Component"
+                :key="`${userSessionState.userUuid || 'guest'}-${$route.name}`"
+              />
+            </keep-alive>
+          </router-view>
+        </main>
+      </div>
+
+      <SettingsModal :is-open="showSettings" @close="showSettings = false" />
+
+      <IncomingCallModal
+        :is-open="showIncomingModal"
+        :call-data="incomingCallData"
+        @accept="onAcceptIncomingCall"
+        @reject="onRejectIncomingCall"
+        @timeout="onMissedIncomingCall"
+      />
     </div>
 
-    <!-- 3. Modal Cài đặt hệ thống (Settings Modal) -->
-    <SettingsModal v-if="!isAdminPage" :is-open="showSettings" @close="showSettings = false" />
+    <!-- 3. Khung chờ chuyển hướng Single ID (Không mount router-view hoặc keep-alive riêng tư) -->
+    <div v-else class="sso-redirect-shell">
+      <div v-if="!showKickedModal" class="sso-redirect-card" role="status">
+        <img src="/app-icon.webp" alt="SmartCall" class="sso-redirect-logo" />
+        <p class="sso-redirect-title">Đang chuyển hướng tới Single ID…</p>
+        <p class="sso-redirect-desc">Vui lòng đợi trong giây lát để xác thực phiên làm việc.</p>
+      </div>
+    </div>
 
-    <!-- 4. Modal Cuộc gọi đến WebRTC (Single Source of Truth) -->
-    <IncomingCallModal
-      v-if="!isAdminPage"
-      :is-open="showIncomingModal"
-      :call-data="incomingCallData"
-      @accept="onAcceptIncomingCall"
-      @reject="onRejectIncomingCall"
-      @timeout="onMissedIncomingCall"
-    />
-
-    <!-- 5. Thông báo Toast nổi -->
+    <!-- 4. Thông báo Toast nổi -->
     <transition name="slide-fade">
       <div v-if="toastMessage" class="toast-notification" :class="toastType">
         {{ toastMessage }}
       </div>
     </transition>
 
-    <!-- 6. Bảng Nhật ký Debug thao tác & Sự kiện WebRTC thời gian thực -->
-    <DebugLogDrawer v-if="!isAdminPage" />
-
-    <!-- 7. Modal Cảnh báo Đăng nhập 1 Thiết bị (Single Device Login - Mục 9) -->
-    <div v-if="showKickedModal && !isAdminPage" class="kicked-modal-overlay">
+    <!-- 5. Modal Cảnh báo Đăng nhập 1 Thiết bị (Single Device Login) -->
+    <div v-if="showKickedModal && !isPublicAuthPage && !isAdminPage" class="kicked-modal-overlay">
       <div class="kicked-modal-card">
         <div class="kicked-modal-icon"><UiIcon name="warning" /></div>
         <h3 class="kicked-modal-title">Tài Khoản Đã Đăng Nhập Nơi Khác</h3>
@@ -76,7 +71,7 @@
 
 <script setup>
 import UiIcon from '@/components/common/UiIcon.vue'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { authService, callService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
@@ -85,7 +80,6 @@ import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import SettingsModal from '@/components/common/SettingsModal.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
-import DebugLogDrawer from '@/components/common/DebugLogDrawer.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -94,22 +88,23 @@ const route = useRoute()
 const isLoggedIn = ref(false)
 const showSettings = ref(false)
 const showKickedModal = ref(false)
+let unmounted = false
+let initSettled = false
 
-/** Bỏ qua lỗi điều hướng trùng đích hoặc bị hủy khi phiên vừa bị thu hồi. */
+/** Bỏ qua lỗi điều hướng trùng đích hoặc bị hủy khi phiên vừa chuyển trạng thái. */
 const ignoreNavigationError = () => {}
 
-/** Bỏ giao diện riêng tư, đóng Settings và hiện cảnh báo khi service đã thu hồi phiên. */
+/** Hủy mount giao diện riêng tư, đóng Settings và hiện cảnh báo khi phiên bị thu hồi. */
 const handleSessionKicked = () => {
   isLoggedIn.value = false
   showSettings.value = false
   showKickedModal.value = true
-  router.replace('/login').catch(ignoreNavigationError)
 }
 
-/** Đóng cảnh báo rồi đưa ứng dụng qua luồng logout/login lại để bắt đầu một phiên sạch. */
+/** Đóng cảnh báo phiên bị thu hồi và chuyển sang đăng nhập lại qua Single ID. */
 const handleRelogin = () => {
   showKickedModal.value = false
-  handleLogout()
+  authService.beginSingleIdLogin()
 }
 
 /** Đọc trạng thái mở modal cuộc gọi đến trực tiếp từ callState (SSOT). */
@@ -117,8 +112,8 @@ const showIncomingModal = computed(() => Boolean(callState.incomingCall))
 /** Đọc dữ liệu cuộc gọi đến từ state chung để truyền cho modal, không giữ một bản session riêng. */
 const incomingCallData = computed(() => callState.incomingCall)
 
-/** Nhận biết login/callback để hiển thị toàn màn hình trong giai đoạn xác thực. */
-const isPublicAuthPage = computed(() => ['/login', '/callback'].includes(route.path))
+/** Nhận biết trang callback Single ID để render độc lập, không tự kích hoạt SSO. */
+const isPublicAuthPage = computed(() => route.path === '/callback')
 /** Nhận biết trang quản trị độc lập để tách hoàn toàn khỏi giao diện và phiên WebRTC. */
 const isAdminPage = computed(() => route.path === '/admin')
 
@@ -127,34 +122,64 @@ const toastMessage = ref('')
 const toastType = ref('info')
 let toastTimer = null
 
-/** Đăng ký listener ứng dụng và khôi phục phiên Wazo từ token lưu trữ nếu hợp lệ. */
+/** Khởi tạo listener ứng dụng và khôi phục phiên Wazo hoặc chuyển hướng tới Single ID khi chưa đăng nhập. */
 async function initializeAppSession() {
   window.addEventListener('app-toast', handleToastEvent)
   window.addEventListener('app-login-success', handleLoginSuccess)
   window.addEventListener('smartcall-session-kicked', handleSessionKicked)
   window.addEventListener('beforeunload', handleBeforeUnload)
 
-  // Không đá về /login khi đang ở trang callback xử lý mã OIDC Single ID hoặc màn quản trị độc lập.
-  if (route.path === '/callback' || route.path === '/admin') return
+  try {
+    if (isPublicAuthPage.value || isAdminPage.value) return
 
-  const storedLogin = localStorage.getItem('smartcall_logged_in')
-  if (storedLogin !== 'false' && (storedLogin === 'true' || authService.isAuthenticated())) {
-    // Tự động khôi phục phiên Wazo từ Token lưu trữ khi có kết nối
-    if (!authService.session) {
-      await authService.restoreSession()
+    const hasStoredSession =
+      localStorage.getItem('smartcall_logged_in') === 'true' && Boolean(authService.getToken())
+
+    let restored = false
+    if (hasStoredSession) {
+      restored = await authService.restoreSession()
+      if (unmounted) return
     }
-    isLoggedIn.value = Boolean(authService.session?.token)
-    if (!isLoggedIn.value) await router.replace('/login')
-  } else {
+
+    if (restored && !showKickedModal.value && !authService.isSessionRevoked) {
+      isLoggedIn.value = true
+      void authService.ensureProfileEmail?.()
+      if (route.path === '/') {
+        await router.replace('/calls').catch(ignoreNavigationError)
+      }
+      return
+    }
+
+    localStorage.setItem('smartcall_logged_in', 'false')
     isLoggedIn.value = false
-    if (route.path !== '/login') {
-      router.push('/login')
+    if (
+      !unmounted &&
+      !isPublicAuthPage.value &&
+      !isAdminPage.value &&
+      !showKickedModal.value &&
+      !authService.isSessionRevoked
+    ) {
+      authService.beginSingleIdLogin()
     }
+  } finally {
+    initSettled = true
   }
 }
 
+watch(
+  () => route.path,
+  () => {
+    if (unmounted || !initSettled) return
+    if (isPublicAuthPage.value || isAdminPage.value) return
+    if (!isLoggedIn.value && !showKickedModal.value && !authService.isSessionRevoked) {
+      authService.beginSingleIdLogin()
+    }
+  },
+)
+
 /** Gỡ listener, hủy timer toast và ngắt kết nối WebRTC khi App bị unmount. */
 function cleanupAppSession() {
+  unmounted = true
   clearTimeout(toastTimer)
   window.removeEventListener('app-toast', handleToastEvent)
   window.removeEventListener('app-login-success', handleLoginSuccess)
@@ -173,9 +198,11 @@ const handleBeforeUnload = () => {
   }
 }
 
-/** Đánh dấu đã đăng nhập để App hiển thị layout chính sau xác thực thành công. */
+/** Đánh dấu đã đăng nhập để App hiển thị layout chính sau xác thực Single ID thành công. */
 const handleLoginSuccess = () => {
+  showKickedModal.value = false
   isLoggedIn.value = true
+  void authService.ensureProfileEmail?.()
 }
 
 /** Nhận cuộc gọi đến qua CallService rồi điều hướng sang màn hình CallsView đang đàm thoại. */
@@ -217,24 +244,6 @@ const handleToastEvent = (event) => {
   }
 }
 
-/** Đăng xuất khỏi Single ID hoặc Wazo truyền thống và đưa người dùng về màn hình đăng nhập. */
-const handleLogout = async () => {
-  if (localStorage.getItem('smartcall_auth_method') === 'singleid') {
-    showSettings.value = false
-    try {
-      await authService.logoutSingleId()
-      isLoggedIn.value = false
-    } catch (error) {
-      showToast(error.message || 'Không đăng xuất được Single ID.', 'warning')
-    }
-    return
-  }
-  authService.logout()
-  localStorage.setItem('smartcall_logged_in', 'false')
-  isLoggedIn.value = false
-  router.push('/login')
-}
-
 /** Ẩn thông báo toast sau khi hết thời gian hiển thị mặc định. */
 function clearToastMessage() {
   toastMessage.value = ''
@@ -274,6 +283,14 @@ body {
   overflow: hidden;
 }
 
+.main-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+}
+
 .app-body {
   display: flex;
   flex: 1;
@@ -300,10 +317,52 @@ body {
 }
 
 .admin-fullscreen,
-.login-fullscreen {
+.auth-fullscreen {
   height: 100vh;
   width: 100vw;
   overflow-y: auto;
+}
+
+.sso-redirect-shell {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #f8fafc;
+}
+
+.sso-redirect-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 28px 24px;
+  border-radius: 16px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  text-align: center;
+  box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.08);
+}
+
+.sso-redirect-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: contain;
+  margin-bottom: 12px;
+}
+
+.sso-redirect-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 6px;
+}
+
+.sso-redirect-desc {
+  font-size: 0.88rem;
+  color: #64748b;
+  line-height: 1.45;
 }
 
 /* Toast Notification Animation */

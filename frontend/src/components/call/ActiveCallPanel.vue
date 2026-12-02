@@ -44,10 +44,6 @@
             {{ pendingRingingMembers.join(', ') }}...
           </div>
           <p v-if="dtmfLog" class="dtmf-display">Phím số: {{ dtmfLog }}</p>
-          <div v-if="isRecording" class="recording-indicator-tag">
-            <UiIcon name="record-dot" class="rec-pulse-dot" /> {{ formattedRecordingDuration }} Đang
-            ghi âm
-          </div>
         </div>
 
         <!-- Hàng nút điều khiển cuộc gọi (chỉ hiển thị khi đang có cuộc gọi hoạt động) -->
@@ -72,27 +68,6 @@
             @click="$emit('add-participant')"
           >
             <UiIcon name="user-plus" class="ctrl-svg-icon" />
-          </button>
-
-          <!-- Nút Ghi âm (Record trên tổng đài) -->
-          <button
-            class="control-btn btn-record"
-            :class="{ active: isRecording, recording: isRecording }"
-            :disabled="!isCalling || callStatus === 'ringing'"
-            :title="
-              isRecording
-                ? 'Dừng ghi âm cuộc gọi trên tổng đài (bấm vào để dừng ghi âm)'
-                : callStatus === 'ringing'
-                  ? 'Chờ đối phương nhấc máy để bắt đầu ghi âm'
-                  : 'Bắt đầu ghi âm cuộc gọi trên tổng đài'
-            "
-            @click="$emit('record')"
-          >
-            <UiIcon name="record-dot" v-if="isRecording" class="rec-dot-pulse" />
-            <span v-if="isRecording" class="rec-label"
-              >{{ formattedRecordingDuration }} Đang ghi âm</span
-            >
-            <UiIcon name="record" v-else class="ctrl-svg-icon rec-svg" />
           </button>
 
           <!-- Nút Cúp máy (Hangup) -->
@@ -121,13 +96,12 @@ const props = defineProps({
   call: { type: Object, default: null },
   group: { type: Object, required: true },
   contacts: { type: Array, required: true },
-  recording: { type: Object, required: true },
   myExtension: { type: String, default: '' },
   durationText: { type: String, default: '00:00' },
   dtmfLog: { type: String, default: '' },
   canAddParticipant: { type: Boolean, default: false },
 })
-defineEmits(['mute', 'record', 'hangup', 'add-participant'])
+defineEmits(['mute', 'hangup', 'add-participant'])
 /** Cho biết có cuộc gọi đang được quản lý để bật/tắt vùng đàm thoại và chặn thao tác gọi chồng. */
 const isCalling = computed(() => Boolean(props.call))
 /**
@@ -137,21 +111,9 @@ const isCalling = computed(() => Boolean(props.call))
 const callStatus = computed(() => props.call?.status || 'idle')
 /** Đọc trạng thái tắt microphone của cuộc gọi để đồng bộ biểu tượng và nút điều khiển. */
 const isMuted = computed(() => Boolean(props.call?.isMuted))
-/** Cho biết ghi âm trên tổng đài đang hoạt động; không đồng nghĩa đang phát lại một file audio. */
-const isRecording = computed(() => props.recording.isRecording)
 /** Tìm liên hệ theo máy lẻ trong dữ liệu được truyền vào component, không phát sinh request API. */
 const findContact = (ext) =>
   props.contacts.find((contact) => String(contact.number || '').trim() === String(ext || '').trim())
-/** Định dạng thời gian ghi âm thành phút:giây để đồng bộ chỉ báo và nút ghi âm. */
-function formatRecordingDuration() {
-  const s = props.recording.duration || 0
-  const m = Math.floor(s / 60)
-  const rem = s % 60
-  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
-}
-
-/** Giá trị thời lượng ghi âm đã định dạng cho huy hiệu trạng thái ghi âm. */
-const formattedRecordingDuration = computed(formatRecordingDuration)
 
 /** Tìm thông tin danh bạ của số đang gọi để bổ sung tên, phòng ban và avatar cho UI. */
 function resolveActiveCallContact() {
@@ -458,64 +420,6 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
 .calls-view .control-btn.btn-hangup:hover:not(:disabled) {
   background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
   transform: scale(1.06);
-}
-
-.calls-view .control-btn.btn-record {
-  border-color: rgba(239, 68, 68, 0.45);
-}
-
-.calls-view .control-btn.btn-record:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: #ef4444;
-}
-
-.calls-view .control-btn.btn-record.recording {
-  background: #dc2626;
-  border-color: #b91c1c;
-  width: auto;
-  min-width: 50px;
-  padding: 0 12px;
-  border-radius: 25px;
-  gap: 5px;
-  animation: calls-view-pulse-rec-btn 1.4s infinite;
-  box-shadow: 0 0 16px rgba(239, 68, 68, 0.6);
-}
-
-.calls-view .rec-dot-pulse {
-  color: #ffffff;
-  font-size: 0.95rem;
-  line-height: 1;
-  animation: calls-view-blink-rec-dot 1s infinite;
-}
-
-.calls-view .rec-label {
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-  color: #ffffff;
-}
-
-.calls-view .recording-indicator-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  background: rgba(239, 68, 68, 0.2);
-  border: 1px solid rgba(239, 68, 68, 0.5);
-  border-radius: 12px;
-  color: #fca5a5;
-  font-size: 0.78rem;
-  font-weight: 600;
-  margin-top: 6px;
-  animation: calls-view-pulse-rec-border 1.5s infinite;
-}
-
-.calls-view .rec-pulse-dot {
-  color: #ef4444;
-  font-size: 0.85rem;
-  line-height: 1;
-  animation: calls-view-blink-rec-dot 1s infinite;
 }
 
 .calls-view .hangup-svg {

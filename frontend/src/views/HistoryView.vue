@@ -98,7 +98,6 @@
         class="history-card"
         :class="{
           missed: call.status === 'missed',
-          'has-record': call.hasRecording || recordingsMap[call.id],
         }"
       >
         <div class="history-card-body">
@@ -169,93 +168,20 @@
             </button>
           </div>
         </div>
-
-        <!-- Thanh Audio Player mini nếu cuộc gọi có ghi âm -->
-        <div v-if="call.hasRecording || recordingsMap[call.id]" class="history-player-wrapper">
-          <div class="rec-badge-title">
-            <UiIcon name="microphone-text" class="rec-icon" />
-            <span class="rec-label-text">Bản ghi âm</span>
-          </div>
-
-          <div class="mini-player">
-            <button
-              class="player-btn-play"
-              :title="currentPlayingId === call.id && isPlaying ? 'Tạm dừng' : 'Nghe ghi âm'"
-              @click="togglePlayCall(call)"
-            >
-              <UiIcon name="pause" v-if="currentPlayingId === call.id && isPlaying" />
-              <UiIcon name="play" v-else />
-            </button>
-
-            <div class="player-progress-track" @click="seekCallAudio(call, $event)">
-              <div
-                class="player-progress-fill"
-                :style="{ width: currentPlayingId === call.id ? `${playbackProgress}%` : '0%' }"
-              ></div>
-              <div
-                class="player-progress-thumb"
-                :style="{ left: currentPlayingId === call.id ? `${playbackProgress}%` : '0%' }"
-              ></div>
-            </div>
-
-            <div class="player-time-text">
-              {{ currentPlayingId === call.id ? formatTime(playbackCurrentTime) : '00:00' }} /
-              {{
-                formatTime(
-                  currentPlayingId === call.id && playbackDuration
-                    ? playbackDuration
-                    : call.duration || 0,
-                )
-              }}
-            </div>
-
-            <button
-              class="player-btn-download"
-              title="Tải file ghi âm (.webm) về máy"
-              @click="downloadCall(call)"
-            >
-              <UiIcon name="download" class="dl-icon" />
-              <span class="dl-text">Tải file</span>
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup>
-import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
-import { useRecordingPlayer } from '../composables/useRecordingPlayer.js'
-import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue'
+import UiIcon from '@/components/common/UiIcon.vue'
+import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
-import { contactService, historyService, recordingService } from '@/services/index.js'
+import { contactService, historyService } from '@/services/index.js'
 import { logger } from '@/services/common/loggerService.js'
-import { callState } from '@/state/callState.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
-
-/** Chỉ cho phát lại file ghi âm khi không có cuộc gọi thoại hoặc chuông đến đang chiếm loa. */
-function canPlayHistoryRecording() {
-  return !callState.activeCall && !callState.incomingCall
-}
-
-const {
-  currentPlayingId,
-  isPlaying,
-  playbackCurrentTime,
-  playbackDuration,
-  playbackProgress,
-  stopCurrentAudio,
-  togglePlayCall,
-  seekCallAudio,
-  activatePlayer,
-  deactivatePlayer,
-} = useRecordingPlayer({
-  recordingService,
-  canPlay: canPlayHistoryRecording,
-})
 
 const router = useRouter()
 
@@ -276,62 +202,8 @@ function historyAvatarEmail(call) {
   if (call.peerEmail) return call.peerEmail
   return call.peerUuid ? contactService.findContactByUuid(call.peerUuid)?.email || '' : ''
 }
-const recordingsMap = ref({})
 
 let historyRequest = 0
-
-/** Ghép metadata ghi âm với các CDR đang hiển thị để nút phát/tải phản ánh dữ liệu hiện có. */
-const syncRecordingsAvailability = () => {
-  try {
-    const map = {}
-    /** Đánh dấu từng CDR có sẵn bản ghi âm trên tổng đài Wazo Call-Logd. */
-    function markRecordingAvailability(call) {
-      if (call.recordings && call.recordings.length > 0) {
-        call.hasRecording = true
-        map[call.id] = true
-      } else if (call.hasRecording) {
-        map[call.id] = true
-      }
-    }
-    calls.value.forEach(markRecordingAvailability)
-    recordingsMap.value = { ...map }
-  } catch (err) {
-    logger.warn('AUDIO', 'Không thể đồng bộ trạng thái bản ghi âm:', err)
-  }
-}
-
-/** Ủy quyền tải bản ghi của CDR cho RecordingService và hiển thị lỗi nếu không lấy được file. */
-const downloadCall = async (call) => {
-  try {
-    await recordingService.downloadRecordingForCall(call)
-    window.dispatchEvent(
-      new CustomEvent('app-toast', {
-        detail: {
-          message: `${iconGlyphs['download-inbox']} Đang tải file ghi âm về máy tính...`,
-          type: 'success',
-        },
-      }),
-    )
-  } catch (err) {
-    window.dispatchEvent(
-      new CustomEvent('app-toast', {
-        detail: {
-          message: `${iconGlyphs['error-text']} ${err.message || 'Không thể tải file ghi âm'}`,
-          type: 'error',
-        },
-      }),
-    )
-  }
-}
-
-/** Đổi số giây của player thành phút:giây; giá trị rỗng/không hợp lệ hiển thị 00:00. */
-const formatTime = (seconds) => {
-  if (!seconds || seconds <= 0 || isNaN(seconds)) return '00:00'
-  const s = Math.floor(seconds)
-  const m = Math.floor(s / 60)
-  const rem = s % 60
-  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
-}
 
 /** Rút trích peerUuid hợp lệ của bản ghi CDR phục vụ tra cứu bộ phận và email còn thiếu. */
 function extractCallPeerUuid(call) {
@@ -376,7 +248,6 @@ const fetchHistory = async (force = false) => {
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
     calls.value = [...list]
     void hydrateHistoryContacts(list, request, context)
-    syncRecordingsAvailability()
   } catch (err) {
     logger.error('API', 'Lỗi khi tải lịch sử cuộc gọi:', err)
   } finally {
@@ -395,40 +266,19 @@ function registerHistoryLifecycle() {
   window.addEventListener('smartcall-cdr-updated', onCdrUpdated)
 }
 
-/** Kích hoạt player và làm mới danh sách khi màn lịch sử được KeepAlive mở lại. */
+/** Làm mới danh sách khi màn lịch sử được KeepAlive mở lại. */
 function refreshHistoryOnActivate() {
-  activatePlayer()
   fetchHistory(false)
 }
 
-/** Dừng audio đang phát khi màn hình bị ẩn đi bởi KeepAlive. */
-function cleanupAudioOnDeactivate() {
-  deactivatePlayer()
-  stopCurrentAudio()
-}
-
-/** Theo dõi sự xuất hiện của cuộc gọi thoại hoặc cuộc gọi đến để ngắt file ghi âm đang phát. */
-function hasActiveOrIncomingCall() {
-  return Boolean(callState.activeCall || callState.incomingCall)
-}
-
-/** Dừng phát lại ghi âm ngay khi có cuộc gọi mới phát sinh hoặc gọi đến. */
-function stopAudioWhenCallStarts(hasCall) {
-  if (hasCall) stopCurrentAudio()
-}
-
-/** Hủy mọi yêu cầu chờ, dừng audio và gỡ listener khi component bị unmount. */
+/** Hủy mọi yêu cầu chờ và gỡ listener khi component bị unmount. */
 function disposeHistoryLifecycle() {
-  deactivatePlayer()
   historyRequest += 1
-  stopCurrentAudio()
   window.removeEventListener('smartcall-cdr-updated', onCdrUpdated)
 }
 
 onMounted(registerHistoryLifecycle)
 onActivated(refreshHistoryOnActivate)
-onDeactivated(cleanupAudioOnDeactivate)
-watch(hasActiveOrIncomingCall, stopAudioWhenCallStarts)
 onUnmounted(disposeHistoryLifecycle)
 
 /** Kiểm tra bản ghi CDR có hướng gọi đến hay không. */
@@ -747,10 +597,6 @@ const handleCallback = (call) => {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
-.history-card.has-record {
-  border-color: #cbd5e1;
-}
-
 .history-card-body {
   display: flex;
   align-items: center;
@@ -766,126 +612,6 @@ const handleCallback = (call) => {
 
 .history-card.missed {
   border-left: 4px solid #ef4444;
-}
-
-/* Mini Audio Player Bar */
-.history-player-wrapper {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 14px;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.rec-badge-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: #ef4444;
-  white-space: nowrap;
-}
-
-.rec-icon {
-  font-size: 0.95rem;
-  line-height: 1;
-}
-
-.mini-player {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-}
-
-.player-btn-play {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.82rem;
-  transition: all 0.2s;
-  flex-shrink: 0;
-}
-
-.player-btn-play:hover {
-  background: #0284c7;
-  color: #ffffff;
-  border-color: #0284c7;
-  transform: scale(1.05);
-}
-
-.player-progress-track {
-  flex: 1;
-  height: 6px;
-  background: #e2e8f0;
-  border-radius: 3px;
-  position: relative;
-  cursor: pointer;
-  min-width: 80px;
-}
-
-.player-progress-fill {
-  height: 100%;
-  background: #0284c7;
-  border-radius: 3px;
-  transition: width 0.08s linear;
-}
-
-.player-progress-thumb {
-  position: absolute;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  background: #0284c7;
-  border: 2px solid #ffffff;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  transition: left 0.08s linear;
-}
-
-.player-time-text {
-  font-size: 0.75rem;
-  font-family: monospace;
-  font-weight: 600;
-  color: #64748b;
-  white-space: nowrap;
-  min-width: 90px;
-  text-align: center;
-}
-
-.player-btn-download {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
-  font-size: 0.75rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.2s;
-  flex-shrink: 0;
-}
-
-.player-btn-download:hover {
-  background: #f1f5f9;
-  border-color: #94a3b8;
-  color: #0f172a;
 }
 
 /* Avatar Box */
@@ -1117,16 +843,6 @@ const handleCallback = (call) => {
     flex-direction: column;
     align-items: flex-start;
     gap: 12px;
-  }
-
-  .history-player-wrapper {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .mini-player {
-    width: 100%;
   }
 }
 </style>

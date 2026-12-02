@@ -25,7 +25,6 @@ const SESSION_STORAGE_KEYS = {
   userUuid: 'smartcall_user_uuid',
   extension: 'smartcall_extension',
   username: 'smartcall_username',
-  loginUsername: 'smartcall_login_username',
   department: 'smartcall_department',
   loggedIn: 'smartcall_logged_in',
 }
@@ -37,7 +36,7 @@ const TAB_STORAGE_KEYS = {
 }
 
 // Danh sách khóa phiên cần xóa khi đăng xuất; giữ smartcall_wazo_host để nhớ cấu hình tổng đài
-// và vẫn dọn các khóa danh tính cũ (user_exten, user_department, sip_user) nếu còn sót từ bản trước.
+// và vẫn dọn các khóa danh tính cũ (login_username, user_exten, user_department, sip_user) nếu còn sót.
 const CLEARABLE_SESSION_KEYS = [
   SESSION_STORAGE_KEYS.authMethod,
   SESSION_STORAGE_KEYS.token,
@@ -46,9 +45,9 @@ const CLEARABLE_SESSION_KEYS = [
   SESSION_STORAGE_KEYS.userUuid,
   SESSION_STORAGE_KEYS.extension,
   SESSION_STORAGE_KEYS.username,
-  SESSION_STORAGE_KEYS.loginUsername,
   SESSION_STORAGE_KEYS.department,
   SESSION_STORAGE_KEYS.loggedIn,
+  'smartcall_login_username',
   'smartcall_user_exten',
   'smartcall_user_department',
   'smartcall_sip_user',
@@ -96,19 +95,12 @@ export class AuthService {
   }
 
   /** Gắn các dịch vụ cần cho vòng đời phiên tại điểm lắp ghép, tránh import vòng. */
-  attachLifecycle({
-    callService,
-    eventConnection,
-    contactService,
-    historyService,
-    recordingService,
-  }) {
+  attachLifecycle({ callService, eventConnection, contactService, historyService }) {
     Object.assign(this, {
       callService,
       eventConnection,
       contactService,
       historyService,
-      recordingService,
     })
   }
 
@@ -123,24 +115,44 @@ export class AuthService {
   }
 
   /**
-   * Kiểm tra nhanh trình duyệt có hoàn tất được TLS handshake tới tổng đài Wazo hay không.
-   * Trả true nếu đã tin cậy chứng chỉ, false nếu lỗi chứng chỉ hoặc không kết nối được mạng.
+   * Kiểm tra trình duyệt có hoàn tất được TLS handshake tới tổng đài Wazo hay không.
+   * Phân biệt lỗi timeout mạng (timedOut: true) với lỗi chứng chỉ/từ chối tức thời.
    */
-  async probeWazoCertificate() {
+  async probeWazoCertificateStatus({ timeoutMs = 6000 } = {}) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+    let timedOut = false
+    const timeoutTimer = controller
+      ? setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, timeoutMs)
+      : null
     try {
       const options = {
         method: 'HEAD',
         mode: 'no-cors',
         cache: 'no-store',
       }
-      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-        options.signal = AbortSignal.timeout(3000)
+      if (controller) {
+        options.signal = controller.signal
       }
       await fetch(`${this.getHostUrl()}/api/auth/0.1/status`, options)
-      return true
-    } catch {
-      return false
+      return { trusted: true, timedOut: false }
+    } catch (error) {
+      const isTimeoutAbort =
+        error?.name === 'TimeoutError' || (timedOut && error?.name === 'AbortError')
+      return { trusted: false, timedOut: Boolean(isTimeoutAbort) }
+    } finally {
+      if (timeoutTimer !== null) clearTimeout(timeoutTimer)
     }
+  }
+
+  /**
+   * Kiểm tra nhanh trình duyệt có hoàn tất được TLS handshake tới tổng đài Wazo hay không.
+   * Trả true nếu đã tin cậy chứng chỉ, false nếu lỗi chứng chỉ hoặc không kết nối được mạng.
+   */
+  async probeWazoCertificate(options) {
+    return (await this.probeWazoCertificateStatus(options)).trusted
   }
 
   /** Đọc an toàn giá trị từ sessionStorage; trả chuỗi rỗng nếu trình duyệt hạn chế storage theo tab. */
@@ -265,25 +277,6 @@ export class AuthService {
     logger.info('AUTH', `Khởi tạo Wazo Auth SDK với host: ${cleanHost}, clientId: ${cId}`)
   }
 
-  /** Đăng nhập và chỉ công bố kết quả nếu request còn thuộc phiên hiện tại. */
-  async login(username, password) {
-    this.sdkAuthentication.assertCanAuthenticate()
-    this.logout()
-    const loginContext = captureSessionContext()
-    logger.info('AUTH', `Đang gửi yêu cầu đăng nhập tài khoản "${username}" tới máy chủ...`)
-    try {
-      const authenticatedSession = await this.authenticateCredentials(
-        username,
-        password,
-        loginContext,
-      )
-      return await this.completeAuthenticatedSession(authenticatedSession, username, loginContext)
-    } catch (error) {
-      logger.error('AUTH', `Đăng nhập thất bại: ${error.message || error}`, error)
-      throw error
-    }
-  }
-
   /**
    * Kết nối WebRTC Phone sau khi phiên Wazo đã sẵn sàng; chỉ ghi cảnh báo nếu SIP chưa kết nối
    * được để không làm mất phiên đăng nhập chính.
@@ -325,13 +318,12 @@ export class AuthService {
     this.startSessionHealthCheck()
   }
 
-  /** Dùng chung bước gắn session, profile, WebSocket và SIP cho mật khẩu và Single ID. */
+  /** Gắn session, profile, WebSocket và SIP sau khi xác thực Single ID thành công. */
   async completeAuthenticatedSession(authenticatedSession, username, context) {
     assertSessionContext(context)
     // Bảo vệ ranh giới xác thực: không lưu credential hoặc khởi chạy WebSocket/SIP khi không có token.
     if (!authenticatedSession?.token) throw new Error('Máy chủ chưa trả về phiên xác thực hợp lệ.')
     this.session = authenticatedSession
-    localStorage.setItem(SESSION_STORAGE_KEYS.loginUsername, username)
 
     localStorage.setItem(SESSION_STORAGE_KEYS.token, this.session.token)
     localStorage.setItem(SESSION_STORAGE_KEYS.refreshToken, this.session.refreshToken || '')
@@ -389,20 +381,6 @@ export class AuthService {
       !expectedUserUuid || data.wazo_user_uuid === expectedUserUuid ? data.profile : null
     this.singleIdCsrf = data.csrf_token
     return data
-  }
-
-  /** Đăng xuất cả IdP bằng điều hướng cửa sổ để có thể nhập tài khoản khác. */
-  async logoutSingleId() {
-    const csrf = this.singleIdCsrf || (await requestSingleId('user_info')).csrf_token
-    const data = await requestSingleId('idp-logout', {
-      method: 'POST',
-      headers: { 'X-CSRF-Token': csrf },
-    })
-    // Chỉ cho phép chuyển hướng tới endpoint handoff nội bộ cố định, tránh open redirect.
-    if (data.redirect_url !== '/api/auth/idp-logout/continue')
-      throw new Error('Đường dẫn logout không hợp lệ.')
-    await this.logout({ preserveSingleId: true })
-    window.location.assign(data.redirect_url)
   }
 
   /** Hủy phiên backend có cookie/CSRF; gọi trước khi dọn scope của Web. */
@@ -469,16 +447,13 @@ export class AuthService {
         const tlsReachable = await this.probeWazoCertificate()
         if (!tlsReachable) {
           throw Object.assign(
-            new Error(
-              'Trình duyệt chưa tin cậy chứng chỉ bảo mật của máy chủ tổng đài Wazo.',
-            ),
+            new Error('Trình duyệt chưa tin cậy chứng chỉ bảo mật của máy chủ tổng đài Wazo.'),
             { code: 'WAZO_CERTIFICATE_UNTRUSTED' },
           )
         }
-        throw Object.assign(
-          new Error('Không xác minh được phiên với máy chủ tổng đài Wazo.'),
-          { code: 'WAZO_SDK_SESSION_INVALID' },
-        )
+        throw Object.assign(new Error('Không xác minh được phiên với máy chủ tổng đài Wazo.'), {
+          code: 'WAZO_SDK_SESSION_INVALID',
+        })
       }
       // Không chấp nhận session SDK nếu UUID trả về lệch với user được Single ID liên kết.
       if (session.uuid !== data.user_uuid)
@@ -636,7 +611,6 @@ export class AuthService {
     this.isRefreshingToken = false
     this.refreshPromise = null
     logger.clearLogs()
-    this.recordingService.clearSessionCache()
     logger.info('AUTH', 'Thực hiện đăng xuất khỏi hệ thống Wazo...')
     this._clearPresenceSafely()
     if (cleanupSnapshot) {
@@ -1109,72 +1083,6 @@ export class AuthService {
     }
   }
 
-  /** Tra cứu bổ sung UUID người dùng qua Confd khi state phiên cục bộ chưa có UUID. */
-  async _resolveMissingUserUuid({ host, token, fetch }) {
-    try {
-      const meRes = await fetch(`${host}/api/confd/1.1/users/me`, {
-        headers: { 'X-Auth-Token': token, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      })
-      if (!meRes.ok) return ''
-      const meData = await meRes.json()
-      if (!meData.uuid) return ''
-      localStorage.setItem(SESSION_STORAGE_KEYS.userUuid, meData.uuid)
-      userSessionState.userUuid = meData.uuid
-      return meData.uuid
-    } catch (error) {
-      if (error?.name === 'StaleSessionError') throw error
-      logger.warn('AUTH', 'Không tra cứu được UUID người dùng qua Confd:', error?.message || error)
-      return ''
-    }
-  }
-
-  /** Gửi yêu cầu đổi mật khẩu; chỉ báo thành công khi API xác nhận. */
-  async changePassword(oldPassword, newPassword) {
-    const sessionContext = captureSessionContext()
-    const fetch = createSessionFetch(sessionContext)
-    const token = this.getToken()
-    // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc tự
-    // tạo token thay thế.
-    if (!token) throw new Error('Chưa đăng nhập hoặc phiên làm việc đã hết hạn.')
-    const host = this.getHostUrl()
-    let userUuid = this.getCurrentUserUuid()
-    if (!userUuid) {
-      userUuid = await this._resolveMissingUserUuid({ host, token, fetch })
-    }
-    if (!userUuid) throw new Error('Không xác định được UUID người dùng trên tổng đài.')
-
-    const res = await fetch(`${host}/api/auth/0.1/users/${userUuid}/password`, {
-      method: 'PUT',
-      headers: {
-        'X-Auth-Token': token,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        old_password: oldPassword,
-        new_password: newPassword,
-      }),
-    })
-    return res
-  }
-
-  /** Yêu cầu tổng đài gửi email đặt lại mật khẩu cho tài khoản được nhập. */
-  async resetPassword(identifier) {
-    const sessionContext = captureSessionContext()
-    const fetch = createSessionFetch(sessionContext)
-    const host = this.getHostUrl()
-    const queryParam = identifier.includes('@')
-      ? `email=${encodeURIComponent(identifier)}`
-      : `username=${encodeURIComponent(identifier)}`
-    const res = await fetch(`${host}/api/auth/0.1/users/password/reset?${queryParam}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(5000),
-    })
-    return res
-  }
-
   /** Lấy tên hiển thị từ hồ sơ SDK hoặc dữ liệu nhận diện đã xác nhận. */
   getCurrentDisplayName() {
     try {
@@ -1234,19 +1142,6 @@ export class AuthService {
       logger.warn('API', 'Không thể cập nhật presence lên máy chủ tổng đài:', err)
       return false
     }
-  }
-
-  /** Mọi thao tác sửa session nội bộ SDK đi qua cùng một cổng, gồm cả initialize. */
-  authenticateCredentials(username, password, context = captureSessionContext()) {
-    /** Khởi tạo cấu hình host/clientId SDK trước khi đăng nhập bằng mật khẩu. */
-    const initializeSdk = () => this.initializeAuthentication()
-    /** Thực thi lệnh đăng nhập của Wazo Auth SDK bằng tài khoản và mật khẩu. */
-    const requestSdkLogin = () => this.sdk.Auth.logIn(username, password)
-    return this.sdkAuthentication.authenticate({
-      context,
-      initialize: initializeSdk,
-      request: requestSdkLogin,
-    })
   }
 
   /**
@@ -1346,7 +1241,7 @@ export class AuthService {
     return await lookupPromise
   }
 
-  /** Hoàn thiện và commit hồ sơ ở tầng auth; LoginView không tự gọi Confd. */
+  /** Hoàn thiện và commit hồ sơ ở tầng auth sau khi nhận phiên Wazo. */
   async synchronizeUserProfile(session, username = '') {
     const context = captureSessionContext(),
       request = createSessionFetch(context)

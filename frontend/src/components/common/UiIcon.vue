@@ -45,10 +45,6 @@
         d="M17 16.95A7 7 0 015 11m12 0a6.97 6.97 0 01-.64 2.92M12 19v4m-4 0h8"
       />
     </template>
-    <template v-else-if="name === 'record'">
-      <circle cx="12" cy="12" r="5" fill="#ef4444" stroke="#ef4444" />
-      <circle cx="12" cy="12" r="9" stroke="#ef4444" stroke-width="2" />
-    </template>
     <path
       v-else-if="name === 'hangup'"
       d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 010-1.41C3.28 8.82 7.42 7 12 7s8.72 1.82 11.71 4.67c.39.39.39 1.02 0 1.41l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"
@@ -182,7 +178,6 @@ export const iconGlyphs = Object.freeze({
   tip: '💡',
   'users-text': '👥',
   hourglass: '⏳',
-  'record-dot': '●',
   search: '🔍',
   'call-inbound': '↙',
   'call-outbound': '↗',
@@ -219,7 +214,6 @@ const svgIcons = {
   backspace: outlined,
   microphone: outlined,
   'microphone-off': outlined,
-  record: outlined,
   hangup: solid,
   'phone-outline': { ...rounded, 'stroke-width': 2.5 },
   reject: solid,

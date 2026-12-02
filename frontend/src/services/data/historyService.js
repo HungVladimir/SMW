@@ -69,8 +69,6 @@ export class HistoryService {
     direction = 'outbound',
     status = 'success',
     answered = true,
-    recordingId = null,
-    hasRecording = false,
   } = {}) {
     if (!this.localHistory) {
       this.localHistory = []
@@ -97,8 +95,6 @@ export class HistoryService {
       status,
       statusLabel,
       answered: Boolean(answered),
-      recordingId: recordingId || null,
-      hasRecording: Boolean(hasRecording || recordingId),
     }
 
     this.localHistory.unshift(newCdr)

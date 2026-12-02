@@ -1102,7 +1102,6 @@ export class GroupCallService {
         if (!active.startTime) {
           active.startTime = Date.now()
           this.callService.startCallDurationTimer()
-          this.callService.scheduleAutomaticRecording()
         }
         this.callToneService.stopRingbackTone()
         this._markGroupParticipantConnected(extension)

@@ -18,11 +18,6 @@ function isAudioInputDevice(device) {
   return device.kind === 'audioinput'
 }
 
-/** Ghi cảnh báo khi tổng đài chưa xác nhận dừng ghi âm tự động lúc cuộc gọi vừa kết thúc. */
-function logStopRecordingWarning(error) {
-  logger.warn('RECORD', 'Chưa xác nhận dừng ghi âm:', error.message)
-}
-
 /** Điều phối cuộc gọi Web và sự kiện SDK; giao việc quản lý hội nghị cho GroupCallService. */
 export class CallService {
   /**
@@ -35,7 +30,6 @@ export class CallService {
     phoneAdapter,
     contactService,
     historyService,
-    recordingService,
     callToneService,
     callControlApi,
   }) {
@@ -45,7 +39,6 @@ export class CallService {
       phoneAdapter,
       contactService,
       historyService,
-      recordingService,
       callToneService,
       callControlApi,
     })
@@ -606,16 +599,6 @@ export class CallService {
     return false
   }
 
-  /** Gửi lệnh dừng ghi âm máy chủ nếu cuộc gọi vừa kết thúc vẫn đang bật ghi âm. */
-  _stopActiveRecordingOnTermination() {
-    if (!this.recordingService.isRecording()) return
-    try {
-      this.recordingService.stopRecording().catch(logStopRecordingWarning)
-    } catch (recErr) {
-      logger.warn('RECORD', 'Lỗi dừng ghi âm máy chủ:', recErr)
-    }
-  }
-
   /** Lưu một bản ghi cuộc gọi nhỡ vào lịch sử tạm trong RAM với bảo vệ lỗi không chặn cleanup. */
   _recordMissedIncomingHistory(incoming, warnMessage) {
     try {
@@ -746,13 +729,9 @@ export class CallService {
     if (this._shouldIgnoreUnmatchedSessionTermination(session, forceEnd)) return
 
     this.cancelPendingDial()
-    this.recordingService.cancelPendingStart()
     const active = callState.activeCall
     const incoming = callState.incomingCall
 
-    if (active) {
-      this._stopActiveRecordingOnTermination()
-    }
     this._recordTerminatedCallHistory(active, incoming, reason)
     this._resetLocalCallResources({ active, incoming, remoteCleanup })
 
@@ -893,48 +872,6 @@ export class CallService {
     } catch (error) {
       logger.warn('CALL', 'Chưa xác nhận được người đối thoại từ Calld.', error)
     }
-  }
-
-  /** Hẹn ghi âm tự động cho cuộc gọi hiện tại khi người dùng đã bật tùy chọn và phiên còn hiệu lực. */
-  scheduleAutomaticRecording() {
-    if (localStorage.getItem('smartcall_auto_record_calls') !== 'true') return
-    const callService = this
-    const context = captureSessionContext()
-    const epoch = this.callGeneration
-    const recordingCallId = callState.activeCall?.callId
-
-    /** Bắt đầu ghi âm phía máy chủ sau khi kênh thoại ổn định. */
-    async function startAutomaticRecording() {
-      const active = callState.activeCall
-      // Lệnh ghi âm đến muộn không được tác động lên cuộc gọi hoặc tài khoản mới.
-      if (
-        !active ||
-        epoch !== callService.callGeneration ||
-        !isSessionContextCurrent(context) ||
-        active.callId !== recordingCallId ||
-        callService.recordingService.isRecording()
-      )
-        return
-      try {
-        const started = await callService.recordingService.startRecording(null, {
-          name: active.name,
-          number: active.number,
-          extension: active.number,
-          dept: active.dept,
-          direction: active.direction,
-        })
-        if (
-          started &&
-          callState.activeCall?.callId === recordingCallId &&
-          epoch === callService.callGeneration
-        )
-          callState.activeCall.isRecorded = true
-      } catch (error) {
-        logger.warn('RECORD', 'Không thể tự động kích hoạt ghi âm máy chủ:', error.message)
-      }
-    }
-
-    setTimeout(startAutomaticRecording, 1200)
   }
 
   /** Chỉ nhận session trùng SIP ID/object của nhánh chính, incoming hoặc nhánh phụ đang quản lý. */
@@ -1134,7 +1071,6 @@ export class CallService {
       startTime: null,
       duration: 0,
       isMuted: false,
-      isRecorded: false,
       isGroupCall: Boolean(this.groupCallService.state.isGroupCall || incoming.isGroupCall),
       isGroupHost: this.groupCallService.state.isGroupHost,
       groupHostExtension:
@@ -1299,7 +1235,6 @@ export class CallService {
         startTime: null,
         duration: 0,
         isMuted: false,
-        isRecorded: false,
         isGroupCall: Boolean(meta.isGroupCall || this.groupCallService.state.isGroupCall),
         isGroupHost: Boolean(meta.isGroupHost || this.groupCallService.state.isGroupHost),
         groupHostExtension:
