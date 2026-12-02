@@ -72,11 +72,6 @@ export class CallService {
     this.groupCallService = groupCallService
   }
 
-  /** SIP chỉ sẵn sàng khi SDK đã phát ON_REGISTERED. */
-  isRegistered() {
-    return callState.isRegistered
-  }
-
   /** Đọc khóa chống quay số trùng trong state cuộc gọi. */
   get isDialing() {
     return callState.dialing
@@ -320,9 +315,6 @@ export class CallService {
       callState.activeCall.groupParticipantExtensions = [
         ...this.groupCallService.state.groupParticipantExtensions,
       ]
-      callState.activeCall.groupTitle =
-        callState.activeCall.savedGroupName ||
-        `Cuộc gọi nhóm (${this.groupCallService.state.groupParticipantExtensions.length} người)`
       if (callState.activeCall.number === endedSecExt) {
         const myExt = this.authService.getCurrentExtension()
 
@@ -493,9 +485,6 @@ export class CallService {
       callState.activeCall.groupParticipantExtensions = [
         ...this.groupCallService.state.groupParticipantExtensions,
       ]
-      callState.activeCall.groupTitle =
-        callState.activeCall.savedGroupName ||
-        `Cuộc gọi nhóm (${this.groupCallService.state.groupParticipantExtensions.length} người)`
     }
 
     window.dispatchEvent(
@@ -1078,7 +1067,6 @@ export class CallService {
       groupParticipantExtensions: this.groupCallService.state.groupParticipantExtensions.length
         ? [...this.groupCallService.state.groupParticipantExtensions]
         : incoming.groupParticipantExtensions || [],
-      groupTitle: incoming.groupTitle || '',
     }
     callState.activeCall = active
     this.groupCallService._syncGroupDisplayState()
@@ -1112,7 +1100,7 @@ export class CallService {
     this.rejectSdkCall(session)
   }
 
-  /** Kết thúc cuộc gọi không được trả lời và lưu lịch sử tạm trong RAM. */
+  /** Kết thúc cuộc gọi không được trả lời, dọn state trước khi reject SDK để tránh phát âm báo trùng. */
   missIncomingCall(callData = null) {
     const incoming = callData || callState.incomingCall
     if (!incoming) return
@@ -1122,6 +1110,15 @@ export class CallService {
       `Cuộc gọi đến từ máy lẻ ${incoming.number || incoming.extension} đã hết hạn (Missed)`,
     )
     const session = incoming.rawSession || incoming.session || this.currentCallSession
+    this.callToneService.stopAllTones()
+    this._recordMissedIncomingHistory(incoming, 'Không thể ghi nhận CDR cho cuộc gọi nhỡ:')
+
+    // Xóa incomingCall và currentCallSession trước khi gọi sdk.Phone.reject để event ON_CALL_REJECTED
+    // đồng bộ từ SDK không đi lại vào finalizeCallTermination và ghi trùng cuộc gọi nhỡ.
+    this.currentCallSession = null
+    this.phoneAdapter.stopCallAudio()
+    callState.incomingCall = null
+    this.callToneService.playCallEndedTone()
     if (session) {
       try {
         this.sdk.Phone.reject(session)
@@ -1129,12 +1126,6 @@ export class CallService {
         /* Cuộc gọi đến có thể đã hết hạn bên tổng đài trước khi client gửi reject. */
       }
     }
-
-    this._recordMissedIncomingHistory(incoming, 'Không thể ghi nhận CDR cho cuộc gọi nhỡ:')
-
-    this.currentCallSession = null
-    this.phoneAdapter.stopCallAudio()
-    callState.incomingCall = null
   }
 
   /** Kiểm tra điều kiện và bắt đầu cuộc gọi; trả success/reason cho nơi gọi. */
@@ -1241,7 +1232,6 @@ export class CallService {
           meta.groupHostExtension || this.groupCallService.state.groupHostExtension,
         groupParticipantExtensions:
           meta.groupParticipants || this.groupCallService.state.groupParticipantExtensions || [],
-        groupTitle: meta.groupTitle || '',
       }
       this.callToneService.startRingbackTone()
       try {
@@ -1353,10 +1343,5 @@ export class CallService {
   /** Kiểm tra có cuộc gọi đang xử lý để chặn các thao tác xung đột. */
   hasActiveCall() {
     return Boolean(this.currentCallSession || callState.activeCall)
-  }
-
-  /** Chuyển lệnh tắt microphone tới SDK cho session được chỉ định. */
-  mute(callSession = null) {
-    this.setMute(true, callSession)
   }
 }

@@ -77,9 +77,6 @@ export function handleWazoEvent(context, envelope) {
     handleConferenceEvent(context, name, data)
 
     // call_ended có thể chỉ là chuyển kênh vào ConfBridge; việc rời nhóm do event hội nghị xác nhận.
-
-    // Chuyển tiếp cho các subscriber của luồng thoại.
-    context.eventHub.emit(name, data)
   } catch (error) {
     logger.warn('CALL', 'Bỏ qua sự kiện WebSocket Wazo không thể xử lý:', error?.message || error)
   }

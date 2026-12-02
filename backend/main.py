@@ -69,7 +69,7 @@ class AdminApprovalEmailRequest(BaseModel):
         return cleaned
 
 
-wrapper_register_router = APIRouter(tags=["wrapper_register"])
+register_router = APIRouter(tags=["register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
 directory_router = APIRouter(prefix="/api/directory", tags=["directory"])
@@ -209,15 +209,18 @@ async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavail
     )
 
 
-# Kiểm tra hạn phiên server mỗi request, kể cả profile đã được cache.
+# Kiểm tra hạn phiên server mỗi request, kể cả profile đã được cache; dùng bytes UTF-8 khi đối chiếu CSRF để tránh HTTP 500 với ký tự ngoài ASCII.
 async def require_session(request: Request, csrf: bool = False):
     session = await request.app.state.store.get("sessions", request.cookies.get("smartcall_session"))
-    # Từ chối ngay khi thiếu phiên hoặc đã quá hạn, tránh kéo dài hiệu lực cookie cũ.
-    if not session or session["expires_at"] <= time.time():
+    # Từ chối ngay khi thiếu phiên hoặc đã quá hạn, tránh kéo dài hiệu lực cookie cũ; bỏ qua sẽ cho phép dùng cookie hết hạn.
+    if not session or session.get("expires_at", 0) <= time.time():
         fail("SESSION_EXPIRED", "Phiên Single ID không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
-    # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token để chặn giả mạo từ tab khác.
-    if csrf and not secrets.compare_digest(request.headers.get("x-csrf-token", ""), session["csrf_token"]):
-        fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
+    # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token dạng byte UTF-8 để chặn giả mạo và tránh TypeError khi header chứa ký tự ngoài ASCII.
+    if csrf:
+        supplied_csrf = request.headers.get("x-csrf-token", "")
+        expected_csrf = str(session.get("csrf_token") or "")
+        if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
+            fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
     return session
 
 
@@ -234,14 +237,14 @@ async def require_admin_session(request: Request, csrf: bool = False):
     return session
 
 
-# Xác thực key trước khi thực hiện bất kỳ request quản trị nào sang Wazo.
-def require_wrapper_key(request: Request, supplied_key: str):
+# Xác thực key trước khi thực hiện các endpoint đăng ký App (/api/register*) sang Wazo.
+def require_register_key(request: Request, supplied_key: str):
     configured_key = request.app.state.settings.wazo_wrapper_test_key
-    # Chặn toàn bộ endpoint wrapper/register khi key chưa bật để tránh lộ bề mặt quản trị.
+    # Chặn toàn bộ endpoint đăng ký App khi key chưa bật để tránh lộ bề mặt cấp phát không xác thực.
     if not configured_key:
-        fail("WRAPPER_DISABLED", "API wrapper thử nghiệm chưa được bật.", 404)
-    # So sánh theo byte để từ chối an toàn cả khi client gửi ký tự ngoài ASCII.
-    if not secrets.compare_digest(supplied_key.encode(), configured_key.encode()):
+        fail("WRAPPER_DISABLED", "API đăng ký thử nghiệm chưa được bật.", 404)
+    # So sánh theo byte UTF-8 để từ chối an toàn cả khi client gửi ký tự ngoài ASCII.
+    if not secrets.compare_digest(supplied_key.encode("utf-8"), configured_key.encode("utf-8")):
         fail("WRAPPER_KEY_INVALID", "Key thử nghiệm không hợp lệ.", 401)
 
 
@@ -260,39 +263,40 @@ async def read_avatar(
     return await fetch_avatar(request.app.state.avatar_client, request.app.state.settings, id, size)
 
 
-# Kiểm tra email đã tồn tại trên Wazo chưa (hỗ trợ cả GET query và POST JSON cho App/Web/Postman).
-@wrapper_register_router.get("/api/register/check-email")
+# Kiểm tra email đã tồn tại trên Wazo chưa (hỗ trợ cả GET query không tự đổi mật khẩu và POST JSON cho App/Web/Postman).
+@register_router.get("/api/register/check-email")
 async def check_register_email_query(
     request: Request,
     email: str = Query(..., min_length=3, max_length=256),
     client_id: str = Query("smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$"),
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
-    require_wrapper_key(request, x_smartcall_test_key)
-    return await request.app.state.wazo.check_register_email(email, client_id=client_id)
+    require_register_key(request, x_smartcall_test_key)
+    # Request GET chỉ đọc, tuyệt đối không tự động reset mật khẩu trên Wazo.
+    return await request.app.state.wazo.check_register_email(email, client_id=client_id, allow_reset=False)
 
 
 # Biến thể POST JSON của check-email để không đưa địa chỉ email lên query URL log.
-@wrapper_register_router.post("/api/register/check-email")
+@register_router.post("/api/register/check-email")
 async def check_register_email_body(
     body: CheckRegisterEmailRequest,
     request: Request,
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
-    require_wrapper_key(request, x_smartcall_test_key)
+    require_register_key(request, x_smartcall_test_key)
     return await request.app.state.wazo.check_register_email(
-        body.email, password=body.password, client_id=body.client_id,
+        body.email, password=body.password, client_id=body.client_id, allow_reset=True,
     )
 
 
 # Tìm theo email hoặc tạo tài khoản mới cho Web/Android bằng quyền quản trị rồi trả thông tin và token khi đăng nhập được.
-@wrapper_register_router.post("/api/register")
+@register_router.post("/api/register")
 async def register_account(
     body: RegisterUserRequest,
     request: Request,
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
-    require_wrapper_key(request, x_smartcall_test_key)
+    require_register_key(request, x_smartcall_test_key)
     return await request.app.state.wazo.register_user(body)
 
 
@@ -401,40 +405,6 @@ async def wazo_session(body: WazoSessionRequest, request: Request):
             logger.warning("Không thu hồi được phiên Wazo sau khi phiên backend thay đổi (%s).", type(error).__name__)
         raise
     return result
-
-
-# CSRF xác nhận logout; handoff chỉ chứa ticket, không trả ID token trong JSON.
-@auth_router.post("/idp-logout")
-async def prepare_idp_logout(request: Request):
-    settings = request.app.state.settings
-    session = await require_session(request, csrf=True)
-    location = await request.app.state.oidc.logout_location(session)
-    ticket = secrets.token_urlsafe(48)
-    await request.app.state.store.put("logout", ticket, {"location": location}, 60)
-    await request.app.state.store.delete("sessions", request.cookies.get("smartcall_session"))
-    response = JSONResponse({"redirect_url": "/api/auth/idp-logout/continue"})
-    response.delete_cookie("smartcall_session", path="/api/auth")
-    response.set_cookie(
-        "smartcall_logout",
-        ticket,
-        httponly=True,
-        secure=settings.secure_cookie,
-        samesite="lax",
-        max_age=60,
-        path="/api/auth/idp-logout",
-    )
-    return response
-
-
-# Điều hướng cửa sổ tới IdP qua handoff GETDEL; không logout IdP bằng fetch.
-@auth_router.get("/idp-logout/continue")
-async def continue_idp_logout(request: Request):
-    handoff = await request.app.state.store.get("logout", request.cookies.get("smartcall_logout"), consume=True)
-    if not handoff:
-        fail("IDP_LOGOUT_EXPIRED", "Yêu cầu logout hết hạn hoặc đã sử dụng. Vui lòng thử lại.", 400)
-    response = RedirectResponse(handoff["location"], status_code=302)
-    response.delete_cookie("smartcall_logout", path="/api/auth/idp-logout")
-    return response
 
 
 # Hủy phiên SmartCall backend; SDK frontend phụ trách thu hồi phiên Wazo của nó.
@@ -569,7 +539,14 @@ async def admin_directory_contacts(
             return {"items": [], "total": 0, "offset": 0, "limited": False, "notice": ""}
     snapshot, refresh_state = await directory.admin_contacts(refresh=refresh)
     if field:
-        page_result = search_contacts(snapshot.rows, field, term, department, "")
+        page_result = search_contacts(
+            snapshot.rows,
+            field,
+            term,
+            department,
+            "",
+            allowed_email_domains=request.app.state.settings.allowed_email_domains,
+        )
         items = page_result["items"]
         total = len(items)
         result_offset = 0
@@ -654,7 +631,14 @@ async def directory_contacts(
     )
     if field:
         return dict(
-            search_contacts(snapshot.rows, field, term, department, owner),
+            search_contacts(
+                snapshot.rows,
+                field,
+                term,
+                department,
+                owner,
+                allowed_email_domains=request.app.state.settings.allowed_email_domains,
+            ),
             notice=snapshot.notice,
             fetched_at=snapshot.fetched_at,
             refresh_state=refresh_state,
@@ -792,7 +776,7 @@ def create_app(settings=None):
     app.add_exception_handler(StorageDatabaseUnavailable, storage_db_failure)
     app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
     app.get("/api/health")(health)
-    app.include_router(wrapper_register_router)
+    app.include_router(register_router)
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(directory_router)

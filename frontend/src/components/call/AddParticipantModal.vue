@@ -20,11 +20,7 @@
         />
       </div>
 
-      <div
-        v-if="loadContacts && selectedContacts.size"
-        class="add-participant-search"
-        aria-label="Người đã chọn"
-      >
+      <div v-if="selectedContacts.size" class="add-participant-search" aria-label="Người đã chọn">
         <button
           v-for="[identity, contact] in selectedContacts"
           :key="identity"
@@ -46,10 +42,10 @@
           <p>{{ results.error.value }}</p>
           <button type="button" @click="results.refresh">Thử lại</button>
         </div>
-        <div v-else-if="loadContacts && searchHint" class="add-participant-empty">
+        <div v-else-if="searchHint" class="add-participant-empty">
           <p>{{ searchHint }}</p>
         </div>
-        <div v-else-if="loadContacts && !addParticipantSearch.trim()" class="add-participant-empty">
+        <div v-else-if="!addParticipantSearch.trim()" class="add-participant-empty">
           <p>Nhập tên hoặc máy lẻ để tìm người cần mời.</p>
         </div>
         <div v-else-if="availableAddParticipants.length === 0" class="add-participant-empty">
@@ -104,24 +100,19 @@ import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { directorySearchHint } from '@/utils/directorySearch.js'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 
-/** Chỉ giữ lựa chọn tạm khi modal mở; gửi danh sách máy lẻ đã chọn cho view xử lý. */
+/** Chỉ giữ lựa chọn tạm khi modal mở; gửi danh sách liên hệ đã chọn cho view xử lý. */
 const props = defineProps({
   isOpen: Boolean,
   submitting: Boolean,
-  contacts: { type: Array, required: true },
+  contacts: { type: Array, default: () => [] },
   call: { type: Object, default: null },
   group: { type: Object, required: true },
   myExtension: { type: String, default: '' },
   canInviteContact: { type: Function, required: true },
-  loadContacts: { type: Function, default: null },
+  loadContacts: { type: Function, required: true },
   refreshPresence: { type: Function, default: null },
 })
 const emit = defineEmits(['close', 'confirm'])
-/**
- * Đọc danh bạ hiện tại theo cơ chế phản ứng của Vue, không tạo bản sao dữ liệu riêng cho giao
- * diện.
- */
-const contacts = computed(() => props.contacts)
 const addParticipantSearch = ref('')
 
 const selectedContacts = ref(new Map())
@@ -137,13 +128,7 @@ const searchHint = computed(() =>
 
 /** Chỉ tìm khi modal đang mở và từ khóa đủ điều kiện. */
 function getQuery() {
-  if (
-    !props.isOpen ||
-    !props.loadContacts ||
-    searchHint.value ||
-    !addParticipantSearch.value.trim()
-  )
-    return null
+  if (!props.isOpen || searchHint.value || !addParticipantSearch.value.trim()) return null
   const term = addParticipantSearch.value.trim()
   return { field: searchField.value, term, callId: props.call?.callId }
 }
@@ -158,7 +143,11 @@ const results = useDirectoryResults(getQuery, requestResults)
 function refreshModalPresence(page, previousPage, onCleanup) {
   if (!props.isOpen || !props.refreshPresence || !page[0].length) return
   const controller = new AbortController()
-  onCleanup(() => controller.abort())
+  /** Hủy request presence khi kết quả hoặc trạng thái mở modal thay đổi. */
+  function abortPresenceRefresh() {
+    controller.abort()
+  }
+  onCleanup(abortPresenceRefresh)
   props.refreshPresence(page[0], true, controller.signal)
 }
 watch([results.contacts, () => props.isOpen], refreshModalPresence)
@@ -168,7 +157,7 @@ function normalizeExtensionText(value) {
   return String(value || '').trim()
 }
 
-/** Trả về danh sách đồng nghiệp có thể mời vào cuộc gọi sau khi loại người đã tham gia và lọc từ khóa. */
+/** Trả về danh sách đồng nghiệp từ kết quả tìm kiếm sau khi loại chính mình và người đã ở trong cuộc gọi. */
 function computeAvailableAddParticipants() {
   const myExt = normalizeExtensionText(props.myExtension)
   const activeExt = normalizeExtensionText(props.call?.number)
@@ -180,34 +169,16 @@ function computeAvailableAddParticipants() {
   if (!isGroup && activeExt) inCallExts.add(activeExt)
   if (myExt) inCallExts.add(myExt)
 
-  /** Kiểm tra liên hệ có máy lẻ hợp lệ, sẵn sàng nhận cuộc gọi và chưa ở trong cuộc gọi. */
+  /** Kiểm tra liên hệ có máy lẻ hợp lệ và chưa nằm trong danh sách người đang tham gia cuộc gọi. */
   function isInvitableCandidate(contact) {
     const ext = normalizeExtensionText(contact.number)
-    return ext && (props.loadContacts || props.canInviteContact(contact)) && !inCallExts.has(ext)
+    return Boolean(ext && !inCallExts.has(ext))
   }
 
-  const source = props.loadContacts ? results.contacts.value : contacts.value
-  let list = source.filter(isInvitableCandidate)
-
-  const q = addParticipantSearch.value.trim().toLowerCase()
-  if (q && !props.loadContacts) {
-    /** Khớp từ khóa tìm kiếm theo tên, số máy lẻ hoặc bộ phận khi lọc danh bạ tại chỗ. */
-    function matchesLocalSearch(contact) {
-      return (
-        (contact.name || '').toLowerCase().includes(q) ||
-        (contact.number || '').includes(q) ||
-        (contact.dept || '').toLowerCase().includes(q)
-      )
-    }
-    list = list.filter(matchesLocalSearch)
-  }
-  return list
+  return results.contacts.value.filter(isInvitableCandidate)
 }
 
-/**
- * Lọc người có thể mời: bỏ chính mình, peer/thành viên đã có và người không sẵn sàng; áp dụng từ
- * khóa tìm kiếm.
- */
+/** Danh sách ứng viên mời sau khi loại chính mình và các thành viên đã có trong cuộc gọi. */
 const availableAddParticipants = computed(computeAvailableAddParticipants)
 
 /** Dùng UUID làm khóa để người mới dùng cùng một số không thừa hưởng lựa chọn cũ. */
@@ -233,9 +204,11 @@ function canToggleContact(contact) {
   return isSelected(contact) || props.canInviteContact(contact)
 }
 
-/** Rút trích số máy lẻ đã chuẩn hóa từ một liên hệ đã chọn. */
-function extractSelectedExtension(contact) {
-  return String(contact.number).trim()
+/** Kiểm tra liên hệ đã chọn vẫn còn khả dụng theo dữ liệu trang hiện tại trước khi xác nhận. */
+function isSelectedContactAvailable(contact) {
+  const identity = identityOf(contact)
+  const latest = results.contacts.value.find((item) => identityOf(item) === identity)
+  return props.canInviteContact(latest || contact)
 }
 
 // Đồng bộ vòng đời mở/đóng modal: reset lựa chọn tạm hoặc dọn tài nguyên không còn dùng.
@@ -247,14 +220,10 @@ function resetSelection() {
 watch([() => props.isOpen, () => props.call?.callId], resetSelection)
 /** Đóng modal mời người; lựa chọn tạm thuộc component và được reset theo vòng đời mở/đóng. */
 const closeAddParticipantModal = () => emit('close')
-/** Loại lựa chọn vừa mất khả dụng rồi phát danh sách máy lẻ hợp lệ cho View; chưa tự gọi SDK/API. */
+/** Loại lựa chọn vừa mất khả dụng rồi phát danh sách liên hệ hợp lệ cho View; chưa tự gọi SDK/API. */
 const confirmAddParticipants = () => {
-  if (props.loadContacts) {
-    if (selectedContacts.value.size) emit('confirm', [...selectedContacts.value.values()])
-    return
-  }
-  const selected = availableAddParticipants.value.filter(isSelected).map(extractSelectedExtension)
-  if (selected.length) emit('confirm', selected)
+  const validContacts = [...selectedContacts.value.values()].filter(isSelectedContactAvailable)
+  if (validContacts.length) emit('confirm', validContacts)
 }
 </script>
 
@@ -280,7 +249,7 @@ const confirmAddParticipants = () => {
   align-items: center;
   justify-content: center;
   z-index: 9999;
-  animation: fadeIn 0.2s ease;
+  animation: calls-view-fadeInModal 0.2s ease;
 }
 
 .calls-view .add-participant-card {
@@ -293,7 +262,7 @@ const confirmAddParticipants = () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: scaleUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: calls-view-scaleUpModal 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .calls-view .add-participant-header {

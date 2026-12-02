@@ -161,13 +161,21 @@ function refreshVisiblePresence(contacts, force, signal) {
   void contactService.refreshDirectoryPresence(contacts, force, signal)
 }
 
-/** Bổ sung email/phòng ban từ backend cho liên hệ gần đây hoặc yêu thích chưa có email. */
+/** Bổ sung email/phòng ban từ backend cho liên hệ gần đây hoặc yêu thích còn thiếu email hoặc bộ phận. */
 function hydrateMissingDirectoryContacts(contacts) {
-  const uuids = contacts
-    .filter((contact) => isWazoUserUuid(contact?.uuid) && !contact.email)
-    .map((contact) => String(contact.uuid).trim())
+  /** Kiểm tra liên hệ có UUID Wazo hợp lệ và còn thiếu email hoặc bộ phận cần nạp bổ sung. */
+  function needsIdentityHydration(contact) {
+    return isWazoUserUuid(contact?.uuid) && (!contact.email || !contact.dept)
+  }
+  /** Trích xuất chuỗi UUID đã chuẩn hóa để gửi tra cứu theo lô lên ContactService. */
+  function extractContactUuid(contact) {
+    return String(contact.uuid).trim()
+  }
+  const uuids = contacts.filter(needsIdentityHydration).map(extractContactUuid)
   if (uuids.length && typeof contactService.hydrateContactsByUuid === 'function') {
-    void contactService.hydrateContactsByUuid(uuids).catch(() => {})
+    /** Bỏ qua lỗi nạp bổ sung nền để không gián đoạn thao tác tra danh bạ trên giao diện. */
+    function ignoreHydrationError() {}
+    void contactService.hydrateContactsByUuid(uuids).catch(ignoreHydrationError)
   }
 }
 

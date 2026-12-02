@@ -173,7 +173,6 @@
               :admin-mode="true"
               :load-contacts="loadAdminContacts"
               :load-departments="loadAdminDepartments"
-              :refresh-presence="noopRefreshPresence"
             />
           </div>
         </section>
@@ -653,9 +652,6 @@ async function loadAdminDepartments(signal, force) {
     throw error
   }
 }
-
-/** Chế độ quản trị nhận trạng thái trực tiếp từ API tìm kiếm, không mở WebSocket Chatd người dùng. */
-function noopRefreshPresence() {}
 
 /** Đánh dấu view đã unmount để bỏ qua phản hồi bất đồng bộ đến muộn. */
 function cleanupAdminView() {

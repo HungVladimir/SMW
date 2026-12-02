@@ -8,8 +8,9 @@ import asyncpg
 logger = logging.getLogger(__name__)
 
 # Tải danh bạ có máy lẻ hoạt động để phục vụ tìm kiếm và lọc bộ phận. $1 là UUID tenant.
+# Dùng DISTINCT ON (u.id) kèm ORDER BY u.id ASC, l.id ASC, e.id ASC để mỗi user có >= 2 line/extension chỉ trả về đúng 1 dòng xác định.
 TENANT_DIRECTORY_SQL = """
-SELECT
+SELECT DISTINCT ON (u.id)
     u.uuid AS user_uuid,
     u.firstname,
     u.lastname,
@@ -25,12 +26,13 @@ JOIN extensions e ON le.extension_id = e.id
     AND BTRIM(e.exten) <> ''
 WHERE u.tenant_uuid = $1
     AND u.commented = 0
-ORDER BY u.id ASC;
+ORDER BY u.id ASC, l.id ASC, e.id ASC;
 """.strip()
 
 # Lấy một lô thành viên. $1 là UUID tenant, $2 là danh sách UUID cần đọc.
+# Dùng DISTINCT ON (u.id) kèm ORDER BY u.id ASC, l.id ASC, e.id ASC để tránh nhân đôi dòng khi user có nhiều line hoặc extension.
 TENANT_MEMBERS_SQL = """
-SELECT
+SELECT DISTINCT ON (u.id)
     u.uuid AS user_uuid,
     u.firstname,
     u.lastname,
@@ -47,7 +49,7 @@ JOIN extensions e ON le.extension_id = e.id
 WHERE u.tenant_uuid = $1
     AND u.commented = 0
     AND u.uuid::text = ANY($2::text[])
-ORDER BY u.id ASC;
+ORDER BY u.id ASC, l.id ASC, e.id ASC;
 """.strip()
 
 _DB_ERRORS = (
@@ -102,69 +104,88 @@ def _build_pg_ssl(sslmode: str, tls_ca_file: str):
     raise DirectoryDatabaseUnavailable("Chế độ SSL PostgreSQL không hợp lệ.")
 
 
-# Ánh xạ dòng JOIN sang hồ sơ công khai. Mỗi người trong danh bạ có đúng một máy lẻ.
+# Xác định độ ưu tiên dòng khi đầu vào chứa nhiều bản ghi cho cùng một user_uuid.
+def _directory_row_priority(record) -> tuple[bool, bool]:
+    return (
+        bool(record.get("main_line")),
+        bool(record.get("main_extension")),
+    )
+
+
+# Ánh xạ dòng JOIN sang hồ sơ công khai và khử trùng theo user_uuid để mỗi người chỉ có một máy lẻ xác định.
 def resolve_directory_rows(records, source_name: str = "wazo_user") -> list[dict]:
     source_label = _clean_text(source_name) or "wazo_user"
-    contacts = []
+    contacts_by_uuid = {}
+    priorities_by_uuid = {}
     for record in records or ():
         user_uuid = _clean_text(record.get("user_uuid"))
         number = _clean_text(record.get("exten"))
+        # Bỏ qua bản ghi thiếu UUID hoặc thiếu số máy lẻ để không công bố liên hệ rỗng ra danh bạ.
         if not user_uuid or not number:
             continue
+        priority = _directory_row_priority(record)
+        # Giữ dòng đầu tiên theo thứ tự xác định từ SQL, chỉ thay thế nếu bản ghi sau mang cờ line/extension chính cao hơn.
+        if user_uuid in contacts_by_uuid and priority <= priorities_by_uuid[user_uuid]:
+            continue
         description = _clean_text(record.get("description"))
-        contacts.append(
-            {
-                "id": user_uuid,
-                "uuid": user_uuid,
-                "firstname": _clean_text(record.get("firstname")),
-                "lastname": _clean_text(record.get("lastname")),
-                "email": _clean_text(record.get("email")),
-                "description": description,
-                "number": number,
-                "department_state": "confirmed" if description else "empty",
-                "source": source_label,
-            }
-        )
-    return contacts
+        contacts_by_uuid[user_uuid] = {
+            "id": user_uuid,
+            "uuid": user_uuid,
+            "firstname": _clean_text(record.get("firstname")),
+            "lastname": _clean_text(record.get("lastname")),
+            "email": _clean_text(record.get("email")),
+            "description": description,
+            "number": number,
+            "department_state": "confirmed" if description else "empty",
+            "source": source_label,
+        }
+        priorities_by_uuid[user_uuid] = priority
+    return list(contacts_by_uuid.values())
 
 
-class WazoDirectoryDB:
-    """Quản lý pool kết nối asyncpg chỉ đọc và truy vấn danh bạ theo tenant."""
+class _AsyncpgPoolLifecycle:
+    """Quản lý vòng đời pool asyncpg dùng chung giữa danh bạ chỉ đọc và lưu trữ nghiệp vụ."""
 
-    # Giữ cấu hình và khóa khởi tạo chung để các request đồng thời dùng một pool.
-    def __init__(self, settings, *, pool_factory=None):
+    _pool_error_cls = DirectoryDatabaseUnavailable
+    _pool_logger = logger
+    _pool_target_label = "danh bạ"
+    _pool_read_only = True
+    _pool_unavailable_message = "Không kết nối được cơ sở dữ liệu danh bạ Wazo."
+
+    # Giữ cấu hình, factory tạo pool và khóa đồng bộ để các coroutine dùng chung một pool.
+    def __init__(self, settings, *, pool_factory):
         self.settings = settings
-        self._pool_factory = pool_factory or asyncpg.create_pool
+        self._pool_factory = pool_factory
         self._pool = None
         self._lock = asyncio.Lock()
         self._last_error = ""
 
-    # Tạo pool khi khởi động; nếu DB tạm ngưng thì ghi cảnh báo an toàn để ứng dụng vẫn lên.
-    async def start(self) -> None:
-        try:
-            await self._acquire_pool()
-        except DirectoryDatabaseUnavailable as error:
-            reason = self._last_error or type(error).__name__
-            logger.warning("Chưa kết nối được PostgreSQL danh bạ khi khởi động; sẽ kết nối lại khi có yêu cầu (%s).", reason)
+    # Hook chạy bên trong lock mỗi khi pool bị đóng hoặc đặt lại do mất kết nối.
+    def _on_pool_cleared(self) -> None:
+        return None
 
-    # Đóng pool hiện tại sạch sẽ khi tắt ứng dụng.
+    # Đọc ngưỡng timeout kết nối/truy vấn PostgreSQL an toàn từ cấu hình.
+    def _pg_timeout_seconds(self) -> float:
+        return float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
+
+    # Đóng pool hiện tại sạch sẽ khi tắt ứng dụng hoặc giải phóng tài nguyên.
     async def close(self) -> None:
         pool_to_close = None
         async with self._lock:
+            self._on_pool_cleared()
             if self._pool is not None:
                 pool_to_close = self._pool
                 self._pool = None
         if pool_to_close is not None:
             await self._close_pool_instance(pool_to_close)
 
-    # Trả thông tin chẩn đoán kết nối mà không đụng /api/health và không lộ mật khẩu.
-    def pool_status(self) -> dict:
+    # Trả thông tin chẩn đoán kết nối chung mà không bao gồm mật khẩu hay thông tin nhạy cảm.
+    def _base_pool_status(self) -> dict:
         pool = self._pool
         host = _clean_text(getattr(self.settings, "wazo_pg_host", ""))
         user = _clean_text(getattr(self.settings, "wazo_pg_user", ""))
         database = _clean_text(getattr(self.settings, "wazo_pg_db", ""))
         status = {
-            "directory_source": _clean_text(getattr(self.settings, "directory_source", "dird")) or "dird",
             "configured": bool(host and user and database),
             "connected": pool is not None,
             "host": host,
@@ -173,7 +194,7 @@ class WazoDirectoryDB:
             "sslmode": _clean_text(getattr(self.settings, "wazo_pg_sslmode", "prefer")) or "prefer",
             "pool_min": int(getattr(self.settings, "wazo_pg_pool_min", 1)),
             "pool_max": int(getattr(self.settings, "wazo_pg_pool_max", 5)),
-            "timeout_seconds": float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0)),
+            "timeout_seconds": self._pg_timeout_seconds(),
             "last_error": self._last_error,
         }
         if pool is not None:
@@ -185,7 +206,7 @@ class WazoDirectoryDB:
                 status["idle_size"] = get_idle()
         return status
 
-    # Mở pool lười khi chưa có kết nối; luôn ép phiên giao dịch chỉ đọc và timeout truy vấn.
+    # Mở pool lười khi chưa có kết nối, kiểm tra kép dưới lock để tránh tạo nhiều pool song song.
     async def _acquire_pool(self):
         if self._pool is not None:
             return self._pool
@@ -193,22 +214,26 @@ class WazoDirectoryDB:
             if self._pool is not None:
                 return self._pool
             kwargs = self._build_pool_kwargs()
-            timeout = float(self.settings.wazo_pg_timeout_seconds)
+            timeout = self._pg_timeout_seconds()
             budget = timeout if kwargs["min_size"] <= 1 else timeout * 2
             try:
                 pool = await asyncio.wait_for(self._pool_factory(**kwargs), timeout=budget)
             except (*_DB_ERRORS, ValueError) as error:
                 self._last_error = type(error).__name__
-                logger.warning("Không khởi tạo được pool PostgreSQL danh bạ (%s).", self._last_error)
-                raise DirectoryDatabaseUnavailable("Không kết nối được cơ sở dữ liệu danh bạ Wazo.") from None
+                self._pool_logger.warning(
+                    "Không khởi tạo được pool PostgreSQL %s (%s).",
+                    self._pool_target_label,
+                    self._last_error,
+                )
+                raise self._pool_error_cls(self._pool_unavailable_message) from None
             if pool is None:
                 self._last_error = "EmptyPool"
-                raise DirectoryDatabaseUnavailable("Không khởi tạo được pool PostgreSQL danh bạ.")
+                raise self._pool_error_cls(f"Không khởi tạo được pool PostgreSQL {self._pool_target_label}.")
             self._pool = pool
             self._last_error = ""
             return pool
 
-    # Đọc thông số cấu hình kết nối và kiểm tra các trường bắt buộc trước khi tạo pool.
+    # Đọc thông số cấu hình kết nối và chặn sớm khi thiếu host/user/database.
     def _build_pg_kwargs_values(self) -> tuple[str, int, str, str]:
         host = _clean_text(getattr(self.settings, "wazo_pg_host", ""))
         user = _clean_text(getattr(self.settings, "wazo_pg_user", ""))
@@ -216,27 +241,34 @@ class WazoDirectoryDB:
         port = int(getattr(self.settings, "wazo_pg_port", 5432))
         if not host or not user or not database:
             self._last_error = "ConfigurationMissing"
-            raise DirectoryDatabaseUnavailable("Chưa cấu hình đầy đủ thông số kết nối PostgreSQL danh bạ.")
+            raise self._pool_error_cls(f"Chưa cấu hình đầy đủ thông số kết nối PostgreSQL {self._pool_target_label}.")
         return host, port, database, user
 
-    # Gom tham số kết nối cho asyncpg với giao dịch chỉ đọc và giới hạn thời gian thực thi.
+    # Gom tham số kết nối cho asyncpg, áp dụng giới hạn timeout và tùy chọn chỉ đọc nếu được bật.
     def _build_pool_kwargs(self) -> dict:
         host, port, database, user = self._build_pg_kwargs_values()
         min_size = int(getattr(self.settings, "wazo_pg_pool_min", 1))
         max_size = int(getattr(self.settings, "wazo_pg_pool_max", 5))
         if max_size < 1 or min_size < 0 or min_size > max_size:
             self._last_error = "InvalidPoolBounds"
-            raise DirectoryDatabaseUnavailable("Kích thước pool PostgreSQL không hợp lệ.")
-        timeout = float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
+            raise self._pool_error_cls("Kích thước pool PostgreSQL không hợp lệ.")
+        timeout = self._pg_timeout_seconds()
         try:
             ssl_option = _build_pg_ssl(
                 getattr(self.settings, "wazo_pg_sslmode", "prefer"),
                 getattr(self.settings, "tls_ca_file", ""),
             )
-        except OSError as error:
+        except (DirectoryDatabaseUnavailable, OSError) as error:
             self._last_error = type(error).__name__
-            logger.warning("Không nạp được cấu hình TLS cho PostgreSQL danh bạ (%s).", self._last_error)
-            raise DirectoryDatabaseUnavailable("Cấu hình TLS cho PostgreSQL danh bạ không hợp lệ.") from None
+            self._pool_logger.warning(
+                "Không nạp được cấu hình TLS cho PostgreSQL %s (%s).",
+                self._pool_target_label,
+                self._last_error,
+            )
+            raise self._pool_error_cls(f"Cấu hình TLS cho PostgreSQL {self._pool_target_label} không hợp lệ.") from None
+        server_settings = {"statement_timeout": str(int(timeout * 1000))}
+        if self._pool_read_only:
+            server_settings["default_transaction_read_only"] = "on"
         return {
             "host": host,
             "port": port,
@@ -248,13 +280,10 @@ class WazoDirectoryDB:
             "timeout": timeout,
             "command_timeout": timeout,
             "ssl": ssl_option,
-            "server_settings": {
-                "default_transaction_read_only": "on",
-                "statement_timeout": str(int(timeout * 1000)),
-            },
+            "server_settings": server_settings,
         }
 
-    # Đóng an toàn một instance pool cụ thể khi thay thế hoặc shutdown.
+    # Đóng an toàn một instance pool cụ thể khi thay thế hoặc shutdown, fallback sang terminate nếu treo.
     async def _close_pool_instance(self, pool) -> None:
         close_fn = getattr(pool, "close", None)
         if not callable(close_fn):
@@ -262,7 +291,7 @@ class WazoDirectoryDB:
         try:
             result = close_fn()
             if inspect.isawaitable(result):
-                await asyncio.wait_for(result, timeout=float(self.settings.wazo_pg_timeout_seconds))
+                await asyncio.wait_for(result, timeout=self._pg_timeout_seconds())
         except Exception as error:
             terminate_fn = getattr(pool, "terminate", None)
             if callable(terminate_fn):
@@ -270,7 +299,11 @@ class WazoDirectoryDB:
                     terminate_fn()
                 except Exception:
                     pass
-            logger.warning("Đóng pool PostgreSQL danh bạ gặp lỗi (%s).", type(error).__name__)
+            self._pool_logger.warning(
+                "Đóng pool PostgreSQL %s gặp lỗi (%s).",
+                self._pool_target_label,
+                type(error).__name__,
+            )
 
     # Hủy tham chiếu pool bị hỏng dưới lock để lượt gọi sau có thể kết nối lại.
     async def _reset_pool(self, broken_pool) -> None:
@@ -278,13 +311,43 @@ class WazoDirectoryDB:
         async with self._lock:
             if self._pool is broken_pool:
                 self._pool = None
+                self._on_pool_cleared()
                 pool_to_close = broken_pool
         if pool_to_close is not None:
             await self._close_pool_instance(pool_to_close)
 
+
+class WazoDirectoryDB(_AsyncpgPoolLifecycle):
+    """Quản lý pool kết nối asyncpg chỉ đọc và truy vấn danh bạ theo tenant."""
+
+    _pool_error_cls = DirectoryDatabaseUnavailable
+    _pool_logger = logger
+    _pool_target_label = "danh bạ"
+    _pool_read_only = True
+    _pool_unavailable_message = "Không kết nối được cơ sở dữ liệu danh bạ Wazo."
+
+    # Giữ cấu hình và factory tạo pool (mặc định dùng asyncpg.create_pool của module này).
+    def __init__(self, settings, *, pool_factory=None):
+        super().__init__(settings, pool_factory=pool_factory or asyncpg.create_pool)
+
+    # Tạo pool khi khởi động; nếu DB tạm ngưng thì ghi cảnh báo an toàn để ứng dụng vẫn lên.
+    async def start(self) -> None:
+        try:
+            await self._acquire_pool()
+        except DirectoryDatabaseUnavailable as error:
+            reason = self._last_error or type(error).__name__
+            logger.warning("Chưa kết nối được PostgreSQL danh bạ khi khởi động; sẽ kết nối lại khi có yêu cầu (%s).", reason)
+
+    # Trả thông tin chẩn đoán kết nối danh bạ mà không đụng /api/health và không lộ mật khẩu.
+    def pool_status(self) -> dict:
+        return {
+            "directory_source": _clean_text(getattr(self.settings, "directory_source", "dird")) or "dird",
+            **self._base_pool_status(),
+        }
+
     # Thực thi câu truy vấn tham số hóa trên pool và chuẩn hóa lỗi DB thành DirectoryDatabaseUnavailable.
     async def _fetch_records(self, query: str, *args) -> list:
-        timeout = float(self.settings.wazo_pg_timeout_seconds)
+        timeout = self._pg_timeout_seconds()
         pool = await self._acquire_pool()
         try:
             fetch_kwargs = {"timeout": timeout} if _accepts_timeout_kwarg(pool.fetch) else {}

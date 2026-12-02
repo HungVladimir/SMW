@@ -7,6 +7,7 @@ import secrets
 from fastapi import HTTPException
 import httpx
 from httpx import BasicAuth
+from redis.exceptions import RedisError
 from oidc import fail
 from postgres_store import normalize_pg_identity, split_identity
 
@@ -69,6 +70,14 @@ class WazoClient:
             return
         if response.status_code >= 400:
             logger.warning("Không thu hồi được %s (HTTP %s).", label, response.status_code)
+
+    # Giải phóng khóa cấp phát theo cơ chế best-effort; bỏ qua LockNotOwnedError/RedisError sau khi hết hạn 180s để không làm hỏng phản hồi.
+    async def _release_lock_best_effort(self, lock):
+        try:
+            if await lock.owned():
+                await lock.release()
+        except RedisError as error:
+            logger.warning("Không giải phóng được khóa cấp phát Wazo (%s).", type(error).__name__)
 
     # Cấp phát admin token ngắn hạn và luôn thu hồi sau khi cấp phát hoặc đăng ký dùng xong.
     @asynccontextmanager
@@ -427,7 +436,7 @@ class WazoClient:
             await self._reset_user_password(user_uuid, password, admin_token)
             return await self._login_verified_user(username, password, client_id, user_uuid)
 
-    # Xác thực tài khoản hiện có (khi đang bật) để cấp user token; nếu sai mật khẩu thì đặt lại theo cấu hình rồi đăng nhập lại.
+    # Xác thực tài khoản hiện có (khi đang bật) để cấp user token; chỉ đặt lại mật khẩu khi allow_reset=True, ngược lại trả lý do chưa xác thực.
     async def _resolve_existing_user_session(
         self,
         existing_user,
@@ -438,18 +447,28 @@ class WazoClient:
         password=None,
         client_id="smartcall-app",
         sync_department=False,
+        allow_reset=True,
     ):
         record, existing_username = await self._read_user_detail(existing_user, admin_token)
         summary = self._build_public_user_summary(record, existing_username, email)
+        # Chặn đăng nhập và không đồng bộ mật khẩu khi tài khoản trên tổng đài đang bị khóa.
         if record.get("enabled") is False:
             return summary, False, "", "", "WAZO_USER_DISABLED"
+        # Không thể gọi Wazo Auth nếu chưa đọc được username của tài khoản hiện có.
         if not existing_username:
             return summary, False, "", "", "WAZO_USERNAME_MISSING"
 
         effective_password = self.settings.wazo_default_password if password is None else password
-        user_token = await self._login_or_reset_user(
-            existing_username, effective_password, client_id, record["uuid"], admin_token, allow_reset=True,
-        )
+        try:
+            user_token = await self._login_or_reset_user(
+                existing_username, effective_password, client_id, record["uuid"], admin_token, allow_reset=allow_reset,
+            )
+        except HTTPException as error:
+            detail = error.detail if isinstance(error.detail, dict) else {}
+            # GET check-email là thao tác chỉ đọc nên không tự đổi mật khẩu; vẫn trả hồ sơ công khai kèm lý do.
+            if not allow_reset and detail.get("code") == "WAZO_CREDENTIALS_REQUIRED":
+                return summary, False, "", "", "WAZO_CREDENTIALS_REQUIRED"
+            raise
 
         authenticated = True
         token_value = user_token["token"]
@@ -471,7 +490,7 @@ class WazoClient:
         return summary, authenticated, token_value, refresh_value, reason
 
     # Kiểm tra email đã tồn tại trên Wazo chưa; nếu có thì trả thông tin user kèm token đăng nhập nếu xác thực được.
-    async def check_register_email(self, raw_email, *, password=None, client_id="smartcall-app"):
+    async def check_register_email(self, raw_email, *, password=None, client_id="smartcall-app", allow_reset=True):
         self._ensure_admin_configured()
         email = self._normalize_allowed_email(raw_email)
         async with self.admin_token_scope("smartcall-check-email", expiration=60) as admin_token:
@@ -488,8 +507,6 @@ class WazoClient:
                     "tenant_uuid": self.settings.wazo_tenant_uuid,
                     "user": None,
                 }
-            if existing_user.get("tenant_uuid") not in (None, self.settings.wazo_tenant_uuid):
-                fail("WRAPPER_TENANT_FORBIDDEN", "Tài nguyên không thuộc tenant Wazo được cấu hình.", 403)
             summary, authenticated, token_value, refresh_value, reason = await self._resolve_existing_user_session(
                 existing_user,
                 email,
@@ -497,6 +514,7 @@ class WazoClient:
                 password=password,
                 client_id=client_id,
                 sync_department=False,
+                allow_reset=allow_reset,
             )
             return {
                 "exists": True,
@@ -602,8 +620,7 @@ class WazoClient:
                 "refresh_token": user_token.get("refresh_token", ""),
             }
         finally:
-            if await lock.owned():
-                await lock.release()
+            await self._release_lock_best_effort(lock)
 
     # Thu hồi token/refresh mới cấp nếu phiên backend bị hủy trước khi giao cho Web.
     async def revoke_session(self, result, client_id):
@@ -731,9 +748,12 @@ class WazoClient:
                         )
                 auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
                 can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
+                userfield = str(user.get("userfield") or "") if user else ""
+                # Tài khoản tạo từ App (/api/register) mang tiền tố smartcall:register: cũng thuộc SmartCall quản lý nên Web SSO được liên kết thẳng.
                 was_originally_managed = (
                     bool(mapping and mapping["managed"])
-                    or bool(user and user.get("userfield") in legacy_markers)
+                    or userfield in legacy_markers
+                    or userfield.startswith("smartcall:register:")
                 )
                 created = False
                 if not user:
@@ -803,5 +823,4 @@ class WazoClient:
                     profile=profile,
                 )
         finally:
-            if await lock.owned():
-                await lock.release()
+            await self._release_lock_best_effort(lock)

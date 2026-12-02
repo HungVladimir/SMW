@@ -2,7 +2,6 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import router from './router/index.js'
 import { logger } from '@/services/common/loggerService.js'
-import './assets/main.css'
 
 const app = createApp(App)
 

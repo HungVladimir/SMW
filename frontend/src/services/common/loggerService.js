@@ -1,11 +1,7 @@
 /**
- * LoggerService - Hệ thống ghi nhật ký thao tác và sự kiện thời gian thực (Live Debug Logging)
- * Hỗ trợ hiển thị trên Console trình duyệt (màu sắc phân loại) và hiển thị trực tiếp trên giao diện UI.
+ * LoggerService - Hệ thống ghi nhật ký thao tác và sự kiện ra Console trình duyệt sau khi che dữ
+ * liệu nhạy cảm (Live Debug Logging).
  */
-
-import { reactive } from 'vue'
-
-const MAX_LOGS = 250
 
 // Chỉ giữ bản chụp đã che thông tin xác thực; không giữ object SDK có tham chiếu vòng.
 function redactText(value) {
@@ -47,14 +43,6 @@ function snapshotDetails(value, seen = new WeakSet(), depth = 0) {
 }
 
 class LoggerService {
-  /** Tạo danh sách log reactive và điểm truy cập debug; dữ liệu nhạy cảm được lọc khi ghi entry. */
-  constructor() {
-    this.logs = reactive([])
-    if (typeof window !== 'undefined') {
-      window.smartcallLogger = this
-    }
-  }
-
   /**
    * Ghi log thao tác hệ thống
    * @param {string} category - Danh mục: 'AUTH' | 'SIP' | 'CALL' | 'AUDIO' | 'API' | 'UI' | 'SYSTEM'
@@ -78,23 +66,13 @@ class LoggerService {
       level,
     }
 
-    this.logs.unshift(entry)
-    if (this.logs.length > MAX_LOGS) {
-      this.logs.pop()
-    }
-
     // In log có định dạng màu sắc chuyên nghiệp trên Console F12
     this._printToConsole(entry)
-
-    // Phát sự kiện toàn cục để UI phản hồi tức thì
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('smartcall-log-added', { detail: entry }))
-    }
 
     return entry
   }
 
-  /** Ghi một sự kiện thông tin qua cùng bộ lọc credential và giới hạn dung lượng log. */
+  /** Ghi một sự kiện thông tin qua cùng bộ lọc credential rồi in ra console. */
   info(category, message, details) {
     return this.log(category, message, details, 'info')
   }
@@ -112,38 +90,13 @@ class LoggerService {
     return this.log(category, message, details, 'warn')
   }
 
-  /** Ghi lỗi với bản chụp dữ liệu đã che credential, phục vụ debug và xuất nhật ký. */
+  /** Ghi lỗi với bản chụp dữ liệu đã che credential ra console, phục vụ debug. */
   error(category, message, details) {
     return this.log(category, message, details, 'error')
   }
 
-  /** Trả nguồn log reactive hiện tại để drawer theo dõi thay đổi trực tiếp. */
-  getLogs() {
-    return this.logs
-  }
-
-  /**
-   * Xóa log đang giữ trong RAM và thông báo cho drawer cập nhật; không xóa dữ liệu nghiệp vụ trên
-   * server.
-   */
-  clearLogs() {
-    this.logs.splice(0, this.logs.length)
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('smartcall-logs-cleared'))
-    }
-  }
-
-  /** Sắp log theo thời gian và xuất văn bản có thể sao chép để phân tích sự cố. */
-  exportLogsText() {
-    return this.logs
-      .slice()
-      .reverse()
-      .map(
-        (l) =>
-          `[${l.time}] [${l.category}] [${l.level.toUpperCase()}] ${l.message} ${l.details ? JSON.stringify(l.details) : ''}`,
-      )
-      .join('\n')
-  }
+  /** Giữ phương thức tương thích cho AuthService khi dọn phiên; logger hiện chỉ ghi ra console. */
+  clearLogs() {}
 
   /** In entry đã được lọc ra console với màu/cấp độ tương ứng, không đưa object SDK thô vào log. */
   _printToConsole(entry) {

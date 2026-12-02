@@ -87,12 +87,6 @@
       stroke-linejoin="round"
       d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
     />
-    <path
-      v-else-if="name === 'forward'"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-      d="M14 5l7 7m0 0l-7 7m7-7H3"
-    />
     <template v-else-if="name === 'info-outline'">
       <circle cx="12" cy="12" r="10" />
       <line x1="12" y1="16" x2="12" y2="12" />
@@ -159,41 +153,23 @@ export const iconGlyphs = Object.freeze({
   remove: '×',
   'microphone-text': '🎙️',
   'phone-text': '📞',
-  'lock-text': '🔒',
-  globe: '🌐',
-  flag: '🚩',
   speaker: '🔊',
-  email: '📧',
   history: '🕒',
   refresh: '🔄',
-  clipboard: '📋',
-  'trash-text': '🗑️',
-  antenna: '📡',
-  mouse: '🖱️',
   'status-available': '🟢',
   'status-away': '🟡',
   'status-busy': '🔴',
   'status-idle': '⚪',
   logout: '🚪',
-  tip: '💡',
   'users-text': '👥',
   hourglass: '⏳',
   search: '🔍',
   'call-inbound': '↙',
   'call-outbound': '↗',
-  pause: '⏸️',
-  play: '▶️',
-  download: '⬇️',
   favorite: '⭐',
   'favorite-outline': '☆',
   'check-text': '✓',
   'muted-text': '🔇',
-  key: '🔑',
-  'success-text': '✅',
-  'error-text': '❌',
-  'download-inbox': '📥',
-  'stop-text': '⏹️',
-  'arrow-right': '→',
 })
 </script>
 
@@ -222,7 +198,6 @@ const svgIcons = {
   eye: outlined,
   'eye-off': outlined,
   'warning-outline': outlined,
-  forward: outlined,
   'info-outline': outlined,
   'selection-check': { ...rounded, 'stroke-width': 3.5 },
   mobile: { ...rounded, 'stroke-width': 2.2 },

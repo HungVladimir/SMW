@@ -7,13 +7,11 @@ import { GroupCallService } from './calls/groupCallService.js'
 import { PhoneAdapter } from './audio/wazoPhone.js'
 import { CallControlApi } from './calls/callApi.js'
 import { EventConnection } from './realtime/wazoEvents.js'
-import { EventHub } from './realtime/eventBus.js'
 import { callState } from '../state/callState.js'
 import { callToneService } from './audio/audioService.js'
 
 /** Tạo và nối các dịch vụ tại một nơi; test có thể truyền SDK giả ở ranh giới. */
 export function createServices(sdk) {
-  const eventHub = new EventHub()
   const phoneAdapter = new PhoneAdapter({ sdk, isCallActive: () => Boolean(callState.activeCall) })
   const authService = new AuthService({ sdk, phoneAdapter })
   const contactService = new ContactService({ authService })
@@ -43,7 +41,6 @@ export function createServices(sdk) {
     callService,
     groupCallService,
     contactService,
-    eventHub,
   }
   const eventConnection = new EventConnection({
     authService,
@@ -78,6 +75,5 @@ export function createServices(sdk) {
     groupCallService,
     eventConnection,
     phoneAdapter,
-    eventHub,
   }
 }

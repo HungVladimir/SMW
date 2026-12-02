@@ -17,7 +17,7 @@ const DEFAULT_WAZO_HOST = '107.126.11.126:9443'
 const SESSION_HEALTH_POLL_INTERVAL_MS = 30000
 
 const SESSION_STORAGE_KEYS = {
-  authMethod: 'smartcall_auth_method',
+  clientId: 'smartcall_client_id',
   token: 'smartcall_wazo_token',
   refreshToken: 'smartcall_wazo_refreshToken',
   host: 'smartcall_wazo_host',
@@ -30,15 +30,13 @@ const SESSION_STORAGE_KEYS = {
 }
 
 const TAB_STORAGE_KEYS = {
-  tabClientId: 'smartcall_tab_client_id',
-  clientId: 'smartcall_client_id',
   sessionId: 'smartcall_session_id',
 }
 
 // Danh sách khóa phiên cần xóa khi đăng xuất; giữ smartcall_wazo_host để nhớ cấu hình tổng đài
 // và vẫn dọn các khóa danh tính cũ (login_username, user_exten, user_department, sip_user) nếu còn sót.
 const CLEARABLE_SESSION_KEYS = [
-  SESSION_STORAGE_KEYS.authMethod,
+  SESSION_STORAGE_KEYS.clientId,
   SESSION_STORAGE_KEYS.token,
   SESSION_STORAGE_KEYS.refreshToken,
   SESSION_STORAGE_KEYS.sessionUuid,
@@ -77,6 +75,7 @@ export class AuthService {
     this.singleIdCsrf = ''
     this.session = null
     this.sdkCleanupPromise = Promise.resolve()
+    this.singleIdLogoutPromise = Promise.resolve()
     this.host =
       import.meta.env?.VITE_WAZO_HOST ||
       localStorage.getItem(SESSION_STORAGE_KEYS.host) ||
@@ -248,16 +247,26 @@ export class AuthService {
     userSessionState.email = ''
   }
 
-  /** Lấy hoặc tạo mã client riêng cho tab để nhận diện phiên Web. */
+  /** Lấy hoặc tạo mã client dùng chung giữa các tab trong localStorage để khớp với refresh token. */
   getOrCreateBrowserClientId() {
-    let storedClientId = this._readSessionStorage(TAB_STORAGE_KEYS.tabClientId)
+    let storedClientId = ''
+    try {
+      storedClientId = localStorage.getItem(SESSION_STORAGE_KEYS.clientId) || ''
+    } catch {
+      /* Bỏ qua nếu trình duyệt chặn đọc localStorage trong ngữ cảnh ẩn danh hoặc sandbox. */
+      storedClientId = ''
+    }
     if (!storedClientId) {
       const rand =
         typeof crypto !== 'undefined' && crypto.randomUUID
           ? crypto.randomUUID().slice(0, 8)
           : Math.random().toString(36).slice(2, 10)
       storedClientId = `web_${rand}`
-      this._writeSessionStorage(TAB_STORAGE_KEYS.tabClientId, storedClientId)
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEYS.clientId, storedClientId)
+      } catch {
+        /* Bỏ qua nếu trình duyệt chặn ghi localStorage trong ngữ cảnh ẩn danh hoặc sandbox. */
+      }
     }
     this.clientId = storedClientId
     return storedClientId
@@ -327,9 +336,6 @@ export class AuthService {
 
     localStorage.setItem(SESSION_STORAGE_KEYS.token, this.session.token)
     localStorage.setItem(SESSION_STORAGE_KEYS.refreshToken, this.session.refreshToken || '')
-    if (this.clientId) {
-      this._writeSessionStorage(TAB_STORAGE_KEYS.clientId, this.clientId)
-    }
     this._syncSessionIdentityFromSession(this.session)
     await this.synchronizeUserProfile(this.session, username)
     this.historyService.reload()
@@ -397,7 +403,7 @@ export class AuthService {
 
   /**
    * Thu hồi cookie phiên Single ID ở nền khi rời trang hoặc đăng xuất; lỗi mạng chỉ ghi cảnh báo
-   * để không chặn cleanup cục bộ.
+   * để không chặn cleanup cục bộ và trả về promise để caller có thể chờ trước khi điều hướng.
    */
   _endSingleIdSessionInBackground(contextLabel) {
     /** Ghi nhận lỗi thu hồi phiên Single ID ở nền mà không phát sinh unhandled rejection. */
@@ -406,7 +412,7 @@ export class AuthService {
         logger.warn('AUTH', `${contextLabel}:`, error?.message || error)
       }
     }
-    this.endSingleIdSession().catch(handleEndSessionError)
+    return this.endSingleIdSession().catch(handleEndSessionError)
   }
 
   /** Hủy giao dịch đang chờ khi rời callback; thu hồi cookie backend và vô hiệu scope SDK. */
@@ -459,7 +465,6 @@ export class AuthService {
       if (session.uuid !== data.user_uuid)
         throw new Error('Danh tính phiên SDK không khớp tài khoản Wazo được liên kết.')
       localStorage.setItem(SESSION_STORAGE_KEYS.host, data.host)
-      localStorage.setItem(SESSION_STORAGE_KEYS.authMethod, 'singleid')
       return await this.completeAuthenticatedSession(session, data.username, context)
     } catch (error) {
       if (captureSessionContext().epoch === context.epoch) this.logout({ preserveSingleId: true })
@@ -511,14 +516,12 @@ export class AuthService {
 
         if (this.session) {
           this._syncSessionIdentityFromSession(this.session)
-          if (localStorage.getItem(SESSION_STORAGE_KEYS.authMethod) === 'singleid') {
-            try {
-              await this.getSingleIdProfile(this.session.uuid)
-            } catch {
-              /* Phiên Wazo độc lập vẫn được SDK xác minh dù backend Single ID tạm không phản hồi. */
-            }
-            assertSessionContext(restoreContext)
+          try {
+            await this.getSingleIdProfile(this.session.uuid)
+          } catch {
+            /* Phiên Wazo độc lập vẫn được SDK xác minh dù backend Single ID tạm không phản hồi. */
           }
+          assertSessionContext(restoreContext)
           await this.synchronizeUserProfile(this.session, this.getCurrentDisplayName())
           this.historyService.reload()
           logger.success('AUTH', 'Đã khôi phục phiên đăng nhập Wazo từ Token thành công!')
@@ -536,8 +539,13 @@ export class AuthService {
       }
     }
     // Không giữ token bị từ chối làm bằng chứng đăng nhập. Phản hồi phiên cũ không được logout
-    // phiên mới.
-    if (captureSessionContext().epoch === restoreContext.epoch) this.logout()
+    // phiên mới. Chờ POST /api/auth/logout hoàn tất trước khi App chuyển hướng tới /api/auth/login.
+    if (captureSessionContext().epoch === restoreContext.epoch) {
+      const cleanup = this.logout()
+      // Nếu validateToken vẫn đang bị treo trong SDK gate, chỉ chờ thu hồi cookie Single ID để
+      // không khóa vô hạn luồng khôi phục phiên.
+      await (this.sdkAuthentication.isAuthenticationPending ? this.singleIdLogoutPromise : cleanup)
+    }
     return false
   }
 
@@ -586,9 +594,17 @@ export class AuthService {
 
   /** Kết thúc phiên, ngắt kết nối và yêu cầu các dịch vụ dọn state. */
   logout({ revoked = false, preserveSingleId = false } = {}) {
-    if (!preserveSingleId && localStorage.getItem(SESSION_STORAGE_KEYS.authMethod) === 'singleid') {
-      this._endSingleIdSessionInBackground('Không thu hồi được phiên Single ID khi đăng xuất')
-    }
+    // Kiểm tra sự tồn tại phiên Single ID trước khi xóa localStorage để giữ đúng cờ thu hồi cookie.
+    const shouldEndSingleId =
+      !preserveSingleId &&
+      Boolean(
+        this.singleIdCsrf ||
+        this.singleIdProfile ||
+        localStorage.getItem(SESSION_STORAGE_KEYS.loggedIn) === 'true',
+      )
+    this.singleIdLogoutPromise = shouldEndSingleId
+      ? this._endSingleIdSessionInBackground('Không thu hồi được phiên Single ID khi đăng xuất')
+      : Promise.resolve()
     // Snapshot chỉ dùng để kết thúc tài nguyên cũ, không tái công bố trạng thái đã đăng xuất.
     const group = this.callService.groupCallService.state
     const cleanupSnapshot =
@@ -652,11 +668,14 @@ export class AuthService {
     callState.isRegistered = false
     callState.activeCall = null
     callState.incomingCall = null
-    callState.callNotice = null
     this.contactService.reset()
     this.historyService.reset()
     logger.info('AUTH', 'Đã xóa toàn bộ token và phiên làm việc cục bộ.')
-    return this.sdkCleanupPromise
+    /** Trả về trạng thái hoàn tất sau khi cả cleanup SDK lẫn thu hồi cookie Single ID đều xong. */
+    const finishLogoutCleanup = () => undefined
+    return Promise.all([this.sdkCleanupPromise, this.singleIdLogoutPromise]).then(
+      finishLogoutCleanup,
+    )
   }
 
   /** Kiểm tra sự tồn tại token; không đồng nghĩa SIP đã đăng ký thành công. */
@@ -1016,7 +1035,7 @@ export class AuthService {
       return false
     }
 
-    const clientId = this.clientId || 'web_client'
+    const clientId = this.clientId || this.getOrCreateBrowserClientId()
     const host = this.getHostUrl()
 
     this.isRefreshingToken = true

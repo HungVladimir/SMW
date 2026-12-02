@@ -47,14 +47,3 @@ export function mapUserProfile(session, confdUser = {}, username = '') {
       '',
   }
 }
-
-/** Đổi lỗi xác thực thành thông báo dễ hiểu; không phát lộ token hoặc nội dung request. */
-export function getAuthenticationErrorMessage(error) {
-  if (error.status === 401 || /401|unauthorized|credentials/i.test(error.message || ''))
-    return 'Tên đăng nhập hoặc mật khẩu không chính xác.'
-  if (/timeout|hết thời gian/i.test(error.message || ''))
-    return 'Không thể kết nối đến tổng đài trong thời gian chờ.'
-  if (error.name === 'TypeError' || /network|failed to fetch/i.test(error.message || ''))
-    return 'Không kết nối được tổng đài. Vui lòng kiểm tra mạng và chứng chỉ.'
-  return error.message || 'Đăng nhập không thành công. Vui lòng thử lại.'
-}

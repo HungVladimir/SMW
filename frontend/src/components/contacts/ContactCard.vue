@@ -122,7 +122,6 @@ const props = defineProps({
   contact: { type: Object, required: true },
   groupSelectionMode: Boolean,
   readonlyMode: Boolean,
-  adminMode: Boolean,
   selected: Boolean,
   isSelf: Boolean,
   canInvite: Boolean,
@@ -132,9 +131,9 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
 
 const onlineStates = new Set(['online', 'busy', 'ringing', 'dnd', 'away'])
 
-/** Bật chế độ tra cứu chỉ đọc khi dùng trong màn hình quản trị hoặc thẻ readonly. */
+/** Bật chế độ tra cứu chỉ đọc khi thẻ được hiển thị trong màn hình quản trị. */
 const isReadonly = computed(function getReadonlyState() {
-  return Boolean(props.readonlyMode || props.adminMode)
+  return Boolean(props.readonlyMode)
 })
 
 /** Chuẩn hóa lớp màu cho nhãn trạng thái khi thẻ hiển thị ở chế độ tra cứu chỉ đọc. */

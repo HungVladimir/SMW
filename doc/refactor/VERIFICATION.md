@@ -1,5 +1,24 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng đợt dọn mã và sửa lỗi — 02/12/2026
+
+Các lệnh dưới đây được chạy sau lượt sửa mã nguồn cuối cùng (môi trường Windows, dữ liệu SDK/Wazo/IdP/PostgreSQL được kiểm soát tại ranh giới test):
+
+| Lệnh kiểm tra | Kết quả quan sát được |
+| --- | --- |
+| `npm --prefix frontend run check` | Đạt (exit 0) — gồm toàn bộ 4 bước bên dưới |
+| ↳ `eslint src` | Đạt (exit 0), 0 lỗi / 0 cảnh báo |
+| ↳ `node scripts/check-architecture.mjs` | Đạt (exit 0): `51 module Web`; không import thiếu, cycle, HTTP trong SFC, field `callState` lạ hay dấu vết pin/read cũ |
+| ↳ `vitest run` | Đạt (exit 0): `29` file test, `241/241` test đạt (bao gồm `calls-layout.test.js` 8/8 và `history-enrichment.test.js`) |
+| ↳ `vite build` | Đạt (exit 0): `360 modules transformed` → đầu ra `frontend/dist` |
+| `npm --prefix frontend run format:check` | Đạt (exit 0): `All matched files use Prettier code style!` |
+| `node frontend/tests/group-ui-preview/build.mjs` | Đạt (exit 0): `58 modules transformed` → `.refactor-tmp/group-ui/generated` |
+| `backend/.venv/Scripts/python.exe -m unittest discover -s backend/tests -p "test_*.py" -v` | Đạt (exit 0): `Ran 127 tests in 6.049s - OK` |
+| `backend/.venv/Scripts/python.exe -m pip check` | Đạt (exit 0): `No broken requirements found.` |
+| `git diff --check` | Đạt (exit 0), không lỗi khoảng trắng/CRLF |
+
+Phạm vi đã chứng minh gồm: gỡ `idp-logout` (giữ `POST /api/auth/logout`), `X-CSRF-Token` non-ASCII trả `403`, đồng bộ `smartcall:register:` & `allow_reset=False` trên `GET /api/register/check-email`, `_release_lock_best_effort()`, `DISTINCT ON` + `_AsyncpgPoolLifecycle` trên PostgreSQL, gia cố cache & thu hồi token ngay trong `backend/directory.py` + truyền `allowed_email_domains` từ `backend/main.py`, làm giàu `(!email || !dept)` ở `ContactService`/`CallsView`, lịch sử 1 tháng + trạng thái lỗi + guard spinner + `app-toast`, DND chỉ hiển thị bận, `smartcall_client_id` dùng chung tab & chờ `logout()`, `rejectBusyIncomingCall`, `IncomingCallModal` dọn timer/chuông, gỡ `EventHub`/`main.css`/`callNotice`/`groupTitle`/`UiIcon` thừa và sửa `@keyframes`. Chưa thử trực tiếp trên IdP, Wazo hoặc PostgreSQL thật của môi trường triển khai.
+
 26/11/2026. Tìm danh bạ chung cho Web và App. Lint, kiểm tra kiến trúc 55 module và build đạt. Vitest đạt 191 ca, 35 ca bỏ qua. Unittest backend đạt 55 ca, một ca bỏ qua. Ca kiểm tra dùng dữ liệu Wazo mô phỏng, gồm bỏ source, nguồn không được cấp quyền, máy lẻ khớp chính xác, mã có số 0 đầu, lọc bộ phận và truy vấn nhiều trang. Chưa thử với Wazo thật. Vite còn cảnh báo kích thước bundle.
 
 

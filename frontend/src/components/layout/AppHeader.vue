@@ -49,7 +49,7 @@
 
 <script setup>
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
-import { ref, computed } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { authService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
@@ -60,6 +60,9 @@ const router = useRouter()
 defineEmits(['open-settings'])
 
 const presenceState = ref('available')
+let confirmedPresence = presenceState.value
+let presenceRequestVersion = 0
+let isHeaderUnmounted = false
 
 /** Trích tên hiển thị của tài khoản đang đăng nhập từ userSessionState (SSOT) hoặc AuthService. */
 function resolveUserName() {
@@ -110,12 +113,45 @@ const goHome = () => {
   router.push('/calls')
 }
 
-/** Gửi lựa chọn trạng thái hiện diện qua AuthService và cập nhật trạng thái hiển thị liên quan. */
+/** Đánh dấu Header đã unmount để phản hồi cập nhật presence đến muộn không sửa state hoặc bật toast. */
+function markHeaderUnmounted() {
+  isHeaderUnmounted = true
+}
+
+onUnmounted(markHeaderUnmounted)
+
+/** Gửi lựa chọn trạng thái hiện diện qua AuthService; chỉ báo thành công khi server xác nhận và hoàn tác khi lỗi. */
 const updatePresence = async () => {
-  await authService.updatePresence(presenceState.value)
+  const requestedPresence = presenceState.value
+  const previousPresence = confirmedPresence
+  const requestVersion = ++presenceRequestVersion
+  let succeeded = false
+  try {
+    succeeded = Boolean(await authService.updatePresence(requestedPresence))
+  } catch {
+    succeeded = false
+  }
+  // Không cập nhật UI hoặc hiển thị toast từ phản hồi đến muộn sau khi unmount hoặc đã đổi lựa chọn mới hơn.
+  if (isHeaderUnmounted || requestVersion !== presenceRequestVersion) return
+  if (succeeded) {
+    confirmedPresence = requestedPresence
+    window.dispatchEvent(
+      new CustomEvent('app-toast', {
+        detail: {
+          type: 'success',
+          message: `Đã cập nhật trạng thái: ${requestedPresence.toUpperCase()}`,
+        },
+      }),
+    )
+    return
+  }
+  presenceState.value = previousPresence
   window.dispatchEvent(
     new CustomEvent('app-toast', {
-      detail: { message: `Đã cập nhật trạng thái: ${presenceState.value.toUpperCase()}` },
+      detail: {
+        type: 'error',
+        message: 'Không thể cập nhật trạng thái hiện diện. Vui lòng thử lại.',
+      },
     }),
   )
 }
@@ -158,10 +194,6 @@ const updatePresence = async () => {
   border-radius: 6px;
   object-fit: contain;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-}
-
-.brand-logo svg {
-  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.3));
 }
 
 .sip-status-badge {
@@ -240,11 +272,6 @@ const updatePresence = async () => {
   font-size: 0.88rem;
   font-weight: 600;
   color: #e2e8f0;
-}
-
-.user-ext {
-  font-size: 0.75rem;
-  color: #94a3b8;
 }
 
 .status-select {

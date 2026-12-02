@@ -216,10 +216,7 @@ const onAcceptIncomingCall = async (callData) => {
     path: '/calls',
     query: {
       number: ext,
-      name: callData?.name || '',
-      dept: callData?.dept || '',
       active: 'true',
-      direction: 'inbound',
     },
   })
 }
@@ -437,7 +434,6 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  animation: modal-pop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .kicked-modal-icon {

@@ -164,6 +164,8 @@ def search_page(rows, term, department, presence, states, offset, limit, owner):
             selected.append((rank, name, str(row.get("uuid") or ""), row))
     selected.sort(key=directory_order)
     total = len(selected)
+    limit = max(1, int(limit))
+    offset = max(0, int(offset))
     offset = min(offset, max(0, (total - 1) // limit) * limit)
     return {"items": [public_contact(item[3]) for item in selected[offset:offset + limit]],
             "total": total, "offset": offset}
@@ -173,11 +175,37 @@ def directory_order(item):
     return item[:3]
 
 
+# Chuẩn hóa danh sách hậu tố @domain hợp lệ từ chuỗi cấu hình allowed_email_domains.
+def _allowed_email_suffixes(allowed_email_domains) -> tuple[str, ...]:
+    raw = str(allowed_email_domains or "")
+    suffixes = []
+    for item in raw.split(","):
+        domain = normalize(item).lstrip("@")
+        if domain:
+            suffixes.append(f"@{domain}")
+    return tuple(dict.fromkeys(suffixes))
+
+
+# Kiểm tra email danh bạ có khớp từ khóa; chỉ tách hậu tố khi bản ghi thiếu @domain và khớp allowlist.
+def _email_matches_term(email_value: str, term: str, allowed_suffixes: tuple[str, ...]) -> bool:
+    if term in email_value:
+        return True
+    if "@" not in email_value:
+        for suffix in allowed_suffixes:
+            if term.endswith(suffix):
+                local_part = term[: -len(suffix)]
+                return bool(local_part) and local_part in email_value
+    return False
+
+
 # Trả danh sách cho một truy vấn có phạm vi, không cho tải toàn bộ nguồn từ giao diện tìm kiếm.
-def search_contacts(rows, field, term, department, owner):
+def search_contacts(rows, field, term, department, owner, *, allowed_email_domains=None):
     term = normalize(term)
+    allowed_suffixes = _allowed_email_suffixes(allowed_email_domains) if allowed_email_domains is not None else ()
     if field == "email":
-        term = term.removesuffix("@samsung.com")
+        # Chặn tìm kiếm chỉ có @domain (không có phần tên) để tránh trả hàng loạt liên hệ cùng tên miền.
+        if term.startswith("@"):
+            return {"items": [], "limited": False}
     if field != "department" and not term:
         return {"items": [], "limited": False}
     if field == "department" and department == "__unassigned__":
@@ -186,8 +214,10 @@ def search_contacts(rows, field, term, department, owner):
         rows = [row for row in rows if normalize(department_name(row)) == normalize(department)]
     elif field == "extension":
         rows = [row for row in rows if normalize(row.get("number")) == term]
+    elif field == "email" and term:
+        rows = [row for row in rows if _email_matches_term(search_field(row, "email"), term, allowed_suffixes)]
     elif term:
-        key = {"employee_id": "employee_id", "email": "email", "name": "name"}[field]
+        key = {"employee_id": "employee_id", "name": "name"}[field]
         rows = [row for row in rows if term in search_field(row, key)]
     limit = max(1, len(rows)) if field == "department" else DIRECTORY_SEARCH_LIMIT
     result = search_page(rows, "", "", "", {}, 0, limit, owner)
@@ -258,54 +288,77 @@ def _merge_favorite_member(target, member) -> None:
 
 
 class Directory:
-    # Mỗi snapshot thuộc token đã xác thực và source, kể cả dữ liệu làm giàu.
+    # Tách riêng cache snapshot theo từng token Dird với snapshot toàn tenant (PostgreSQL/Admin Confd) để không đẩy nhầm khỏi LRU.
     def __init__(self, wazo, db=None):
         self.wazo = wazo
         self.db = db
         self.samples = OrderedDict()
+        self.tenant_samples = OrderedDict()
         self.presence = OrderedDict()
+        self.user_refresh_after = OrderedDict()
         self.refresh_after = OrderedDict()
-        self.identities = {}
         self.locks = [asyncio.Lock() for _ in range(8)]
 
-    # Giới hạn bộ nhớ theo worker và tránh giữ lock riêng cho từng token đã hết phiên.
+    # Giới hạn bộ nhớ theo worker và ưu tiên giữ cache presence quản trị khi dùng chung bảng presence.
     def remember(self, cache, scope, value):
         cache[scope] = value
         cache.move_to_end(scope)
         if len(cache) > SNAPSHOT_LIMIT:
+            if cache is self.presence:
+                for oldest_scope in list(cache.keys()):
+                    if not (isinstance(oldest_scope, tuple) and oldest_scope and oldest_scope[0] == "admin-presence"):
+                        cache.pop(oldest_scope, None)
+                        return
             cache.popitem(last=False)
+
+    # Xóa cache per-user theo token key (hoặc đúng cặp key/source) khi mất quyền hoặc thu hồi phiên.
+    def _clear_user_cache(self, key, resolved_uuid=None) -> None:
+        if resolved_uuid is not None:
+            scope = (key, resolved_uuid)
+            self.samples.pop(scope, None)
+            self.presence.pop(scope, None)
+            self.user_refresh_after.pop(scope, None)
+            return
+        for cache in (self.samples, self.presence, self.user_refresh_after):
+            for scope_item in list(cache.keys()):
+                if isinstance(scope_item, tuple) and scope_item and scope_item[0] == key:
+                    cache.pop(scope_item, None)
 
     # Gom các lượt dựng lại của cùng phạm vi và giới hạn số lượt đồng thời vào Wazo.
     def lock_for(self, scope):
         return self.locks[hash(scope) % len(self.locks)]
 
-    # Xác minh token bằng Auth của cùng Wazo host. Không nhận tenant hoặc actor từ trình duyệt.
+    # Xác minh trực tiếp token bằng Wazo Auth trên từng request (không giữ TTL 15s để chặn ngay token bị thu hồi/hết hạn).
     async def actor(self, token, *, fresh=False):
+        del fresh  # Giữ tham số tương thích chữ ký cũ; luôn xác minh trực tiếp với Wazo Auth.
         try:
             token = str(UUID(token or ""))
         except ValueError:
             raise HTTPException(401, "Cần token Wazo hợp lệ.") from None
         key = hashlib.sha256(token.encode()).hexdigest()
-        # Confd có thể từ chối quyền riêng hoặc token vừa hết hạn, nên lần kiểm tra đó phải hỏi Auth thật.
-        if fresh:
-            self.identities.pop(key, None)
-        cached = self.identities.get(key)
-        if cached and cached[0] > monotonic():
-            return cached[1], token, key
-        if len(self.identities) >= 4096:
-            self.identities.clear()
-        result = await self.wazo.client.get(
-            self.wazo.settings.wazo_url + "/api/auth/0.1/token/" + token,
-            headers={"X-Auth-Token": token},
-        )
+        try:
+            result = await self.wazo.client.get(
+                self.wazo.settings.wazo_url + "/api/auth/0.1/token/" + token,
+                headers={"X-Auth-Token": token},
+            )
+        except httpx.RequestError:
+            raise HTTPException(502, "Chưa kết nối được Wazo Auth.") from None
         if not result.is_success:
             raise HTTPException(401 if result.status_code in (401, 403, 404) else 502, "Không xác minh được phiên Wazo.")
-        data = result.json().get("data", {})
+        try:
+            payload = result.json()
+        except ValueError:
+            raise HTTPException(502, "Wazo Auth trả dữ liệu không hợp lệ.") from None
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+            raise HTTPException(502, "Wazo Auth trả dữ liệu không hợp lệ.")
+        data = payload["data"]
         meta = data.get("metadata") or {}
+        if not isinstance(meta, dict):
+            meta = {}
         user = meta.get("pbx_user_uuid")
+        # Đối chiếu tenant ngay tại backend để không chấp nhận token từ tenant khác trên cùng host Wazo.
         if not user or (meta.get("tenant_uuid") or data.get("tenant_uuid")) != self.wazo.settings.wazo_tenant_uuid:
             raise HTTPException(403, "Tài khoản không thuộc tenant Wazo được cấu hình.")
-        self.identities[key] = (monotonic() + 15, user)
         return user, token, key
 
     # Gọi API bằng token người dùng và nêu rõ bước lỗi mà không trả URL, token hay payload upstream.
@@ -337,11 +390,14 @@ class Directory:
             return favorites
         try:
             scope_key = key or hashlib.sha256(token.encode()).hexdigest()
+            # Chỉ xác minh nguồn một lần cho cả lượt làm giàu Yêu thích thay vì lặp lại authorize_source theo từng lô.
+            authorized = await self.authorize_source(None, token, scope_key)
+            resolved_uuid, resolved_name, _, _ = authorized
             member_by_uuid = {}
             uuids = list(dict.fromkeys(str(item["uuid"]) for item in missing if _is_valid_uuid(item.get("uuid"))))
             for offset in range(0, len(uuids), 100):
                 batch = uuids[offset:offset + 100]
-                resolved = await self.members(None, token, scope_key, batch, [])
+                resolved = await self._members_with_authorized(authorized, token, scope_key, batch, [])
                 for member in resolved.get("items") or []:
                     if member.get("uuid"):
                         member_by_uuid[member["uuid"]] = member
@@ -355,7 +411,6 @@ class Directory:
                 if not _is_valid_uuid(item.get("uuid")) and item.get("id") and item.get("source")
             ]
             if unresolved_entries:
-                resolved_uuid, resolved_name, _, _ = await self.authorize_source(None, token, scope_key)
                 entry_ids = list(
                     dict.fromkeys(
                         str(item["id"])
@@ -366,7 +421,7 @@ class Directory:
                 member_by_entry = {}
                 for offset in range(0, len(entry_ids), 100):
                     batch = entry_ids[offset:offset + 100]
-                    resolved = await self.members(resolved_uuid, token, scope_key, [], batch)
+                    resolved = await self._members_with_authorized(authorized, token, scope_key, [], batch)
                     for member in resolved.get("items") or []:
                         entry_key = str(member.get("id") or "")
                         if entry_key:
@@ -438,7 +493,7 @@ class Directory:
 
     # Đọc lại profile và xác minh quyền đọc nguồn trên từng lượt trước khi dùng PostgreSQL hoặc cache.
     async def authorize_source(self, source, token, key):
-        scope = (key, source)
+        resolved_uuid = source
         try:
             sources = await self.read(
                 "/api/dird/0.1/directories/default/sources",
@@ -448,12 +503,10 @@ class Directory:
             )
             resolved_uuid, resolved_name, is_internal = self._resolve_source(sources, source)
             path = f"/api/dird/0.1/backends/wazo/sources/{resolved_uuid}/contacts"
-            scope = (key, resolved_uuid)
             # Profile có source vẫn cần quyền thực đọc endpoint danh bạ.
             await self.read(path, token, operation="Wazo Dird (liên hệ)", limit=1, offset=0)
         except HTTPException:
-            self.samples.pop(scope, None)
-            self.presence.pop(scope, None)
+            self._clear_user_cache(key, resolved_uuid)
             raise
         return resolved_uuid, resolved_name, is_internal, path
 
@@ -472,12 +525,14 @@ class Directory:
     async def _load_postgres_snapshot(self, tenant_uuid, resolved_uuid, resolved_name, refresh=False):
         scope = ("postgres", tenant_uuid, resolved_uuid, resolved_name)
         async with self.lock_for(scope):
-            cached = self.samples.get(scope)
+            cached = self.tenant_samples.get(scope)
             now = monotonic()
             valid = cached and now - cached.loaded_at < SNAPSHOT_TTL
             if valid and not refresh:
+                self.tenant_samples.move_to_end(scope)
                 return cached, "cached"
             if refresh and valid and now < self.refresh_after.get(scope, 0):
+                self.tenant_samples.move_to_end(scope)
                 return cached, "cooldown"
             if self.db is None:
                 raise DirectoryDatabaseUnavailable("Chưa cấu hình kết nối cơ sở dữ liệu danh bạ Wazo.")
@@ -487,7 +542,7 @@ class Directory:
                 row["directory_source_uuid"] = resolved_uuid
             await self._attach_employee_ids(rows, tenant_uuid)
             snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", resolved_uuid)
-            self.remember(self.samples, scope, snapshot)
+            self.remember(self.tenant_samples, scope, snapshot)
             if refresh:
                 self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
             return snapshot, "updated"
@@ -500,11 +555,13 @@ class Directory:
             now = monotonic()
             valid = cached and now - cached.loaded_at < SNAPSHOT_TTL
             if valid and not refresh:
+                self.samples.move_to_end(scope)
                 return cached, "cached"
-            if refresh and valid and now < self.refresh_after.get(scope, 0):
+            if refresh and valid and now < self.user_refresh_after.get(scope, 0):
+                self.samples.move_to_end(scope)
                 return cached, "cooldown"
             if refresh:
-                self.remember(self.refresh_after, scope, now + MANUAL_REFRESH_INTERVAL)
+                self.remember(self.user_refresh_after, scope, now + MANUAL_REFRESH_INTERVAL)
             try:
                 rows = await self.load_rows(path, token)
                 for row in rows:
@@ -513,15 +570,14 @@ class Directory:
                 notice = await self.describe(token, rows)
             except HTTPException as error:
                 if error.status_code in (401, 403):
-                    self.samples.pop(scope, None)
-                    self.presence.pop(scope, None)
+                    self._clear_user_cache(key, source)
                 elif valid:
                     return cached, "failed"
                 raise
             snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), notice, source)
             self.remember(self.samples, scope, snapshot)
             if refresh:
-                self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
+                self.remember(self.user_refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
             return snapshot, "updated"
 
     # Xác minh quyền nguồn trước khi đọc snapshot; lọc presence tiếp tục dùng tập liên hệ Dird.
@@ -553,12 +609,14 @@ class Directory:
         self.wazo._ensure_admin_configured()
         scope = ("admin", tenant_uuid)
         async with self.lock_for(scope):
-            cached = self.samples.get(scope)
+            cached = self.tenant_samples.get(scope)
             now = monotonic()
             valid = cached and now - cached.loaded_at < SNAPSHOT_TTL
             if valid and not refresh:
+                self.tenant_samples.move_to_end(scope)
                 return cached, "cached"
             if refresh and valid and now < self.refresh_after.get(scope, 0):
+                self.tenant_samples.move_to_end(scope)
                 return cached, "cooldown"
             if refresh:
                 self.remember(self.refresh_after, scope, now + MANUAL_REFRESH_INTERVAL)
@@ -633,7 +691,7 @@ class Directory:
                 raise
             await self._attach_employee_ids(rows, tenant_uuid)
             snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", "confd")
-            self.remember(self.samples, scope, snapshot)
+            self.remember(self.tenant_samples, scope, snapshot)
             if refresh:
                 self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
             return snapshot, "updated"
@@ -702,7 +760,12 @@ class Directory:
 
     # Phân giải danh sách thành viên theo UUID và/hoặc entry_ids; gộp kết quả và giữ id/source Dird khi trùng UUID.
     async def members(self, source, token, key, ids, entry_ids):
-        resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(source, token, key)
+        authorized = await self.authorize_source(source, token, key)
+        return await self._members_with_authorized(authorized, token, key, ids, entry_ids)
+
+    # Phân giải thành viên bằng thông tin nguồn đã xác minh quyền để dùng chung giữa /members và làm giàu Yêu thích.
+    async def _members_with_authorized(self, authorized, token, key, ids, entry_ids):
+        resolved_uuid, resolved_name, is_internal, path = authorized
         requested_ids = list(dict.fromkeys(str(user) for user in (ids or ()) if str(user)))
         requested_set = set(requested_ids)
         entries = {entry for entry in (entry_ids or ()) if isinstance(entry, str) and 0 < len(entry) <= 160}
@@ -835,22 +898,27 @@ class Directory:
         async with self.lock_for(scope):
             cached = self.presence.get(scope)
             if cached and cached[0] > monotonic() and cached[1] is snapshot:
+                self.presence.move_to_end(scope)
                 return cached[2]
             ids = [row["uuid"] for row in snapshot.rows]
             states = {}
-            for batch in uuid_batches(ids, "user_uuid"):
-                data = await self.read(path, token, operation="Wazo Chatd (trạng thái)", user_uuid=",".join(batch))
-                items = data.get("items")
-                if isinstance(items, dict):
-                    items = [dict(record, uuid=uuid) for uuid, record in items.items()
-                             if isinstance(record, dict)]
-                if not isinstance(items, list):
-                    raise HTTPException(502, "Nguồn presence không trả trạng thái hợp lệ.")
-                for record in items:
-                    if not isinstance(record, dict):
-                        continue
-                    uuid = record.get("uuid") or record.get("user_uuid")
-                    if uuid in batch:
-                        states[uuid] = presence_state(record)
+            try:
+                for batch in uuid_batches(ids, "user_uuid"):
+                    data = await self.read(path, token, operation="Wazo Chatd (trạng thái)", user_uuid=",".join(batch))
+                    items = data.get("items")
+                    if isinstance(items, dict):
+                        items = [dict(record, uuid=uuid) for uuid, record in items.items()
+                                 if isinstance(record, dict)]
+                    if not isinstance(items, list):
+                        raise HTTPException(502, "Nguồn presence không trả trạng thái hợp lệ.")
+                    for record in items:
+                        if not isinstance(record, dict):
+                            continue
+                        uuid = record.get("uuid") or record.get("user_uuid")
+                        if uuid in batch:
+                            states[uuid] = presence_state(record)
+            except HTTPException:
+                self.presence.pop(scope, None)
+                raise
             self.remember(self.presence, scope, (monotonic() + PRESENCE_TTL, snapshot, states))
             return states

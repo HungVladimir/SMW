@@ -1,7 +1,6 @@
 """Quản lý pool PostgreSQL đọc-ghi và schema nghiệp vụ SmartCall qua asyncpg."""
 import asyncio
 from contextlib import asynccontextmanager
-import inspect
 import json
 import logging
 import re
@@ -9,28 +8,16 @@ import re
 import asyncpg
 
 from wazo_directory_db import (
-    DirectoryDatabaseUnavailable,
+    _DB_ERRORS,
+    _RESET_POOL_ERRORS,
+    _AsyncpgPoolLifecycle,
     _accepts_timeout_kwarg,
-    _build_pg_ssl,
     _clean_text,
 )
 
 logger = logging.getLogger(__name__)
 
 _SCHEMA_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-
-_DB_ERRORS = (
-    asyncpg.PostgresError,
-    asyncpg.InterfaceError,
-    asyncpg.InternalClientError,
-    OSError,
-    TimeoutError,
-)
-_RESET_POOL_ERRORS = (
-    asyncpg.InterfaceError,
-    asyncpg.PostgresConnectionError,
-    OSError,
-)
 
 
 class StorageDatabaseUnavailable(Exception):
@@ -198,21 +185,6 @@ class _QueryExecutor:
         rows = await self.fetch(query, *args)
         return rows[0] if rows else None
 
-    # Trả về giá trị cột đầu tiên của dòng đầu tiên hoặc None.
-    async def fetchval(self, query: str, *args):
-        fetchval_fn = getattr(self._target, "fetchval", None)
-        if callable(fetchval_fn):
-            return await _invoke_with_timeout(fetchval_fn, query, *args, timeout=self._timeout)
-        row = await self.fetchrow(query, *args)
-        if row is None:
-            return None
-        if isinstance(row, dict):
-            return next(iter(row.values()), None)
-        try:
-            return row[0]
-        except (IndexError, KeyError, TypeError):
-            return None
-
     # Thực thi câu INSERT/UPDATE/DELETE/DDL và trả command tag của PostgreSQL.
     async def execute(self, query: str, *args) -> str:
         return await _invoke_with_timeout(self._target.execute, query, *args, timeout=self._timeout)
@@ -230,20 +202,26 @@ class _QueryExecutor:
             await self.execute(query, *params)
 
 
-class PostgresAppDB:
+class PostgresAppDB(_AsyncpgPoolLifecycle):
     """Quản lý pool asyncpg đọc-ghi trên schema riêng của SmartCall và đảm bảo bảng tồn tại."""
+
+    _pool_error_cls = StorageDatabaseUnavailable
+    _pool_logger = logger
+    _pool_target_label = "SmartCall"
+    _pool_read_only = False
+    _pool_unavailable_message = "Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL."
 
     # Khởi tạo cấu hình schema, khóa đồng bộ pool/schema và tùy chọn pool_factory cho kiểm thử.
     def __init__(self, settings, *, pool_factory=None):
-        self.settings = settings
+        super().__init__(settings, pool_factory=pool_factory or asyncpg.create_pool)
         self.schema = validate_pg_schema(getattr(settings, "pg_schema", "smartcall"))
         self._schema_statements = _build_schema_statements(self.schema)
-        self._pool_factory = pool_factory or asyncpg.create_pool
-        self._pool = None
-        self._lock = asyncio.Lock()
         self._schema_lock = asyncio.Lock()
         self._schema_ready = False
-        self._last_error = ""
+
+    # Đặt lại cờ sẵn sàng schema khi pool đóng hoặc bị reset để lần nối lại tạo/kiểm tra lại bảng.
+    def _on_pool_cleared(self) -> None:
+        self._schema_ready = False
 
     # Mở pool và khởi tạo schema khi backend lên; ghi cảnh báo an toàn nếu DB tạm chưa kết nối được.
     async def start(self) -> None:
@@ -256,142 +234,16 @@ class PostgresAppDB:
                 reason,
             )
 
-    # Đóng pool và đặt lại cờ schema để lần dùng sau khởi tạo lại sạch sẽ.
-    async def close(self) -> None:
-        pool_to_close = None
-        async with self._lock:
-            self._schema_ready = False
-            if self._pool is not None:
-                pool_to_close = self._pool
-                self._pool = None
-        if pool_to_close is not None:
-            await self._close_pool_instance(pool_to_close)
-
     # Trả thông tin chẩn đoán kết nối hiện tại mà tuyệt đối không lộ mật khẩu DB.
     def pool_status(self) -> dict:
-        pool = self._pool
-        host = _clean_text(getattr(self.settings, "wazo_pg_host", ""))
-        user = _clean_text(getattr(self.settings, "wazo_pg_user", ""))
-        database = _clean_text(getattr(self.settings, "wazo_pg_db", ""))
-        status = {
-            "schema": self.schema,
-            "configured": bool(host and user and database),
-            "connected": pool is not None,
-            "schema_ready": self._schema_ready,
-            "host": host,
-            "port": int(getattr(self.settings, "wazo_pg_port", 5432)),
-            "database": database,
-            "sslmode": _clean_text(getattr(self.settings, "wazo_pg_sslmode", "prefer")) or "prefer",
-            "pool_min": int(getattr(self.settings, "wazo_pg_pool_min", 1)),
-            "pool_max": int(getattr(self.settings, "wazo_pg_pool_max", 5)),
-            "timeout_seconds": float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0)),
-            "last_error": self._last_error,
-        }
-        if pool is not None:
-            get_size = getattr(pool, "get_size", None)
-            get_idle = getattr(pool, "get_idle_size", None)
-            if callable(get_size):
-                status["pool_size"] = get_size()
-            if callable(get_idle):
-                status["idle_size"] = get_idle()
-        return status
-
-    # Tạo pool lười khi chưa có kết nối, luôn đảm bảo quyền ghi trên schema và giới hạn statement_timeout.
-    async def _acquire_pool(self):
-        if self._pool is not None:
-            return self._pool
-        async with self._lock:
-            if self._pool is not None:
-                return self._pool
-            kwargs = self._build_pool_kwargs()
-            timeout = float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
-            budget = timeout if kwargs["min_size"] <= 1 else timeout * 2
-            try:
-                pool = await asyncio.wait_for(self._pool_factory(**kwargs), timeout=budget)
-            except (*_DB_ERRORS, ValueError) as error:
-                self._last_error = type(error).__name__
-                logger.warning("Không khởi tạo được pool PostgreSQL SmartCall (%s).", self._last_error)
-                raise StorageDatabaseUnavailable("Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL.") from None
-            if pool is None:
-                self._last_error = "EmptyPool"
-                raise StorageDatabaseUnavailable("Không khởi tạo được pool PostgreSQL SmartCall.")
-            self._pool = pool
-            self._last_error = ""
-            return pool
-
-    # Kiểm tra các tham số kết nối bắt buộc trước khi gọi factory tạo pool.
-    def _build_pg_kwargs_values(self) -> tuple[str, int, str, str]:
-        host = _clean_text(getattr(self.settings, "wazo_pg_host", ""))
-        user = _clean_text(getattr(self.settings, "wazo_pg_user", ""))
-        database = _clean_text(getattr(self.settings, "wazo_pg_db", ""))
-        port = int(getattr(self.settings, "wazo_pg_port", 5432))
-        if not host or not user or not database:
-            self._last_error = "ConfigurationMissing"
-            raise StorageDatabaseUnavailable("Chưa cấu hình đầy đủ thông số kết nối PostgreSQL SmartCall.")
-        return host, port, database, user
-
-    # Gom tham số asyncpg đọc-ghi (không bật default_transaction_read_only như pool danh bạ).
-    def _build_pool_kwargs(self) -> dict:
-        host, port, database, user = self._build_pg_kwargs_values()
-        min_size = int(getattr(self.settings, "wazo_pg_pool_min", 1))
-        max_size = int(getattr(self.settings, "wazo_pg_pool_max", 5))
-        if max_size < 1 or min_size < 0 or min_size > max_size:
-            self._last_error = "InvalidPoolBounds"
-            raise StorageDatabaseUnavailable("Kích thước pool PostgreSQL không hợp lệ.")
-        timeout = float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
-        try:
-            ssl_option = _build_pg_ssl(
-                getattr(self.settings, "wazo_pg_sslmode", "prefer"),
-                getattr(self.settings, "tls_ca_file", ""),
-            )
-        except (DirectoryDatabaseUnavailable, OSError) as error:
-            self._last_error = type(error).__name__
-            logger.warning("Không nạp được cấu hình TLS cho PostgreSQL SmartCall (%s).", self._last_error)
-            raise StorageDatabaseUnavailable("Cấu hình TLS cho PostgreSQL SmartCall không hợp lệ.") from None
+        base = self._base_pool_status()
         return {
-            "host": host,
-            "port": port,
-            "database": database,
-            "user": user,
-            "password": str(getattr(self.settings, "wazo_pg_password", "") or ""),
-            "min_size": min_size,
-            "max_size": max_size,
-            "timeout": timeout,
-            "command_timeout": timeout,
-            "ssl": ssl_option,
-            "server_settings": {
-                "statement_timeout": str(int(timeout * 1000)),
-            },
+            "schema": self.schema,
+            "configured": base["configured"],
+            "connected": base["connected"],
+            "schema_ready": self._schema_ready,
+            **{key: value for key, value in base.items() if key not in ("configured", "connected")},
         }
-
-    # Đóng an toàn một instance pool cụ thể khi thay thế hoặc shutdown.
-    async def _close_pool_instance(self, pool) -> None:
-        close_fn = getattr(pool, "close", None)
-        if not callable(close_fn):
-            return
-        try:
-            result = close_fn()
-            if inspect.isawaitable(result):
-                await asyncio.wait_for(result, timeout=float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0)))
-        except Exception as error:
-            terminate_fn = getattr(pool, "terminate", None)
-            if callable(terminate_fn):
-                try:
-                    terminate_fn()
-                except Exception:
-                    pass
-            logger.warning("Đóng pool PostgreSQL SmartCall gặp lỗi (%s).", type(error).__name__)
-
-    # Hủy tham chiếu pool bị hỏng và đặt lại cờ schema dưới lock để lượt gọi sau kết nối lại.
-    async def _reset_pool(self, broken_pool) -> None:
-        pool_to_close = None
-        async with self._lock:
-            if self._pool is broken_pool:
-                self._pool = None
-                self._schema_ready = False
-                pool_to_close = broken_pool
-        if pool_to_close is not None:
-            await self._close_pool_instance(pool_to_close)
 
     # Thực thi danh sách DDL tạo bảng và chỉ mục qua executor thống nhất.
     async def _execute_schema_ddl(self, target, timeout: float) -> None:
@@ -407,7 +259,7 @@ class PostgresAppDB:
             if self._schema_ready and self._pool is not None:
                 return
             pool = await self._acquire_pool()
-            timeout = float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
+            timeout = self._pg_timeout_seconds()
             try:
                 if callable(getattr(pool, "acquire", None)):
                     acquire_kwargs = {"timeout": timeout} if _accepts_timeout_kwarg(pool.acquire) else {}
@@ -433,7 +285,7 @@ class PostgresAppDB:
     async def transaction(self):
         await self.ensure_schema()
         pool = await self._acquire_pool()
-        timeout = float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
+        timeout = self._pg_timeout_seconds()
         try:
             if callable(getattr(pool, "acquire", None)):
                 acquire_kwargs = {"timeout": timeout} if _accepts_timeout_kwarg(pool.acquire) else {}
@@ -460,12 +312,12 @@ class PostgresAppDB:
     async def _run_on_pool(self, method_name: str, query: str, *args):
         await self.ensure_schema()
         pool = await self._acquire_pool()
-        timeout = float(getattr(self.settings, "wazo_pg_timeout_seconds", 5.0))
+        timeout = self._pg_timeout_seconds()
         try:
             direct_method = getattr(pool, method_name, None)
             # Ưu tiên gọi thẳng trên pool nếu có; fallback sang acquire() cho fake pool chỉ cài trên connection.
             if callable(direct_method) or (
-                method_name in ("fetchrow", "fetchval") and callable(getattr(pool, "fetch", None))
+                method_name == "fetchrow" and callable(getattr(pool, "fetch", None))
             ):
                 executor = _QueryExecutor(pool, timeout)
                 result = await getattr(executor, method_name)(query, *args)
@@ -495,10 +347,6 @@ class PostgresAppDB:
     # Trả về bản ghi đầu tiên khớp truy vấn SELECT tham số hóa hoặc None.
     async def fetchrow(self, query: str, *args):
         return await self._run_on_pool("fetchrow", query, *args)
-
-    # Trả về giá trị cột đầu tiên của dòng đầu tiên hoặc None.
-    async def fetchval(self, query: str, *args):
-        return await self._run_on_pool("fetchval", query, *args)
 
     # Thực thi câu INSERT/UPDATE/DELETE/DDL tham số hóa và trả command tag.
     async def execute(self, query: str, *args) -> str:

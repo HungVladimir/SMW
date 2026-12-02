@@ -17,17 +17,26 @@ function isActiveSdkAudioElement(audioElement) {
   )
 }
 
+/** Ghi cảnh báo khi thao tác từ chối nhánh gọi đến lúc đang bận gặp lỗi từ SDK. */
+function handleBusyIncomingRejectError(error) {
+  logger.warn('CALL', 'Không thể từ chối nhanh cuộc gọi đến khi đang bận:', error)
+}
+
 /** Từ chối nhánh gọi đến bị trùng khi máy hiện tại đang bận đàm thoại và ghi nhận cuộc gọi nhỡ. */
 function rejectBusyIncomingCall(callService, callSession, extension) {
   logger.warn('CALL', `Đang bận đàm thoại. Tự động từ chối cuộc gọi đến từ máy lẻ ${extension}`)
   try {
     if (callSession && typeof callSession.reject === 'function') {
-      callSession.reject()
-    } else {
-      callService.rejectSdkCall(callSession)
+      Promise.resolve(callSession.reject()).catch(handleBusyIncomingRejectError)
+    } else if (callSession && typeof callService.sdk?.Phone?.reject === 'function') {
+      // Gọi reject trực tiếp trên SDK Phone thay vì callService.rejectSdkCall() để không kích hoạt
+      // stopAllTones() hoặc finalizeCallTermination() lên cuộc gọi đi đang hoạt động.
+      Promise.resolve(callService.sdk.Phone.reject(callSession)).catch(
+        handleBusyIncomingRejectError,
+      )
     }
   } catch (error) {
-    logger.warn('CALL', 'Không thể từ chối nhanh cuộc gọi đến khi đang bận:', error)
+    handleBusyIncomingRejectError(error)
   }
 
   const contact = callService.contactService.findContactByExtension(extension)

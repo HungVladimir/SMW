@@ -6,7 +6,6 @@ export const callState = reactive({
   dialing: false,
   activeCall: null,
   incomingCall: null,
-  callNotice: null,
 })
 
 /** Tạo state hội nghị; Map dùng shallowReactive để tránh bọc sâu SIP session của SDK. */

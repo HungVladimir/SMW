@@ -4,7 +4,9 @@
     <div class="history-header">
       <div class="header-left">
         <h1>Lịch sử cuộc gọi</h1>
-        <span class="sub-title">Nhật ký cuộc gọi thoại nội bộ (CDR)</span>
+        <span class="sub-title"
+          >Nhật ký cuộc gọi thoại nội bộ (CDR) · Hỗ trợ xem và tìm kiếm trong 1 tháng gần nhất</span
+        >
       </div>
 
       <div class="header-filters">
@@ -21,28 +23,36 @@
             v-if="searchQuery"
             class="btn-clear-search"
             aria-label="Xóa nội dung tìm kiếm"
-            @click="searchQuery = ''"
+            @click="clearSearchQuery"
           >
             <UiIcon name="close-heavy" />
           </button>
         </div>
 
-        <!-- Lọc từ ngày -->
+        <!-- Lọc theo ngày trong phạm vi 1 tháng gần nhất -->
         <div class="date-filter-box">
-          <label>Từ ngày:</label>
-          <input v-model="filterDate" type="date" class="date-input" />
+          <label for="history-filter-date">Lọc ngày (1 tháng):</label>
+          <input
+            id="history-filter-date"
+            v-model="filterDate"
+            type="date"
+            class="date-input"
+            :min="historyDateRange.minDate"
+            :max="historyDateRange.maxDate"
+            :title="`Chỉ hỗ trợ lọc từ ${historyDateRange.minDate} đến ${historyDateRange.maxDate}`"
+          />
           <button
             v-if="filterDate"
             class="btn-clear-date"
             title="Bỏ lọc ngày"
-            @click="filterDate = ''"
+            @click="clearFilterDate"
           >
             <UiIcon name="close-heavy" />
           </button>
         </div>
 
         <!-- Nút làm mới -->
-        <button class="btn-refresh" title="Làm mới danh sách" @click="fetchHistory(true)">
+        <button class="btn-refresh" title="Làm mới danh sách" @click="retryFetchHistory">
           <UiIcon name="refresh" /> Làm mới
         </button>
       </div>
@@ -84,92 +94,114 @@
       <p>Đang tải nhật ký cuộc gọi...</p>
     </div>
 
-    <!-- Trạng thái Không có dữ liệu -->
-    <div v-else-if="filteredCalls.length === 0" class="state-message empty">
-      <div class="empty-icon"><UiIcon name="history" /></div>
-      <p>Không có bản ghi cuộc gọi nào phù hợp với bộ lọc.</p>
+    <!-- Trạng thái Lỗi tải dữ liệu khi chưa có bản ghi nào để hiển thị -->
+    <div v-else-if="loadError && calls.length === 0" class="state-message error" role="alert">
+      <div class="empty-icon"><UiIcon name="warning" /></div>
+      <p class="error-title">Không thể tải lịch sử cuộc gọi</p>
+      <p class="error-desc">{{ loadError }}</p>
+      <button class="btn-retry" @click="retryFetchHistory">
+        <UiIcon name="refresh" /> Thử lại
+      </button>
     </div>
 
-    <!-- Danh sách cuộc gọi -->
-    <div v-else class="history-list">
-      <div
-        v-for="call in filteredCalls"
-        :key="call.id"
-        class="history-card"
-        :class="{
-          missed: call.status === 'missed',
-        }"
-      >
-        <div class="history-card-body">
-          <!-- Khối Avatar người gọi -->
-          <div class="avatar-box" :class="call.direction">
-            <UserAvatar
-              class="history-avatar-media"
-              :name="call.name"
-              :email="historyAvatarEmail(call)"
-              size="org"
-              transparent-fallback
-            />
-            <UiIcon
-              name="call-inbound"
-              v-if="call.direction === 'inbound'"
-              class="direction-arrow inbound"
-            />
-            <UiIcon name="call-outbound" v-else class="direction-arrow outbound" />
-          </div>
+    <template v-else>
+      <!-- Cảnh báo lỗi làm mới nếu vẫn còn dữ liệu tạm trong RAM -->
+      <div v-if="loadError" class="inline-error-banner" role="alert">
+        <span>{{ loadError }}</span>
+        <button class="btn-retry-inline" @click="retryFetchHistory">Thử lại</button>
+      </div>
 
-          <!-- Khối Thông tin chi tiết cuộc gọi -->
-          <div class="history-meta">
-            <div class="meta-line">
-              <span class="meta-label">Date:</span>
-              <strong class="meta-value date-val">{{ call.date }}</strong>
-            </div>
-            <div class="meta-line">
-              <span class="meta-label">Duration:</span>
-              <span class="meta-value duration-val">{{ formatDuration(call.duration) }}</span>
-            </div>
-            <div class="meta-line">
-              <span class="meta-label">Direction:</span>
-              <span :class="['direction-tag', call.direction]">
-                {{
-                  call.directionLabel || (call.direction === 'inbound' ? 'Incoming' : 'Outgoing')
-                }}
-              </span>
-            </div>
-            <div class="meta-line">
-              <span class="meta-label">Status:</span>
-              <span :class="['status-tag', call.status]">
-                {{ call.statusLabel || (call.answered ? 'Success' : 'Missed') }}
-              </span>
-            </div>
-          </div>
+      <!-- Trạng thái Không có dữ liệu -->
+      <div v-if="filteredCalls.length === 0" class="state-message empty">
+        <div class="empty-icon"><UiIcon name="history" /></div>
+        <p v-if="isFilterDateOutOfRange">
+          Chỉ hỗ trợ tìm kiếm và lọc lịch sử cuộc gọi trong 1 tháng gần nhất (từ
+          {{ historyDateRange.minDate }} đến {{ historyDateRange.maxDate }}).
+        </p>
+        <p v-else>Không có bản ghi cuộc gọi nào phù hợp với bộ lọc.</p>
+      </div>
 
-          <!-- Khối Tên nhân viên & Máy lẻ nội bộ -->
-          <div class="contact-info">
-            <div class="contact-name">{{ call.name || 'Số ngoài mạng' }}</div>
-            <div class="contact-ext">
-              <span class="ext-badge">Máy lẻ {{ call.extension || '---' }}</span>
+      <!-- Danh sách cuộc gọi -->
+      <div v-else class="history-list">
+        <div
+          v-for="call in filteredCalls"
+          :key="call.id"
+          class="history-card"
+          :class="{
+            missed: call.status === 'missed',
+          }"
+        >
+          <div class="history-card-body">
+            <!-- Khối Avatar người gọi -->
+            <div class="avatar-box" :class="call.direction">
+              <UserAvatar
+                class="history-avatar-media"
+                :name="call.name"
+                :email="historyAvatarEmail(call)"
+                size="org"
+                transparent-fallback
+              />
+              <UiIcon
+                name="call-inbound"
+                v-if="call.direction === 'inbound'"
+                class="direction-arrow inbound"
+              />
+              <UiIcon name="call-outbound" v-else class="direction-arrow outbound" />
             </div>
-            <div v-if="historyDepartment(call)" class="contact-dept">
-              {{ historyDepartment(call) }}
-            </div>
-          </div>
 
-          <!-- Các nút thao tác nhanh -->
-          <div class="history-actions">
-            <!-- Nút gọi lại nhanh -->
-            <button
-              class="btn-action btn-callback"
-              title="Gọi lại ngay"
-              @click="handleCallback(call)"
-            >
-              <UiIcon name="phone-text" class="action-icon" />
-              <span class="action-text">Gọi lại</span>
-            </button>
+            <!-- Khối Thông tin chi tiết cuộc gọi -->
+            <div class="history-meta">
+              <div class="meta-line">
+                <span class="meta-label">Date:</span>
+                <strong class="meta-value date-val">{{ call.date }}</strong>
+              </div>
+              <div class="meta-line">
+                <span class="meta-label">Duration:</span>
+                <span class="meta-value duration-val">{{ formatDuration(call.duration) }}</span>
+              </div>
+              <div class="meta-line">
+                <span class="meta-label">Direction:</span>
+                <span :class="['direction-tag', call.direction]">
+                  {{
+                    call.directionLabel || (call.direction === 'inbound' ? 'Incoming' : 'Outgoing')
+                  }}
+                </span>
+              </div>
+              <div class="meta-line">
+                <span class="meta-label">Status:</span>
+                <span :class="['status-tag', call.status]">
+                  {{ call.statusLabel || (call.answered ? 'Success' : 'Missed') }}
+                </span>
+              </div>
+            </div>
+
+            <!-- Khối Tên nhân viên & Máy lẻ nội bộ -->
+            <div class="contact-info">
+              <div class="contact-name">{{ call.name || 'Số ngoài mạng' }}</div>
+              <div class="contact-ext">
+                <span class="ext-badge">Máy lẻ {{ call.extension || '---' }}</span>
+              </div>
+              <div v-if="historyDepartment(call)" class="contact-dept">
+                {{ historyDepartment(call) }}
+              </div>
+            </div>
+
+            <!-- Các nút thao tác nhanh -->
+            <div class="history-actions">
+              <!-- Nút gọi lại nhanh -->
+              <button
+                class="btn-action btn-callback"
+                title="Gọi lại ngay"
+                @click="handleCallback(call)"
+              >
+                <UiIcon name="phone-text" class="action-icon" />
+                <span class="action-text">Gọi lại</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
@@ -178,6 +210,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
 import { contactService, historyService } from '@/services/index.js'
+import { getRecentHistoryRange, isRecordWithinRange } from '@/services/data/historyService.js'
 import { logger } from '@/services/common/loggerService.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
@@ -186,9 +219,11 @@ import UserAvatar from '@/components/common/UserAvatar.vue'
 const router = useRouter()
 
 const loading = ref(false)
+const loadError = ref('')
 const currentTab = ref('all') // 'all' | 'incomings' | 'outgoings' | 'missed'
 const searchQuery = ref('')
 const filterDate = ref('')
+const historyDateRange = ref(getRecentHistoryRange())
 
 const calls = ref([])
 
@@ -229,30 +264,65 @@ const hydrateHistoryContacts = async (list, request, context) => {
   }
 }
 
-/** Nạp nhật ký CDR từ HistoryService, hỗ trợ hiển thị tạm thời và bỏ dữ liệu trả về muộn. */
+/** Nạp nhật ký CDR trong 1 tháng gần nhất từ HistoryService, hỗ trợ hiển thị tạm và bỏ kết quả muộn. */
 const fetchHistory = async (force = false) => {
   const request = ++historyRequest
   const context = captureSessionContext()
-  // Optimistic rendering: nạp ngay dữ liệu trong RAM nếu danh sách đang trống.
+  historyDateRange.value = getRecentHistoryRange()
+  loadError.value = ''
+
+  // Optimistic rendering: nạp ngay dữ liệu trong RAM thuộc phạm vi 1 tháng nếu danh sách trống.
   if (calls.value.length === 0) {
-    calls.value = historyService.getLocalHistory({ tab: 'all' })
+    calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
   }
   // Bật spinner khi người dùng bấm làm mới hoặc chưa có dữ liệu nào.
   if (force || calls.value.length === 0) {
     loading.value = true
   }
   try {
-    const list = await historyService.getHistory({ tab: 'all', limit: 100, forceRefresh: force })
+    const list = await historyService.getHistory({
+      tab: 'all',
+      limit: 100,
+      forceRefresh: force,
+      withinOneMonth: true,
+    })
     // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
     // muộn sau hủy/đổi phiên.
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
+    loadError.value = ''
     calls.value = [...list]
     void hydrateHistoryContacts(list, request, context)
   } catch (err) {
+    // Bỏ qua lỗi của request cũ đã bị thay thế hoặc thuộc phiên đăng nhập trước.
+    if (request !== historyRequest || !isSessionContextCurrent(context)) return
+    if (err?.name === 'StaleSessionError') return
     logger.error('API', 'Lỗi khi tải lịch sử cuộc gọi:', err)
+    if (force) {
+      calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
+    }
+    loadError.value = err?.message || 'Không thể tải nhật ký cuộc gọi từ máy chủ.'
   } finally {
-    loading.value = false
+    // Chỉ tắt spinner khi đây vẫn là lượt tải mới nhất; tránh request cũ đến muộn tắt spinner của
+    // lượt làm mới đang chạy.
+    if (request === historyRequest) {
+      loading.value = false
+    }
   }
+}
+
+/** Xóa từ khóa tìm kiếm đang nhập trên thanh lọc lịch sử. */
+function clearSearchQuery() {
+  searchQuery.value = ''
+}
+
+/** Bỏ chọn ngày lọc để hiển thị toàn bộ bản ghi trong 1 tháng gần nhất. */
+function clearFilterDate() {
+  filterDate.value = ''
+}
+
+/** Chủ động tải lại toàn bộ lịch sử cuộc gọi từ máy chủ khi bấm Làm mới hoặc Thử lại. */
+function retryFetchHistory() {
+  fetchHistory(true)
 }
 
 /** Tải lại dữ liệu hiển thị khi service phát sự kiện CDR vừa thay đổi. */
@@ -296,13 +366,33 @@ function isMissedCall(call) {
   return call.status === 'missed' || (call.direction === 'inbound' && !call.answered)
 }
 
+/** Kiểm tra ngày lọc người dùng nhập có nằm ngoài phạm vi 1 tháng gần nhất hay không. */
+function computeIsFilterDateOutOfRange() {
+  if (!filterDate.value) return false
+  return (
+    filterDate.value < historyDateRange.value.minDate ||
+    filterDate.value > historyDateRange.value.maxDate
+  )
+}
+
+/** Cho biết ngày lọc hiện tại có vượt quá giới hạn 1 tháng được hỗ trợ hay không. */
+const isFilterDateOutOfRange = computed(computeIsFilterDateOutOfRange)
+
 /**
- * Lọc CDR theo ngày và từ khóa trước khi tính tab/số đếm để danh sách và thống kê dùng cùng
- * một tập dữ liệu.
+ * Lọc CDR trong phạm vi 1 tháng gần nhất, theo ngày và từ khóa trước khi tính tab/số đếm để
+ * danh sách và thống kê dùng cùng một tập dữ liệu.
  */
 function computeDateFilteredCalls() {
-  let list = calls.value
+  const range = historyDateRange.value
+  /** Chỉ giữ bản ghi phát sinh trong 1 tháng gần nhất để đồng bộ giới hạn tìm kiếm. */
+  function isWithinOneMonth(call) {
+    return isRecordWithinRange(call, range)
+  }
+  let list = calls.value.filter(isWithinOneMonth)
+
   if (filterDate.value) {
+    // Ngày chọn vượt ngoài cửa sổ 1 tháng không được phép lọc nên trả về tập rỗng.
+    if (isFilterDateOutOfRange.value) return []
     /** Giữ lại các bản ghi khớp ngày được chọn theo tiền tố ISO date. */
     function matchesSelectedDate(call) {
       return Boolean(call.date && call.date.startsWith(filterDate.value))
@@ -361,7 +451,11 @@ const formatDuration = (seconds) => {
 /** Điều hướng sang màn hình gọi và tự quay số lại cho bản ghi lịch sử được chọn. */
 const handleCallback = (call) => {
   if (!call.extension) {
-    alert('Không tìm thấy số máy lẻ để gọi lại!')
+    window.dispatchEvent(
+      new CustomEvent('app-toast', {
+        detail: { type: 'warning', message: 'Không tìm thấy số máy lẻ để gọi lại!' },
+      }),
+    )
     return
   }
   router.push({
@@ -808,13 +902,76 @@ const handleCallback = (call) => {
   border-color: #059669;
 }
 
-/* Loading & Empty States */
+/* Loading, Error & Empty States */
 .state-message {
   text-align: center;
   padding: 60px 20px;
   background: #fff;
   border-radius: 12px;
   border: 1px solid #e2e8f0;
+}
+
+.state-message.error {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.error-title {
+  margin: 0 0 6px 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #b91c1c;
+}
+
+.error-desc {
+  margin: 0 0 16px 0;
+  font-size: 0.9rem;
+  color: #7f1d1d;
+}
+
+.btn-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid #fca5a5;
+  background: #fff;
+  color: #b91c1c;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-retry:hover {
+  background: #fee2e2;
+}
+
+.inline-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.875rem;
+}
+
+.btn-retry-inline {
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid #fca5a5;
+  background: #fff;
+  color: #b91c1c;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .spinner {

@@ -1,3 +1,4 @@
+import { reactive } from 'vue'
 import { mapCallHistoryRecord } from '../../utils/callHistoryMapper.js'
 import { userSessionState } from '../../state/sessionState.js'
 import {
@@ -14,9 +15,97 @@ function padTwoDigits(value) {
   return String(value).padStart(2, '0')
 }
 
+/** Định dạng đối tượng Date sang chuỗi yyyy-MM-dd theo giờ máy khách. */
+function formatLocalDate(date) {
+  return `${date.getFullYear()}-${padTwoDigits(date.getMonth() + 1)}-${padTwoDigits(date.getDate())}`
+}
+
 /** Định dạng thời điểm cuộc gọi tạm thành chuỗi yyyy-MM-dd HH:mm:ss theo giờ máy khách. */
 function formatLocalTimestamp(date) {
-  return `${date.getFullYear()}-${padTwoDigits(date.getMonth() + 1)}-${padTwoDigits(date.getDate())} ${padTwoDigits(date.getHours())}:${padTwoDigits(date.getMinutes())}:${padTwoDigits(date.getSeconds())}`
+  return `${formatLocalDate(date)} ${padTwoDigits(date.getHours())}:${padTwoDigits(date.getMinutes())}:${padTwoDigits(date.getSeconds())}`
+}
+
+/**
+ * Tính mốc đầu và cuối của khoảng 1 tháng gần nhất (từ 00:00:00 giờ máy khách của cùng ngày
+ * tháng trước, tự kẹp về cuối tháng nếu tháng trước có ít ngày hơn).
+ */
+export function getRecentHistoryRange(referenceDate = new Date()) {
+  const today = new Date(referenceDate)
+  const targetYear = today.getFullYear()
+  const targetMonth = today.getMonth() - 1
+  const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate()
+  const startDay = Math.min(today.getDate(), lastDayOfTargetMonth)
+  const rangeStart = new Date(targetYear, targetMonth, startDay, 0, 0, 0, 0)
+  return {
+    minDate: formatLocalDate(rangeStart),
+    maxDate: formatLocalDate(today),
+    fromIso: rangeStart.toISOString(),
+    cutoffMs: rangeStart.getTime(),
+  }
+}
+
+/** Chuyển chuỗi thời gian trên bản ghi CDR sang mili-giây theo giờ máy khách để so sánh mốc lọc. */
+function parseRecordTimestamp(dateText) {
+  const text = String(dateText || '').trim()
+  if (!text) return Number.NaN
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00:00` : text.replace(' ', 'T')
+  return new Date(normalized).getTime()
+}
+
+/** Kiểm tra bản ghi CDR có nằm từ mốc thời gian cho phép (mặc định 1 tháng gần nhất) trở lại đây. */
+export function isRecordWithinRange(record, range = getRecentHistoryRange()) {
+  if (!range) return true
+  const timestamp = parseRecordTimestamp(record?.date)
+  if (Number.isFinite(timestamp)) {
+    return timestamp >= range.cutoffMs
+  }
+  return false
+}
+
+/** Chuẩn hóa tham số `from` tùy chọn thành chuỗi thời điểm ISO hợp lệ để gửi lên Call-Logd. */
+function resolveFromParameter(from, withinOneMonth) {
+  if (from instanceof Date) {
+    return Number.isNaN(from.getTime()) ? '' : from.toISOString()
+  }
+  if (typeof from === 'string' && from.trim()) {
+    return from.trim()
+  }
+  if (withinOneMonth) {
+    return getRecentHistoryRange().fromIso
+  }
+  return ''
+}
+
+/** Tạo mốc lọc client-side tương ứng với tham số `from` hoặc chế độ 1 tháng gần nhất. */
+function resolveFilterRange(fromParameter, withinOneMonth) {
+  if (fromParameter) {
+    const parsed = new Date(fromParameter)
+    if (!Number.isNaN(parsed.getTime())) {
+      return {
+        minDate: formatLocalDate(parsed),
+        cutoffMs: parsed.getTime(),
+      }
+    }
+  }
+  if (withinOneMonth) {
+    return getRecentHistoryRange()
+  }
+  return null
+}
+
+/** Chuyển lỗi mạng hoặc mã HTTP từ Wazo Call-Logd thành thông báo tiếng Việt rõ ràng cho người dùng. */
+export function formatHistoryLoadError(error) {
+  if (!error) return 'Không thể tải nhật ký cuộc gọi từ máy chủ.'
+  if (error.status === 401 || error.status === 403) {
+    return 'Tài khoản không đủ quyền hoặc phiên đăng nhập đã hết hạn để xem lịch sử cuộc gọi.'
+  }
+  if (error.status) {
+    return `Không thể tải nhật ký cuộc gọi từ máy chủ (HTTP ${error.status}).`
+  }
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+    return 'Hết thời gian chờ phản hồi từ máy chủ nhật ký cuộc gọi.'
+  }
+  return 'Không thể kết nối tới máy chủ nhật ký cuộc gọi. Vui lòng thử lại.'
 }
 
 /** Kiểm tra bản ghi có phải cuộc gọi đến để lọc tab danh sách lịch sử. */
@@ -41,19 +130,40 @@ function compareRecordsByDateDesc(firstRecord, secondRecord) {
 
 /** Nạp lịch sử từ máy chủ và giữ các bản ghi vừa kết thúc tạm thời trong RAM. */
 export class HistoryService {
+  /** Đọc thông báo lỗi tải CDR gần nhất của phiên hiện tại. */
+  get loadError() {
+    return this.state.loadError
+  }
+
   /** Giữ dependency và cache CDR theo thế hệ request để response cũ không ghi đè lần tải mới. */
   constructor({ authService }) {
     Object.assign(this, { authService })
     this.localHistory = []
     this._fetchingHistoryPromise = null
+    this._fetchingFrom = ''
     this.historyGeneration = 0
+    this.state = reactive({ loadError: '' })
   }
 
-  /** Bỏ cache CDR hiện tại và chủ động tải lại với cùng giới hạn màn Lịch sử. */
+  /** Cung cấp khoảng ngày 1 tháng gần nhất dùng chung giữa service và màn hình Lịch sử. */
+  getRecentHistoryRange(referenceDate = new Date()) {
+    return getRecentHistoryRange(referenceDate)
+  }
+
+  /**
+   * Bỏ cache CDR hiện tại và chủ động tải lại nền với cùng giới hạn màn Lịch sử; lỗi được lưu vào
+   * state thay vì làm vỡ tiến trình khởi động phiên.
+   */
   async reload() {
     this.localHistory = []
     this._fetchingHistoryPromise = null
-    return await this.getHistory({ limit: DEFAULT_HISTORY_LIMIT, forceRefresh: true })
+    this._fetchingFrom = ''
+    try {
+      return await this.getHistory({ limit: DEFAULT_HISTORY_LIMIT, forceRefresh: true })
+    } catch {
+      // reload() được AuthService gọi nền không await; lỗi đã được ghi nhận trong state.loadError.
+      return this.localHistory || []
+    }
   }
 
   /**
@@ -110,59 +220,93 @@ export class HistoryService {
     return `${padTwoDigits(mins)}:${padTwoDigits(secs)}`
   }
 
-  /** Đọc cache RAM theo tab hiện tại mà không phát sinh request HTTP. */
-  getLocalHistory({ tab = 'all' } = {}) {
+  /** Đọc cache RAM theo tab hiện tại (và tùy chọn giới hạn 1 tháng gần nhất) mà không gọi HTTP. */
+  getLocalHistory({ tab = 'all', withinOneMonth = false } = {}) {
     if (!this.localHistory) {
       this.localHistory = []
     }
-    return this._filterList(this.localHistory, tab)
+    const range = withinOneMonth ? getRecentHistoryRange() : null
+    return this._filterList(this.localHistory, tab, range)
   }
 
   /**
    * Tải CDR, chuẩn hóa theo máy lẻ hiện tại và ghép bản ghi RAM; chỉ request mới nhất được cập
-   * nhật cache.
+   * nhật cache và thông báo lỗi ra caller khi máy chủ/mạng gặp sự cố.
    */
-  async getHistory({ tab = 'all', limit = DEFAULT_HISTORY_LIMIT, forceRefresh = false } = {}) {
+  async getHistory({
+    tab = 'all',
+    limit = DEFAULT_HISTORY_LIMIT,
+    forceRefresh = false,
+    from = '',
+    withinOneMonth = false,
+  } = {}) {
     const sessionContext = captureSessionContext()
     const fetch = createSessionFetch(sessionContext)
+    const effectiveFrom = resolveFromParameter(from, withinOneMonth)
+    const filterRange = resolveFilterRange(effectiveFrom, withinOneMonth)
+
     if (forceRefresh) {
       this._fetchingHistoryPromise = null
+      this._fetchingFrom = ''
       this.localHistory = []
     }
 
-    // Dùng tác vụ đang chờ hoặc chặn thao tác trùng để tránh tạo nhiều request/SDK session song
-    // song.
-    if (this._fetchingHistoryPromise) {
+    // Chỉ dùng lại request đang bay khi cùng bộ lọc thời gian `from` để tránh màn Lịch sử nhận
+    // nhầm tập bản ghi không giới hạn từ lượt khởi động nền.
+    if (this._fetchingHistoryPromise && this._fetchingFrom === effectiveFrom) {
       const merged = await this._fetchingHistoryPromise
-      return this._filterList(merged, tab)
+      return this._filterList(merged, tab, filterRange)
     }
 
     const requestGeneration = ++this.historyGeneration
+    this._fetchingFrom = effectiveFrom
     this._fetchingHistoryPromise = this._fetchAndMergeHistory({
       limit,
       forceRefresh,
+      from: effectiveFrom,
       sessionContext,
       requestGeneration,
       fetch,
     })
 
     const list = await this._fetchingHistoryPromise
-    return this._filterList(list, tab)
+    return this._filterList(list, tab, filterRange)
   }
 
   /**
    * Gọi Wazo Call-Logd lấy danh sách CDR, chuẩn hóa và hợp nhất bản ghi RAM tạm thời; chỉ cập nhật
-   * cache khi request vẫn thuộc đúng phiên và thế hệ mới nhất.
+   * cache khi request vẫn thuộc đúng phiên và thế hệ mới nhất, và truyền lỗi thật về cho caller.
    */
-  async _fetchAndMergeHistory({ limit, forceRefresh, sessionContext, requestGeneration, fetch }) {
+  async _fetchAndMergeHistory({
+    limit,
+    forceRefresh,
+    from = '',
+    sessionContext,
+    requestGeneration,
+    fetch,
+  }) {
     try {
+      if (isSessionContextCurrent(sessionContext) && requestGeneration === this.historyGeneration) {
+        this.state.loadError = ''
+      }
+
       const token = this.authService.getToken()
       // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc
       // tự tạo token thay thế.
-      if (!token) throw new Error('No token available')
+      if (!token) {
+        throw Object.assign(new Error('Phiên đăng nhập không còn hiệu lực.'), { status: 401 })
+      }
 
       const host = this.authService.getHostUrl()
-      const url = `${host}/api/call-logd/1.0/users/me/cdr?limit=${limit}&order=start&direction=desc`
+      const params = new URLSearchParams({
+        limit: String(limit),
+        order: 'start',
+        direction: 'desc',
+      })
+      if (from) {
+        params.set('from', from)
+      }
+      const url = `${host}/api/call-logd/1.0/users/me/cdr?${params}`
       const res = await fetch(url, {
         headers: {
           'X-Auth-Token': token,
@@ -172,38 +316,54 @@ export class HistoryService {
       })
 
       // Chỉ sử dụng response HTTP thành công; mã lỗi đi qua nhánh xử lý thất bại thay vì báo
-      // thành công giả.
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`)
+      // thành công giả hoặc trả mảng rỗng che giấu sự cố.
+      if (!res.ok) {
+        throw Object.assign(new Error(`HTTP error ${res.status}`), { status: res.status })
+      }
 
       const data = await res.json()
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
       // đến muộn sau hủy/đổi phiên.
-      if (requestGeneration !== this.historyGeneration) return this.localHistory || []
+      if (
+        !isSessionContextCurrent(sessionContext) ||
+        requestGeneration !== this.historyGeneration
+      ) {
+        return this.localHistory || []
+      }
       // Nếu phản hồi không chứa danh sách bản ghi CDR, giữ lại cache RAM hiện có thay vì xóa trắng.
-      if (!data.items) return this.localHistory || []
+      if (!Array.isArray(data?.items)) return this.localHistory || []
 
       const myExtension = this.authService.getCurrentExtension() || userSessionState.extension || ''
       const mapped = this._mapServerCdrItems(data.items, myExtension)
       const merged = this._mergeWithLocalHistory(mapped)
+      this.state.loadError = ''
       this.localHistory = merged
       return merged
     } catch (error) {
-      logger.warn('API', 'Không thể nạp CDR từ Wazo call-logd:', error.message)
-      // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
-      // đến muộn sau hủy/đổi phiên.
+      // Bỏ qua lỗi hủy do đổi phiên hoặc request cũ đã bị thế hệ mới hơn thay thế để không xóa
+      // dữ liệu hoặc ghi đè trạng thái lỗi của phiên/lượt tải hiện tại.
       if (
-        forceRefresh &&
-        isSessionContextCurrent(sessionContext) &&
-        requestGeneration === this.historyGeneration
+        error?.name === 'StaleSessionError' ||
+        !isSessionContextCurrent(sessionContext) ||
+        requestGeneration !== this.historyGeneration
       ) {
+        return this.localHistory || []
+      }
+      logger.warn('API', 'Không thể nạp CDR từ Wazo call-logd:', error.message)
+      if (forceRefresh) {
         this.localHistory = []
       }
-      return this.localHistory || []
+      const message = formatHistoryLoadError(error)
+      this.state.loadError = message
+      const propagatedError = new Error(message)
+      if (error?.status) propagatedError.status = error.status
+      throw propagatedError
     } finally {
-      // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
-      // đến muộn sau hủy/đổi phiên.
+      // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dọn trạng thái request đang
+      // bay; tránh request cũ giải phóng nhầm promise của request mới hơn.
       if (isSessionContextCurrent(sessionContext) && requestGeneration === this.historyGeneration) {
         this._fetchingHistoryPromise = null
+        this._fetchingFrom = ''
       }
     }
   }
@@ -238,29 +398,36 @@ export class HistoryService {
     return merged
   }
 
-  /** Lọc danh sách CDR theo chiều gọi hoặc missed, dùng cùng một quy tắc cho danh sách và số đếm. */
-  _filterList(list, tab) {
+  /** Lọc danh sách CDR theo khoảng thời gian (nếu có) và tab hiện tại. */
+  _filterList(list, tab, range = null) {
     if (!Array.isArray(list)) return []
+    /** Giữ lại các bản ghi nằm từ mốc thời gian cho phép trở lại đây. */
+    function matchesRange(record) {
+      return isRecordWithinRange(record, range)
+    }
+    const scopedList = range ? list.filter(matchesRange) : list
     if (tab === 'inbound' || tab === 'incomings') {
-      return list.filter(isInboundRecord)
+      return scopedList.filter(isInboundRecord)
     }
     if (tab === 'outbound' || tab === 'outgoings') {
-      return list.filter(isOutboundRecord)
+      return scopedList.filter(isOutboundRecord)
     }
     if (tab === 'missed') {
-      return list.filter(isMissedRecord)
+      return scopedList.filter(isMissedRecord)
     }
-    return list
+    return scopedList
   }
 
   /**
-   * Tăng thế hệ request và xóa cache lịch sử RAM khi phiên kết thúc để response cũ không khôi phục
-   * dữ liệu.
+   * Tăng thế hệ request và xóa cache lịch sử RAM cùng lỗi phiên cũ khi phiên kết thúc để response
+   * cũ không khôi phục dữ liệu.
    */
   reset() {
     this.historyGeneration += 1
     this.localHistory = []
     this._fetchingHistoryPromise = null
+    this._fetchingFrom = ''
+    this.state.loadError = ''
     window.dispatchEvent(new CustomEvent('smartcall-cdr-updated'))
   }
 }

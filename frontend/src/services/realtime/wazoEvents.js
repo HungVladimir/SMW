@@ -36,7 +36,6 @@ export class EventConnection {
     this.onConnected = onConnected
     this.onDisconnected = onDisconnected
     this.socket = null
-    this.connectedAt = 0
     this.retryTimer = null
     this.generation = 0
   }
@@ -75,7 +74,6 @@ export class EventConnection {
           socket.close()
           return
         }
-        connection.connectedAt = Date.now()
         for (const name of SUBSCRIBED_EVENTS) {
           socket.send(JSON.stringify({ op: 'subscribe', data: { event_name: name } }))
         }

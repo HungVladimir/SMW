@@ -444,7 +444,13 @@ export class ContactService {
     if (!target.uuid && source.uuid) target.uuid = source.uuid
     if (!target.number && source.number) target.number = source.number
     if (!target.email && source.email) target.email = source.email
-    if (!target.dept && source.dept) target.dept = source.dept
+    if (!target.dept && source.dept) {
+      target.dept = source.dept
+      // Nếu nguồn mới đã bổ sung được bộ phận thì không giữ cờ empty cũ trên thẻ yêu thích.
+      if (target.departmentState === 'empty') {
+        target.departmentState = source.departmentState || 'confirmed'
+      }
+    }
     if (!target.description && source.description) target.description = source.description
     if (!target.departmentState && source.departmentState)
       target.departmentState = source.departmentState
@@ -453,17 +459,20 @@ export class ContactService {
       target.directorySourceUuid = source.directorySourceUuid
   }
 
-  /** Bổ sung định danh theo lô UUID đã được server cấp; nạp thêm khi cache còn thiếu email. */
+  /** Bổ sung định danh theo lô UUID đã được server cấp; nạp thêm khi cache còn thiếu email hoặc bộ phận. */
   async hydrateContactsByUuid(uuids) {
     const unique = [...new Set(uuids)].filter(Boolean)
     const context = captureSessionContext()
     const service = this
 
-    /** Giữ lại những UUID chưa có trong cache hoặc đã có nhưng chưa từng nạp email từ /members. */
+    /**
+     * Giữ lại những UUID chưa có trong cache hoặc đã có nhưng còn thiếu email/bộ phận và chưa
+     * từng nạp từ /members trong phiên hiện tại.
+     */
     function isMissingIdentity(uuid) {
       const cached = service.findContactByUuid(uuid)
       if (!cached) return true
-      return !cached.email && !service.hydratedMemberUuids.has(uuid)
+      return (!cached.email || !cached.dept) && !service.hydratedMemberUuids.has(uuid)
     }
 
     for (let offset = 0; offset < unique.length; offset += DIRECTORY_PAGE_SIZE) {
@@ -1086,18 +1095,16 @@ export class ContactService {
     const p = uuid && this.presences?.[uuid]
     if (!p) {
       if (contact) {
-        return contact.status === 'online'
+        return contact.status === 'online' || contact.status === 'dnd'
       }
       return false
     }
 
-    // 1. Chặn nếu có cờ Do Not Disturb
-    if (p.do_not_disturb) return false
-
-    // 2. Chặn nếu trạng thái state là offline hoặc unavailable
+    // Không chặn cuộc gọi theo cờ DND; trạng thái DND chỉ dùng để hiển thị bận trên giao diện.
+    // 1. Chặn nếu trạng thái state là offline hoặc unavailable
     if (p.state === 'unavailable' || p.state === 'offline') return false
 
-    // 3. Đối chiếu mảng lines từ Wazo Chatd (chuẩn WazoPresencesResponse.java)
+    // 2. Đối chiếu mảng lines từ Wazo Chatd (chuẩn WazoPresencesResponse.java)
     const lines = extractLinePresenceStates(p)
     if (lines.length > 0) {
       // Chặn nếu có bất kỳ line nào đang bận hoặc đổ chuông

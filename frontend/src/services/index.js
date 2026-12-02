@@ -10,5 +10,4 @@ export const {
   groupCallService,
   eventConnection,
   phoneAdapter,
-  eventHub,
 } = createServices(sdk)

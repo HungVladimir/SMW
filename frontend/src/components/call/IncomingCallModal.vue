@@ -63,7 +63,7 @@
 <script setup>
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
-import { computed, watch } from 'vue'
+import { computed, watch, onUnmounted } from 'vue'
 import { callToneService } from '@/services/audio/audioService.js'
 import { authService } from '@/services/index.js'
 import { getAvatarInitials, getAvatarColor } from '@/utils/avatar.js'
@@ -124,42 +124,58 @@ const initials = computed(() => getAvatarInitials(callerName.value))
 const avatarBg = computed(() => getAvatarColor(callerName.value))
 
 let ringTimer = null
+let hasActiveRingtone = false
+
+/** Dọn hẹn giờ timeout và chỉ dừng chuông đến khi modal thực sự đang phát chuông để tránh cắt âm báo cúp máy. */
+function clearIncomingRingState() {
+  clearTimeout(ringTimer)
+  ringTimer = null
+  if (hasActiveRingtone) {
+    hasActiveRingtone = false
+    callToneService.stopIncomingRingtone()
+  }
+}
+
+/** Phát yêu cầu nghe máy lên nơi sở hữu cuộc gọi; component không tự quyết định đã connected. */
+function handleAccept() {
+  clearIncomingRingState()
+  emit('accept', props.callData)
+}
+
+/** Phát yêu cầu từ chối lên App/service và dừng chuông đến; âm báo cúp máy do CallService phát một lần. */
+function handleReject() {
+  clearIncomingRingState()
+  emit('reject', props.callData)
+}
+
+/** Báo cuộc gọi đến hết thời gian chờ để App/service ghi nhận missed, dọn nhánh và phát âm báo một lần. */
+function handleTimeout() {
+  clearIncomingRingState()
+  emit('timeout', props.callData)
+}
 
 /** Bật hoặc tắt chuông báo cuộc gọi đến và đặt hẹn giờ nhỡ 30 giây khi modal mở. */
 function handleIncomingModalVisibility(isModalOpen) {
   clearTimeout(ringTimer)
+  ringTimer = null
   if (isModalOpen) {
+    hasActiveRingtone = true
     callToneService.startIncomingRingtone()
     // Tự động chuyển thành cuộc gọi nhỡ nếu đổ chuông quá 30 giây.
     ringTimer = setTimeout(handleTimeout, 30000)
   } else {
-    callToneService.stopIncomingRingtone()
+    clearIncomingRingState()
   }
 }
 
 watch(() => props.isOpen, handleIncomingModalVisibility, { immediate: true })
 
-/** Phát yêu cầu nghe máy lên nơi sở hữu cuộc gọi; component không tự quyết định đã connected. */
-const handleAccept = () => {
-  clearTimeout(ringTimer)
-  callToneService.stopIncomingRingtone()
-  emit('accept', props.callData)
+/** Thu hồi bộ đếm đổ chuông và dừng chuông nếu modal bị unmount trong lúc đang đổ chuông. */
+function cleanupIncomingModalOnUnmount() {
+  clearIncomingRingState()
 }
 
-/** Phát yêu cầu từ chối lên App/service và kết thúc phần báo cuộc gọi đến của modal. */
-const handleReject = () => {
-  clearTimeout(ringTimer)
-  callToneService.stopIncomingRingtone()
-  callToneService.playCallEndedTone()
-  emit('reject', props.callData)
-}
-
-/** Báo cuộc gọi đến hết thời gian chờ để App/service ghi nhận missed và dọn nhánh tương ứng. */
-const handleTimeout = () => {
-  callToneService.stopIncomingRingtone()
-  callToneService.playCallEndedTone()
-  emit('timeout', props.callData)
-}
+onUnmounted(cleanupIncomingModalOnUnmount)
 </script>
 
 <style scoped>

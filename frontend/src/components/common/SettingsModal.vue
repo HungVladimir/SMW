@@ -57,13 +57,6 @@
             </button>
           </div>
         </div>
-
-        <div class="st-field-group">
-          <label class="st-label"
-            >Âm lượng chuông gọi đến (Ringtone Volume): {{ ringtoneVol }}%</label
-          >
-          <input v-model="ringtoneVol" disabled type="range" min="0" max="100" class="vol-slider" />
-        </div>
       </div>
 
       <div class="modal-foot">
@@ -96,7 +89,6 @@ const availableMics = ref([])
 const availableSpeakers = ref([])
 const selectedMic = ref(localStorage.getItem('smartcall_selected_mic') || 'default')
 const selectedSpeaker = ref(localStorage.getItem('smartcall_selected_speaker') || 'default')
-const ringtoneVol = ref(80)
 const saving = ref(false)
 
 /** Chỉ cho phép VU Meter hoạt động khi modal Cài đặt đang mở. */
@@ -397,10 +389,6 @@ const handleSave = async () => {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-}
-
-.vol-slider {
-  width: 100%;
 }
 
 .mic-meter-box {

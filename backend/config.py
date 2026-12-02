@@ -19,7 +19,6 @@ class Settings(BaseSettings):
     idp_client_secret: str = ""
     idp_discovery_url: str = ""
     idp_jwks_uri: str = ""
-    idp_logout_redirect: str = ""
     idp_scope: str = "openid"
     idp_pkce_enabled: bool = True
     idp_require_verified_email: bool = False
@@ -107,10 +106,6 @@ class Settings(BaseSettings):
         self.pg_schema = str(self.pg_schema or "").strip()
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", self.pg_schema):
             raise ValueError("PG_SCHEMA chỉ được chứa chữ cái, chữ số và dấu gạch dưới, không bắt đầu bằng chữ số.")
-        if self.idp_logout_redirect:
-            target = urlsplit(self.idp_logout_redirect)
-            if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
-                raise ValueError("IDP_LOGOUT_REDIRECT phải cùng origin với Web.")
         self.approval_contact_text = str(self.approval_contact_text or "").strip() or "quản trị viên hệ thống"
         self.admin_login_username = str(self.admin_login_username or "").strip()
         self.admin_login_password = str(self.admin_login_password or "")

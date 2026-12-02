@@ -1,12 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-/** Chọn trang mặc định của ứng dụng khi vào đường dẫn gốc. */
-const getFirstAvailableRoute = () => '/calls'
-
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/logout', name: 'SingleIdLoggedOut', redirect: '/calls' },
+    { path: '/logout', redirect: '/calls' },
     {
       path: '/callback',
       name: 'SingleIdCallback',
@@ -14,28 +11,25 @@ const router = createRouter({
       meta: { title: 'Đăng nhập Single ID' },
     },
     { path: '/login', redirect: '/calls' },
-    {
-      path: '/',
-      redirect: getFirstAvailableRoute,
-    },
+    { path: '/', redirect: '/calls' },
     {
       path: '/calls',
       name: 'Calls',
       component: () => import('../views/CallsView.vue'),
-      meta: { requiresAuth: true, title: 'Gọi điện & Danh bạ' },
+      meta: { title: 'Gọi điện & Danh bạ' },
     },
     { path: '/messages', redirect: '/calls' },
     {
       path: '/call-groups',
       name: 'CallGroups',
       component: () => import('../views/CallGroupsView.vue'),
-      meta: { requiresAuth: true, title: 'Gọi nhóm' },
+      meta: { title: 'Gọi nhóm' },
     },
     {
       path: '/history',
       name: 'History',
       component: () => import('../views/HistoryView.vue'),
-      meta: { requiresAuth: true, title: 'Lịch sử gọi' },
+      meta: { title: 'Lịch sử gọi' },
     },
     {
       path: '/admin',

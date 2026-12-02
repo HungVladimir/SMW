@@ -6,7 +6,6 @@ import { logger } from '../common/loggerService.js'
 const SKIPPABLE_PRIMARY_FAILURES = new Set([
   'TARGET_BUSY',
   'TARGET_RINGING',
-  'TARGET_DND',
   'TARGET_OFFLINE',
   'TARGET_CHANGED',
   'TARGET_NOT_FOUND',
@@ -180,7 +179,7 @@ export class GroupCallService {
         return { canceled: true, availableTargets: [] }
     }
 
-    // Lọc loại bỏ máy lẻ đang bận (talking/holding), đang đổ chuông, DND hoặc offline.
+    // Lọc loại bỏ máy lẻ đang bận (talking/holding), đang đổ chuông hoặc offline; DND chỉ là nhãn trạng thái.
     const availableTargets = []
     const busyTargets = []
     for (const ext of cleanList) {
@@ -245,9 +244,6 @@ export class GroupCallService {
         isGroupCall: true,
         isGroupHost: true,
         groupHostExtension: myExt,
-        groupTitle:
-          meta.groupTitle ||
-          `Cuộc gọi nhóm (${this.state.groupParticipantExtensions.length} người)`,
         groupParticipants: this.state.groupParticipantExtensions,
       })
 
@@ -284,8 +280,6 @@ export class GroupCallService {
     callState.activeCall.groupHostExtension = myExt
     callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
     callState.activeCall.savedGroupName = groupTitle || ''
-    callState.activeCall.groupTitle =
-      groupTitle || `Cuộc gọi nhóm (${this.state.groupParticipantExtensions.length} người)`
   }
 
   /** Lên lịch mời các thành viên còn lại sau nhánh đầu và phát lại lỗi nhánh đầu nếu xảy ra sớm. */
@@ -488,7 +482,7 @@ export class GroupCallService {
   }
 
   /** Nâng cuộc gọi 1-1 chiều gọi đi lên thành cuộc gọi nhóm và giữ quyền host cho người gọi ban đầu. */
-  _upgradeDirectCallToGroupHost(myExt, invitedCount) {
+  _upgradeDirectCallToGroupHost(myExt) {
     logger.info('CALL', '👥 Nâng cấp cuộc gọi 1-1 lên cuộc gọi nhóm Ad-hoc Conference...')
     this.state.isGroupCall = true
     this.state.isGroupHost = true
@@ -505,9 +499,6 @@ export class GroupCallService {
       callState.activeCall.isGroupHost = true
       callState.activeCall.groupHostExtension = myExt
       callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
-      callState.activeCall.groupTitle =
-        callState.activeCall.savedGroupName ||
-        `Cuộc gọi nhóm (${this.state.groupParticipantExtensions.length + invitedCount} người)`
     }
   }
 
@@ -533,7 +524,7 @@ export class GroupCallService {
     if (!this.state.isGroupCall && this.callService.hasActiveCall()) {
       if (callState.activeCall.direction !== 'outbound')
         throw new Error('Chưa xác định được người gọi ban đầu để tạo nhóm.')
-      this._upgradeDirectCallToGroupHost(myExt, extensions.length)
+      this._upgradeDirectCallToGroupHost(myExt)
       return { delegated: false }
     }
 
@@ -771,9 +762,6 @@ export class GroupCallService {
         this.state.groupParticipantExtensions.filter(isNotTimedOutPrimary)
       if (callState.activeCall) {
         callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
-        callState.activeCall.groupTitle =
-          callState.activeCall.savedGroupName ||
-          `Cuộc gọi nhóm (${this.state.groupParticipantExtensions.length} người)`
       }
       this.broadcastGroupStateViaPresence()
 
@@ -892,9 +880,6 @@ export class GroupCallService {
       this.state.groupParticipantExtensions.splice(idx, 1)
       if (callState.activeCall) {
         callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
-        callState.activeCall.groupTitle =
-          callState.activeCall.savedGroupName ||
-          `Cuộc gọi nhóm (${this.state.groupParticipantExtensions.length} người)`
       }
       this.broadcastGroupStateViaPresence()
     }
@@ -1222,9 +1207,6 @@ export class GroupCallService {
       this.state.groupParticipantExtensions.filter(isNotLeftParticipant)
     if (callState.activeCall) {
       callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
-      callState.activeCall.groupTitle =
-        callState.activeCall.savedGroupName ||
-        `Cuộc gọi nhóm (${this.state.groupParticipantExtensions.length} người)`
 
       // Khi một thành viên rời đi, nếu activeCall.number đang trỏ vào thành viên đó, chuyển sang thành viên tiếp theo còn lại
       if (callState.activeCall.number === leftExt) {
@@ -1317,7 +1299,6 @@ export class GroupCallService {
         groupParticipantExtensions: [...this.state.groupParticipantExtensions],
         groupConnectedExtensions: [...this.state.groupConnectedExtensions],
         groupPendingExtensions: [...this.state.groupPendingExtensions],
-        groupTitle: `Cuộc gọi nhóm (${this.state.groupConnectedExtensions.length} người)`,
       })
     }
   }

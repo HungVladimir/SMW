@@ -17,13 +17,7 @@ collect(sourceRoot)
 const errors = [],
   graph = new Map()
 const relative = (file) => path.relative(sourceRoot, file).replaceAll('\\', '/')
-const callStateFields = new Set([
-  'isRegistered',
-  'dialing',
-  'activeCall',
-  'incomingCall',
-  'callNotice',
-])
+const callStateFields = new Set(['isRegistered', 'dialing', 'activeCall', 'incomingCall'])
 // Badge đã được khôi phục theo yêu cầu mới; vẫn cấm ghim và read receipt.
 const removedFields = new Set(['pinned', 'readStatus', 'readers', 'updatePinnedMessage'])
 for (const file of files) {

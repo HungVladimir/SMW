@@ -1,12 +1,8 @@
 # Hướng dẫn frontend từ đầu đến cuối cho người mới
 
-Cập nhật 26/11/2026. Luồng hiện hành dùng DirectoryPanel ở màn gọi và CallGroupsView cho nhóm cá nhân. Màn Messages, ChatService cùng những mục liên quan bên dưới mô tả phiên bản cũ. [Luồng mới và cách kiểm thử](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
+Cập nhật 02/12/2026. Bản Web hiện hành chạy luồng Single ID SSO (không còn `LoginView.vue`, màn `MessagesView.vue`/`ChatService`, `RecordingService`, `SettingsService`, `assets/main.css` hay `services/realtime/eventBus.js`); `frontend/src/` gồm **51 file** runtime và bộ kiểm thử frontend đạt **241 test** trên **29 file** Vitest. Trạng thái Không làm phiền (DND) chỉ dùng để hiển thị bận trên giao diện, không chặn lệnh gọi; Lịch sử cuộc gọi giới hạn phạm vi 1 tháng gần nhất. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
 
 Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
-
-Cập nhật: 20/11/2026. Áp dụng cho D:/Project/Smart_Call_Web_Refactor, nhánh codex/refactor-architecture.
-
-Bản này đã chuyển sang cấu trúc phẳng, bỏ các tầng app/core/features/shared và tách UI gọi điện theo cụm. Hãy bắt đầu bằng chương 3 để nhìn cây thư mục, chương 4 để biết luồng chạy và chương 20 để có lộ trình đọc ngắn. Các chương nghiệp vụ còn lại giải thích từ View tới SDK/API và dữ liệu trả về.
 
 ## Cách đọc tài liệu
 
@@ -14,13 +10,13 @@ Bản này đã chuyển sang cấu trúc phẳng, bỏ các tầng app/core/fea
 
 1. Bắt đầu từ khái niệm và cách chạy.
 2. Hiểu cấu trúc và cách Web khởi động.
-3. Theo luồng đăng nhập, danh bạ và gọi một người.
-4. Đọc gọi nhóm, chat, lịch sử, ghi âm và cài đặt.
+3. Theo luồng đăng nhập Single ID, danh bạ và gọi một người.
+4. Đọc gọi nhóm, lịch sử, cài đặt thiết bị và quản trị.
 5. Hiểu request, response, state và sự kiện.
 6. Đọc phân tích lớp API so với Android.
 7. Dùng danh mục file, API và bài thực hành để tự lần code.
 
-Không cần thuộc cả 53 file source. Lần đầu chỉ cần nắm index.html, main.js, App.vue, router, createServices và một chức năng đang làm.
+Không cần thuộc cả 51 file source. Lần đầu chỉ cần nắm `index.html`, `main.js`, `App.vue`, `router/index.js`, `createServices.js` và một chức năng đang làm.
 
 ## Mục lục tra cứu
 
@@ -53,15 +49,15 @@ Bạn không cần học một mô hình kiến trúc lớn trước khi sửa d
 | Khái niệm | Hiểu đơn giản | Ví dụ trong code hiện tại |
 | --- | --- | --- |
 | View | Một trang do router chọn theo URL | views/CallsView.vue tại /calls |
-| Component | Một khối giao diện trong trang | DialerPanel, ActiveCallPanel, ContactCard |
-| Service | Thực hiện nghiệp vụ hoặc nói chuyện với Wazo | CallService trong services/calls/callService.js |
-| State | Dữ liệu Vue theo dõi để vẽ lại UI | callState.activeCall, recordingState |
-| Composable | Hàm use... quản lý tương tác hoặc tài nguyên của Vue | useContactFilters, useMicrophoneMeter |
+| Component | Một khối giao diện trong trang | DialerPanel, ActiveCallPanel, DirectoryPanel, ContactCard |
+| Service | Thực hiện nghiệp vụ hoặc nói chuyện với Wazo/backend | CallService trong services/calls/callService.js |
+| State | Dữ liệu Vue theo dõi để vẽ lại UI | callState.activeCall, userSessionState |
+| Composable | Hàm use... quản lý tương tác hoặc tài nguyên của Vue | useDirectoryResults, useMicrophoneMeter |
 | Helper/mapper | Hàm đổi hoặc định dạng dữ liệu, không tự gọi API | mapDirectoryContacts, getAvatarInitials |
 
-Một file .vue có template (HTML và sự kiện), script setup (dữ liệu/hàm) và style (CSS). ref thường giữ một giá trị; reactive giữ object có thể được Vue theo dõi; computed tính dữ liệu hiển thị từ state khác. Nếu service thay rooms hoặc tin nhắn qua proxy Vue, MessageList tự vẽ lại. Vì vậy sửa dữ liệu cần đi qua state/proxy đang được theo dõi, không chỉ sửa một object thô đứng ngoài nó.
+Một file .vue có template (HTML và sự kiện), script setup (dữ liệu/hàm) và style (CSS). ref thường giữ một giá trị; reactive giữ object có thể được Vue theo dõi; computed tính dữ liệu hiển thị từ state khác. Nếu service thay đổi state danh bạ hoặc cuộc gọi qua proxy Vue, DirectoryPanel hoặc ActiveCallPanel tự vẽ lại. Vì vậy sửa dữ liệu cần đi qua state/proxy đang được theo dõi, không chỉ sửa một object thô đứng ngoài nó.
 
-Frontend chạy trong trình duyệt. Backend riêng của repository chưa chạy; hiện Web gọi các dịch vụ Wazo qua SDK và HTTP. Thư mục backend chỉ giữ phạm vi chuẩn bị cho API/IdP. Mã Android trong FileQuest dùng để tham khảo, không tham gia build.
+Frontend chạy trong trình duyệt. Backend FastAPI trong thư mục `backend/` phục vụ Single ID (`/api/auth/*`), danh bạ (`/api/directory/*`), nhóm gọi (`/api/call-groups*`) và quản trị (`/api/admin/*`), còn thoại/WebSocket và CDR gọi trực tiếp Wazo qua SDK và HTTP. Mã Android trong FileQuest dùng để tham khảo, không tham gia build.
 
 SDK là thư viện @wazo/sdk. HTTP là request/response như lấy danh bạ; WebSocket mang sự kiện như có tin nhắn mới; WebRTC/SIP thiết lập thoại và media. Có token đăng nhập không đồng nghĩa thoại đã đăng ký SIP thành công.
 
@@ -104,14 +100,12 @@ scripts, tests, eslint.config.js và vitest.config.js là mã/cấu hình kiểm
 
 ## 3 Vì sao thư mục được chia như hiện tại
 
-Cập nhật ngày 20/11/2026: bỏ các tầng app/core/features/shared trong src. Giữ frontend/backend ở cấp repository theo yêu cầu; bên trong frontend dùng các thư mục quen thuộc. Không có thư mục app riêng và không có mã Android trong runtime. Theo phản hồi mới nhất, services được gom nhóm chức năng, chỉ sâu thêm một cấp.
+Cập nhật ngày 02/12/2026: giữ cấu trúc phẳng bỏ `app/core/features/shared` và hoàn tất đợt dọn mã SSO-only: gỡ `assets/main.css`, `services/realtime/eventBus.js`, `LoginView.vue`, `MessagesView.vue`/`ChatService`, `RecordingService`, `SettingsService` và `config/features.js` (`assets` và `config` hiện không còn file runtime). Services được gom một cấp theo nhóm chức năng.
 
-Cây source hiện tại có 53 file, 20 thư mục con. CallsView hiện 976 dòng (đã gồm comment giải thích) thay vì 3.748; phần UI được chia sang các component có tên cụ thể. Độ sâu lớn nhất dưới src là hai tầng thư mục: ví dụ components/call. Trước lượt đơn giản hóa có 44 thư mục con.
+Cây source hiện tại có **51 file** runtime (kiểm chứng bởi `check-architecture.mjs`). `CallsView.vue` hiện 801 dòng (đã gồm comment giải thích); phần UI được chia sang các component có tên cụ thể. Độ sâu lớn nhất dưới `src` là hai tầng thư mục: ví dụ `components/call`.
 
 ```text
 frontend/src/
-├── assets/
-│   └── main.css
 ├── components/
 │   ├── call/
 │   │   ├── ActiveCallPanel.vue
@@ -119,54 +113,50 @@ frontend/src/
 │   │   ├── DialerPanel.vue
 │   │   └── IncomingCallModal.vue
 │   ├── common/
-│   │   ├── DebugLogDrawer.vue
-│   │   └── SettingsModal.vue
+│   │   ├── SettingsModal.vue
+│   │   ├── UiIcon.vue
+│   │   └── UserAvatar.vue
 │   ├── contacts/
 │   │   ├── ContactCard.vue
-│   │   └── ContactsPanel.vue
-│   ├── layout/
-│   │   ├── AppHeader.vue
-│   │   └── AppSidebar.vue
-│   └── messages/
-│       ├── MessageComposer.vue
-│       └── MessageList.vue
+│   │   ├── ContactPresenceDot.vue
+│   │   └── DirectoryPanel.vue
+│   └── layout/
+│       ├── AppHeader.vue
+│       └── AppSidebar.vue
 ├── composables/
-│   ├── useContactFilters.js
-│   ├── useMicrophoneMeter.js
-│   └── useRecordingPlayer.js
-├── config/
-│   └── features.js
+│   ├── useDirectoryResults.js
+│   └── useMicrophoneMeter.js
 ├── router/
 │   └── index.js
 ├── services/
 │   ├── audio/
 │   │   ├── audioService.js
-│   │   ├── recordingService.js
 │   │   └── wazoPhone.js
 │   ├── auth/
+│   │   ├── adminApi.js
 │   │   ├── authService.js
 │   │   ├── sdkAuthenticationGate.js
-│   │   └── sessionScope.js
+│   │   ├── sessionScope.js
+│   │   └── singleIdApi.js
 │   ├── calls/
 │   │   ├── callApi.js
 │   │   ├── callService.js
 │   │   ├── groupCallService.js
 │   │   └── phoneEvents.js
 │   ├── common/
-│   │   ├── apiClient.js
-│   │   └── loggerService.js
+│   │   ├── loggerService.js
+│   │   └── smartCallApi.js
 │   ├── data/
-│   │   ├── chatService.js
+│   │   ├── callGroupsService.js
 │   │   ├── contactService.js
-│   │   ├── historyService.js
-│   │   └── settingsService.js
+│   │   └── historyService.js
 │   ├── realtime/
-│   │   ├── eventBus.js
 │   │   ├── wazoEventHandler.js
 │   │   └── wazoEvents.js
 │   ├── createServices.js
 │   └── index.js
 ├── state/
+│   ├── avatarState.js
 │   ├── callState.js
 │   └── sessionState.js
 ├── utils/
@@ -174,58 +164,58 @@ frontend/src/
 │   ├── callHistoryMapper.js
 │   ├── callPolicy.js
 │   ├── contactMapper.js
-│   ├── formatMessageDateTime.js
+│   ├── directorySearch.js
 │   └── userProfile.js
 ├── views/
+│   ├── AdminView.vue
+│   ├── CallbackView.vue
+│   ├── CallGroupsView.vue
 │   ├── CallsView.vue
-│   ├── HistoryView.vue
-│   ├── LoginView.vue
-│   └── MessagesView.vue
+│   └── HistoryView.vue
 ├── App.vue
 └── main.js
 ```
 
 | Thư mục | Đặt gì ở đây | Vì sao |
 | --- | --- | --- |
-| views | Bốn trang chính | Mở URL nào thì tìm View tương ứng |
+| views | Năm trang chính (Calls, CallGroups, History, Callback, Admin) | Mở URL nào thì tìm View tương ứng |
 | components/call | Bàn phím, khung đàm thoại, modal nhận/mời cuộc gọi | Những cụm người dùng nhìn thấy trên màn hình gọi |
-| components/contacts | Panel lọc danh bạ và một thẻ liên hệ | Panel giữ lựa chọn; ContactCard chỉ hiển thị/phát sự kiện |
-| components/messages | Danh sách và ô soạn tin | Không đưa việc dựng tin nhắn vào service |
-| components/common, layout | Modal dùng chung và khung ứng dụng | Không lẫn với nghiệp vụ API |
+| components/contacts | Panel tra cứu danh bạ, thẻ liên hệ và chấm presence | DirectoryPanel giữ tab/phân trang; ContactCard hiển thị và phát sự kiện |
+| components/common, layout | Modal dùng chung, Settings và khung ứng dụng | Không lẫn với nghiệp vụ API |
 | [UiIcon.vue](../frontend/src/components/common/UiIcon.vue) | Định nghĩa biểu tượng dùng chung | Import và gọi `<UiIcon name="phone" />`. Nếu cần chỉnh kích thước hoặc màu theo màn, truyền class hoặc thuộc tính SVG. |
 | services | Nghiệp vụ, SDK, HTTP, socket, session | Đường gọi phía Web dễ lần theo; không chia thêm folder cho từng file |
-| state | Trạng thái cuộc gọi và người đăng nhập | Chia theo chủ sở hữu dữ liệu, không nhân bản state tại mỗi component |
-| composables | Vòng đời/tương tác Vue | Tách mic, player, bộ lọc khỏi các trang |
+| state | Trạng thái cuộc gọi, avatar và hồ sơ | Chia theo chủ sở hữu dữ liệu, không nhân bản state tại mỗi component |
+| composables | Vòng đời/tương tác Vue | Tách kết quả danh bạ (`useDirectoryResults`) và mic meter (`useMicrophoneMeter`) khỏi trang |
 | utils | Mapper và hàm thuần | Kiểm thử dữ liệu riêng mà không cần mở giao diện |
-| router, config, assets | Điều hướng, cờ tính năng, CSS nền | Vai trò quen thuộc của ứng dụng Vue |
+| router | Điều hướng | Ánh xạ 5 view và các đường chuyển hướng cũ về `/calls` (`assets/main.css` và `config/features.js` đã gỡ) |
 
-Không phải mở toàn bộ cây để sửa một việc. Nếu sửa màu/nút của một liên hệ, mở ContactCard. Nếu sửa gửi tin, mở MessagesView rồi chatService. Nếu sửa quyền ADD_REQ, mở wazoEventHandler. Nếu sửa API hội nghị, mở callApi.
+Không phải mở toàn bộ cây để sửa một việc. Nếu sửa màu/nút của một liên hệ, mở `ContactCard`. Nếu sửa tạo/gọi nhóm đã lưu, mở `CallGroupsView` rồi `callGroupsService`. Nếu sửa quyền `ADD_REQ`, mở `wazoEventHandler`. Nếu sửa API hội nghị, mở `callApi`.
 
-CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và hội nghị nhiều nhánh có timer/cleanup khác nhau. Tuy nhiên cả hai đều nằm trong services/calls; không phải đi qua domain/adapters/state của từng feature.
+CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và hội nghị nhiều nhánh có timer/cleanup khác nhau. Tuy nhiên cả hai đều nằm trong `services/calls`; không phải đi qua domain/adapters/state của từng feature.
 
-services/createServices.js nối các dependency tại một nơi. services/index.js tạo bộ instance dùng cho ứng dụng thật. Việc giữ hai file giúp test tạo service với SDK được kiểm soát mà không khởi động SDK thật. Các service nghiệp vụ không import ngược index.js, View hoặc component.
+`services/createServices.js` nối các dependency tại một nơi. `services/index.js` tạo bộ instance dùng cho ứng dụng thật. Việc giữ hai file giúp test tạo service với SDK được kiểm soát mà không khởi động SDK thật. Các service nghiệp vụ không import ngược `index.js`, View hoặc component.
 
 
 ### Các nhóm trong services
 
 | Nhóm | Chứa gì | Khi nào tìm ở đây |
 | --- | --- | --- |
-| auth | authService, sdkAuthenticationGate, sessionScope | Đăng nhập/khôi phục/thu hồi phiên, request cũ |
-| calls | callService, groupCallService, callApi, phoneEvents | Gọi, nghe, cúp, DTMF, hội nghị và callback SDK |
-| audio | audioService, recordingService, wazoPhone | Âm báo, ghi âm, mic/loa, remote stream và auto-hold SDK |
-| realtime | wazoEvents, wazoEventHandler, eventBus | Socket, reconnect, presence và phân phối event server |
-| data | contactService, chatService, historyService, settingsService | Danh bạ, chat, CDR và cấu hình dịch vụ Wazo |
-| common | apiClient, loggerService | HTTP và nhật ký dùng chung |
+| auth | `authService`, `sdkAuthenticationGate`, `sessionScope`, `singleIdApi`, `adminApi` | Đăng nhập/khôi phục/thu hồi phiên, Single ID, API quản trị và guard request cũ |
+| calls | `callService`, `groupCallService`, `callApi`, `phoneEvents` | Gọi, nghe, cúp, DTMF, hội nghị và callback SDK |
+| audio | `audioService`, `wazoPhone` | Âm báo, thiết bị mic/loa, remote stream và auto-hold SDK |
+| realtime | `wazoEvents`, `wazoEventHandler` | Socket, reconnect, presence và xử lý envelope trực tiếp từ WebSocket (đã bỏ `eventBus.js`) |
+| data | `contactService`, `callGroupsService`, `historyService` | Danh bạ, nhóm gọi đã lưu và lịch sử CDR |
+| common | `smartCallApi`, `loggerService` | Gọi API backend cùng origin và ghi log ra console |
 
-index.js và createServices.js vẫn ở gốc services. Không thêm index trung gian cho từng nhóm; import trỏ thẳng file cần dùng. Nhóm realtime quản lý sự kiện WebSocket; phoneEvents thuộc calls vì đó là callback thoại của SDK. wazoPhone thuộc audio vì nó giữ thiết bị, stream và cách xử lý auto-hold, không tạo phiên xác thực.
+`index.js` và `createServices.js` vẫn ở gốc `services`. Không thêm index trung gian cho từng nhóm; import trỏ thẳng file cần dùng. Nhóm `realtime` quản lý sự kiện WebSocket; `phoneEvents` thuộc `calls` vì đó là callback thoại của SDK. `wazoPhone` thuộc `audio` vì nó giữ thiết bị, stream và cách xử lý auto-hold, không tạo phiên xác thực.
 
 ## 4 Từ khi mở URL đến khi thấy trang
 
-1. frontend/index.html tải /src/main.js.
-2. main.js tạo ứng dụng Vue, cài router rồi mount App.vue.
-3. services/index.js sử dụng createServices để tạo các instance. SDK thật chỉ được lắp ở điểm này.
-4. router/index.js chọn LoginView, CallsView, MessagesView hoặc HistoryView và kiểm tra yêu cầu đăng nhập/cờ màn hình.
-5. App.vue quản lý Header, Sidebar, KeepAlive, Settings và modal cuộc gọi đến. Khi thu hồi phiên, App bỏ view riêng tư trước khi đợi điều hướng xong.
+1. `frontend/index.html` tải `/src/main.js`.
+2. `main.js` tạo ứng dụng Vue, cài router và chờ `router.isReady()` rồi mount `App.vue` (không còn import `assets/main.css`).
+3. `services/index.js` sử dụng `createServices` để tạo các instance. SDK thật chỉ được lắp ở điểm này.
+4. `router/index.js` chọn `CallbackView` (`/callback`), `CallsView` (`/calls`), `CallGroupsView` (`/call-groups`), `HistoryView` (`/history`) hoặc `AdminView` (`/admin`); các đường dẫn `/`, `/login`, `/logout`, `/messages` đều chuyển về `/calls`.
+5. `App.vue` quản lý `AppHeader`, `AppSidebar`, `KeepAlive`, `SettingsModal` và `IncomingCallModal`. Khi chưa đăng nhập hoặc bị thu hồi phiên, `App.vue` ẩn layout riêng tư và điều hướng qua Single ID (`authService.beginSingleIdLogin()`).
 6. View tải dữ liệu qua service và truyền dữ liệu cho component. Service đổi state; Vue vẽ lại phần phụ thuộc.
 
 ```mermaid
@@ -241,29 +231,29 @@ flowchart LR
   State --> Component
 ```
 
-Ví dụ ở CallsView: DialerPanel phát dial; View gọi callService.startCall. ActiveCallPanel phát mute/record/hangup. ContactsPanel phát call/message/favorite/start-group. AddParticipantModal chỉ trả danh sách máy lẻ đã chọn. Không component con nào trong luồng này tự tạo token, URL hoặc socket.
+Ví dụ ở `CallsView`: `DialerPanel` phát `dial`; View gọi `callService.startCall`. `ActiveCallPanel` phát `mute`/`hangup`/`add-participant`. `DirectoryPanel` phát `call`/`remember`/`favorite`/`clear-search`/`clear-recent`. `AddParticipantModal` chỉ trả danh sách máy lẻ đã chọn. Không component con nào trong luồng này tự tạo token, URL hoặc socket.
 
-Ứng dụng vẫn là Web SPA một phiên trong một tab. State module dùng chung cho SPA, không được hiểu là kiến trúc SSR hoặc nhiều người dùng đồng thời trong cùng runtime.
+Ứng dụng là Web SPA dùng chung `smartcall_client_id` trong `localStorage` giữa các tab cùng trình duyệt để khớp với cơ chế refresh token. State module trong RAM thuộc runtime của từng tab.
 
 ## 5 Đăng nhập khôi phục phiên và đăng xuất
 
 ### Người dùng thao tác ở đâu
 
-Mở /login, nhập username/password và bấm đăng nhập. LoginView có username, password, loading, errorMessage và handleLogin. loading chặn bấm lại trong khi lệnh chưa hoàn tất.
+Web hiện chỉ dùng **Single ID SSO** (`LoginView.vue` đã gỡ bỏ). Khi người dùng mở `/calls` mà chưa có phiên hợp lệ, `App.vue` hiển thị khung chờ SSO và tự gọi `authService.beginSingleIdLogin()` để chuyển sang `/api/auth/login`.
 
-handleLogin gọi authService.login(submittedUsername, password). Sau thành công, view lưu lựa chọn nhớ username, đặt cờ smartcall_logged_in, phát sự kiện thành công và chuyển /calls. Nó không tự lấy danh bạ hoặc tự cấu hình SIP ở template.
+Sau khi IdP xác thực xong, trình duyệt quay về `/callback` (`CallbackView.vue`). Trang này kiểm tra hồ sơ từ `GET /api/auth/user_info`, yêu cầu backend cấp phiên Wazo qua `POST /api/auth/wazo-session`, hoàn tất `authService.completeSingleIdLogin()`, xử lý bước xác nhận chứng chỉ Wazo nếu trình duyệt chưa tin cậy HTTPS tổng đài, rồi chuyển về `/calls`.
 
 ### AuthService thực hiện những bước nào
 
-1. Gọi logout để vô hiệu scope cũ và dọn state; đợi SDK cleanup đã được ghi nhận.
-2. initializeAuthentication cấu hình SDK bằng client ID và host.
-3. authenticateCredentials đi qua SdkAuthenticationGate rồi mới initialize/gọi sdk.Auth.logIn. Thời gian chờ ở Web được giới hạn 15 giây, nhưng khóa SDK vẫn được giữ đến khi request và cleanup thật sự kết thúc.
+1. Gọi `logout` để vô hiệu scope cũ và dọn state; đợi SDK cleanup đã được ghi nhận.
+2. `initializeAuthentication` cấu hình SDK bằng client ID (`smartcall_client_id` dùng chung các tab trong `localStorage` qua `getOrCreateBrowserClientId()`) và host.
+3. `validateSdkSession` / `authenticateCredentials` đi qua `SdkAuthenticationGate` để tuần tự hóa thao tác SDK. Thời gian chờ ở Web được giới hạn, nhưng khóa SDK vẫn được giữ đến khi request và cleanup thật sự kết thúc.
 4. Khi có session, kiểm tra context còn đúng; lấy token, refreshToken, UUID và thông tin SDK.
-5. synchronizeUserProfile gọi GET /api/confd/1.1/users/me nếu có thể, rồi mapUserProfile ghép thông tin SDK/Confd thành hồ sơ Web.
-6. Nạp lại lịch sử, thực hiện cơ chế thu hồi phiên thiết bị khác khi đủ dữ liệu, mở EventConnection và yêu cầu CallService.connect.
-7. Gửi presence available, tạo session health timer rồi trả session cho view.
+5. `synchronizeUserProfile` gọi `GET /api/confd/1.1/users/{uuid}` (và `ensureProfileEmail` nếu cần), rồi `mapUserProfile` ghép thông tin SDK/Confd/Single ID thành hồ sơ Web trong `userSessionState`.
+6. Nạp lại lịch sử, thực hiện cơ chế thu hồi phiên thiết bị khác khi đủ dữ liệu, mở `EventConnection` và yêu cầu `CallService.connect`.
+7. Gửi presence `available`, tạo session health timer rồi trả session cho caller.
 
-SDK Auth tự thực hiện thêm các bước HTTP bên trong thư viện. Không nên coi sdk.Auth.logIn là một API giả lập chỉ trả token. Nó cũng có state, nạp hồ sơ và quản lý kết nối SDK.
+SDK Auth tự thực hiện thêm các bước HTTP bên trong thư viện. Không nên coi `sdk.Auth` là API giả lập chỉ trả token. Nó cũng có state, nạp hồ sơ và quản lý kết nối SDK.
 
 ### Server và SDK trả dữ liệu ra sao
 
@@ -280,23 +270,23 @@ Với raw token response kiểu Wazo mà SDK xử lý, những trường quan tr
 }
 ```
 
-SDK chuyển raw response thành Session có các thuộc tính như token, uuid, profile và các phương thức như primaryNumber(). Đây không còn là JSON thuần. AuthService dùng Session đó; userSessionState chỉ giữ hồ sơ đơn giản cho Vue.
+SDK chuyển raw response thành Session có các thuộc tính như `token`, `uuid`, `profile` và các phương thức như `primaryNumber()`. Đây không còn là JSON thuần. `AuthService` dùng Session đó; `userSessionState` chỉ giữ hồ sơ đơn giản cho Vue.
 
-mapUserProfile ưu tiên UUID từ session, máy lẻ từ primaryNumber hoặc Confd lines, tên từ profile SDK/Confd và phòng ban từ các trường đã hỗ trợ. Không có máy lẻ thật thì giá trị model có thể rỗng; không tự thêm số mẫu để biến thành người dùng hợp lệ.
+`mapUserProfile` ưu tiên UUID từ session, máy lẻ từ `primaryNumber` hoặc Confd lines, tên từ profile SDK/Confd và phòng ban từ các trường đã hỗ trợ. Không có máy lẻ thật thì giá trị model có thể rỗng; không tự thêm số mẫu để biến thành người dùng hợp lệ.
 
 ### Khôi phục và làm mới
 
-App gọi restoreSession khi cần khôi phục token đã lưu. AuthService dùng SDK validateToken. Nếu token cũ không dùng được và có refreshToken, refreshAccessToken POST /api/auth/0.1/token với client_id, refresh_token và expiration; sau đó xác minh lại.
+`App.vue` gọi `restoreSession` khi cần khôi phục token đã lưu. `AuthService` kiểm tra hồ sơ Single ID (`getSingleIdProfile()`) và dùng SDK `validateToken`. Nếu token cũ không dùng được và có `refreshToken`, `refreshAccessToken` gọi `POST /api/auth/0.1/token` với `client_id` (lấy từ `this.clientId || this.getOrCreateBrowserClientId()`), `refresh_token` và `expiration`; sau đó xác minh lại. Khi khôi phục thất bại (kể cả khi `sdkAuthentication.isAuthenticationPending` đang giữ lock), `restoreSession` chờ `this.logout()` hoặc `this.singleIdLogoutPromise` hoàn tất `POST /api/auth/logout` trước khi `App.vue` chuyển hướng sang `/api/auth/login`.
 
-verifySessionHealth dùng HEAD /api/auth/0.1/token/{token}. Các timer kiểm tra có thể phát hiện token hết hạn. Sự tồn tại của timer không bảo đảm mọi trường hợp mất mạng/thu hồi đã được xử lý hoàn chỉnh.
+`verifySessionHealth` dùng `HEAD /api/auth/0.1/token/{token}`. Các timer kiểm tra có thể phát hiện token hết hạn. Sự tồn tại của timer không bảo đảm mọi trường hợp mất mạng/thu hồi đã được xử lý hoàn chỉnh.
 
 ### Logout và những điều cần nhớ
 
-Logout dọn token/UUID/các cache phiên trong RAM, ngắt thoại/socket và tăng epoch của sessionScope. Ngoại lệ mới: cache metadata bộ đếm tin đến được giữ theo tài khoản/máy chủ để đăng nhập lại còn số. localStorage giữ một số cấu hình kỹ thuật và lựa chọn khôi phục; RAM giữ phòng, tin nhắn và danh bạ đang sử dụng.
+`logout()` dọn token/UUID/`smartcall_client_id`/các cache phiên trong RAM, gọi `POST /api/auth/logout` (có `X-CSRF-Token`, đã gỡ luồng `idp-logout`), ngắt thoại/socket và tăng epoch của `sessionScope`. `localStorage` chỉ giữ thông tin phiên kỹ thuật và lựa chọn thiết bị âm thanh cục bộ (`smartcall_selected_mic`, `smartcall_selected_speaker`).
 
-sessionScope là cơ chế chống kết quả cũ ghi vào phiên mới. Nếu A đang tải tin rồi B đăng nhập, tác vụ A không được phép cập nhật rooms của B. Cơ chế kiểm tra cả trước/sau request và sau khi đọc body JSON/blob.
+`sessionScope` là cơ chế chống kết quả cũ ghi vào phiên mới. Nếu phiên A đang tải dữ liệu rồi phiên B đăng nhập, tác vụ của A không được phép cập nhật state của B. Cơ chế kiểm tra cả trước/sau request và sau khi đọc body JSON.
 
-Bản vá đã thêm SdkAuthenticationGate để chặn đăng nhập mới khi request SDK cũ còn chạy; kết quả muộn phải cleanup trước khi mở khóa. Nếu SDK treo hoặc cleanup lỗi, người dùng phải chờ hoặc tải lại trang. handleSessionRevocation nay dọn phiên qua logout và App bỏ UI riêng tư ngay. Chi tiết kiểm chứng và trạng thái các mục audit nằm ở phần cập nhật đầu FOLLOWUP_AUDIT_2026-11-19.md.
+`SdkAuthenticationGate` chặn đăng nhập mới khi request SDK cũ còn chạy; kết quả muộn phải cleanup trước khi mở khóa. Nếu SDK treo hoặc cleanup lỗi, người dùng phải chờ hoặc tải lại trang. `handleSessionRevocation` dọn phiên qua `logout` và `App.vue` gỡ UI riêng tư ngay. Chi tiết kiểm chứng nằm ở [VERIFICATION.md](refactor/VERIFICATION.md).
 
 ## 6 Danh bạ presence tìm kiếm và yêu thích
 
@@ -304,23 +294,23 @@ Bấm vào avatar đã tải để xem ảnh lớn. `UserAvatar` mở hộp tho�
 
 `ContactService.listPublishedContacts()`, `listDepartments()` và tra UUID thông thường để backend chọn cùng một nguồn. Khi bấm sao trên liên hệ trả từ PostgreSQL, ContactService đọc đúng nguồn Dird theo UUID người dùng để lấy ID bản ghi trước khi gửi yêu cầu ghi. Nếu tra không ra bản ghi xác định được, Web báo lỗi và giữ trạng thái Yêu thích hiện tại. Bước kiểm tra máy lẻ và presence trước khi gọi vẫn do Dird và Chatd xử lý.
 
-**Đường đọc UI hiện tại:** CallsView tải danh bạ và xử lý lệnh; ContactsPanel giữ bộ lọc, phòng ban và lựa chọn gọi nhóm; ContactCard hiển thị một người và phát sự kiện. Hai component nhận contacts/current extension/canInvite qua props, không đọc service hoặc token trực tiếp.
+**Đường đọc UI hiện tại:** `CallsView` tải danh bạ/yêu thích và xử lý lệnh; `DirectoryPanel` giữ tab (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), bộ lọc và điều khiển thông qua composable `useDirectoryResults`; `ContactCard` hiển thị một người (`UserAvatar` + `ContactPresenceDot`) và phát sự kiện. Hai component nhận dữ liệu/hàm tải qua props, không đọc service hoặc token trực tiếp.
 
 ### Cách dùng trên giao diện
 
-Vào Gọi điện và Danh bạ ở /calls. Người dùng có thể tìm tên/máy lẻ, lọc phòng ban/trạng thái, xem người có thể gọi, đánh dấu yêu thích, gọi hoặc mở chat từ liên hệ. ContactService phục vụ cả Calls, Messages và History nên nó nằm ở services/data/contactService.js thay vì giấu trong CallsView.
+Vào Gọi điện và Danh bạ ở `/calls`. Người dùng có thể tìm theo tên/máy lẻ/mã nhân viên/email, lọc bộ phận, xem Yêu thích theo trạng thái trực tuyến/ngoại tuyến, đánh dấu yêu thích hoặc bấm gọi. `ContactService` phục vụ cho `CallsView`, `CallGroupsView` và làm giàu dữ liệu `HistoryView` nên nằm ở `services/data/contactService.js`.
 
-CallsView.loadContacts và refreshContacts gọi contactService.getContacts. useContactFilters giữ searchTerm, activeTab, selectedDepartment và các computed lọc danh sách. Bộ lọc chỉ tính từ dữ liệu đã tải, không có endpoint tìm kiếm riêng cho mỗi lần gõ trong UI này.
+`CallsView` truyền `loadDirectoryContacts`, `loadDepartments`, `refreshVisiblePresence` và `hydrateMissingDirectoryContacts` vào `DirectoryPanel` (với `useDirectoryResults`). Cả `ContactService.hydrateContactsByUuid()` và `CallsView.hydrateMissingDirectoryContacts()` kiểm tra `(!email || !dept)` để bổ sung đầy đủ cả email lẫn bộ phận qua `/api/directory/members` khi cache còn thiếu một trong hai trường.
 
 ### Đường đi của dữ liệu danh bạ
 
-1. getContacts gọi fetchFavorites để lấy ID yêu thích qua GET /api/dird/0.1/directories/favorites/default.
-2. Hỏi danh sách nguồn bằng GET /api/dird/0.1/directories/default/sources?backend=wazo.
-3. Nếu có sourceUuid, tải GET /api/dird/0.1/backends/wazo/sources/{sourceUuid}/contacts?limit=1000.
-4. Nếu cách trên không có dữ liệu, thử lookup/default?term=1 theo logic hiện tại. Đây là cách dự phòng đang có, không phải khẳng định term=1 luôn trả toàn bộ danh bạ.
-5. mapDirectoryContacts chuẩn hóa response.
-6. loadPresencesForContacts hỏi trạng thái của các UUID.
-7. Lọc bỏ chính người đăng nhập, sắp xếp và gán currentContacts. Vue đọc lại computed contacts.
+Luồng hiện hành gửi truy vấn qua FastAPI (`smartCallApi.js`) để đọc danh bạ toàn nguồn theo quyền token:
+
+1. `listPublishedContacts` gọi `GET /api/directory/contacts`, `listDepartments` gọi `GET /api/directory/departments`, còn `listFavorites` kết hợp `GET /api/dird/0.1/directories/favorites/default` với `hydrateContactsByUuid()` (`GET /api/directory/members?ids=...`).
+2. `ContactService` vẫn hỗ trợ đọc/tra cứu Dird trực tiếp cho nhánh tương thích và xác minh chủ máy lẻ trước khi gọi (`getOrLookupContact`): kiểm tra `sources?backend=wazo`, `contacts`, hoặc `directories/lookup/default?term=...`.
+3. `mapDirectoryContacts` chuẩn hóa response thành model thống nhất (giữ cả `email`, `dept`, `departmentState`).
+4. `refreshDirectoryPresence` / `loadPresencesForContacts` đọc trạng thái theo lô từ Chatd và cập nhật qua WebSocket.
+5. `_mergeContactFields()` hợp nhất email/bộ phận mới và xóa cờ `departmentState === 'empty'` cũ khi bổ sung được `dept`.
 
 Dird có thể trả items hoặc bảng column_types/results. Mapper tồn tại để CallsView không phải biết cả hai schema.
 
@@ -374,47 +364,47 @@ Event tới trước Promise call được giữ tạm và chỉ phát lại khi
 
 ### Các điểm bắt đầu
 
-Người dùng nhập số trên DialerPanel rồi bấm Gọi; bấm nút gọi ở liên hệ; hoặc bấm gọi lại ở History/Messages. Những màn hình khác thường điều hướng sang /calls với query để CallsView bắt đầu thao tác, không tự tạo một CallService khác.
+Người dùng nhập số trên `DialerPanel` rồi bấm Gọi; bấm nút gọi ở liên hệ trong `DirectoryPanel`; gọi một nhóm đã lưu ở `CallGroupsView`; hoặc bấm gọi lại ở `HistoryView`. Những màn hình khác điều hướng sang `/calls` với query (`number`, `autocall`, ...) để `CallsView` bắt đầu thao tác, không tự tạo một `CallService` khác.
 
-DialerPanel nhận modelValue/contact/isCalling/isDialing qua props. Khi bấm phím, nó emit digit; khi bấm Gọi, nó emit dial. CallsView nhận sự kiện và handleDial gọi callService.startCall(targetExtension). Controller là nơi kiểm tra nghiệp vụ cuối cùng.
+`DialerPanel` nhận `modelValue`/`contact`/`isCalling`/`isDialing` qua props. Khi bấm phím, nó emit `digit`; khi bấm Gọi, nó emit `dial`. `CallsView` nhận sự kiện và `handleDial` gọi `callService.startCall(targetExtension)`. Service gọi là nơi kiểm tra nghiệp vụ cuối cùng.
 
-Khi người dùng ngừng gõ khoảng 300 ms, CallsView tra đúng máy lẻ qua ContactService, kể cả khi người nhận nằm ngoài trang danh bạ đang mở. Bàn phím, danh bạ và modal mời người dùng chung chấm xanh khi đã xác nhận liên hệ đang kết nối. Chấm xám dùng khi ngoại tuyến hoặc khi chưa xác nhận được kết nối.
+Khi người dùng ngừng gõ khoảng 300 ms, `CallsView` tra đúng máy lẻ qua `ContactService`, kể cả khi người nhận nằm ngoài trang danh bạ đang mở. Bàn phím, danh bạ và modal mời người dùng chung chấm xanh khi đã xác nhận liên hệ đang kết nối (kể cả khi đang bận hoặc bật DND). Chấm xám dùng khi ngoại tuyến hoặc khi chưa xác nhận được kết nối.
 
-Khi bấm Gọi, CallService đọc lại máy lẻ từ Dird. Nếu người dùng gọi từ thẻ liên hệ hoặc lịch sử có UUID và số vừa đổi chủ, Web yêu cầu chọn lại trước khi gửi SIP. Khi gọi nhóm, A vẫn là host. Nếu SIP xác nhận nhánh đầu kết thúc trước lúc mời xong, dịch vụ giữ các lời mời còn lại và chuyển sang nhánh đã mở khi có thể.
+Khi bấm Gọi, `CallService` đọc lại máy lẻ từ Dird. Nếu người dùng gọi từ thẻ liên hệ hoặc lịch sử có UUID và số vừa đổi chủ, Web yêu cầu chọn lại trước khi gửi SIP. Khi gọi nhóm, A vẫn là host. Nếu SIP xác nhận nhánh đầu kết thúc trước lúc mời xong, dịch vụ giữ các lời mời còn lại và chuyển sang nhánh đã mở khi có thể.
 
 ### Các bước của startCall
 
 1. Chuẩn hóa máy lẻ; chặn số rỗng, gọi chính mình, cuộc gọi đang hoạt động hoặc thao tác trùng.
-2. Tìm contact trong cache hoặc qua getOrLookupContact. Giữ khóa dialing trong lúc lookup còn chờ.
-3. Với gọi một người, CallService đọc presence mới của người nhận trước khi gửi lệnh SIP. Nếu thiếu dữ liệu hoặc đọc thất bại thì báo chưa xác minh được trạng thái. callPolicy chặn người đang bận, đang đổ chuông, bật Không làm phiền hoặc ngoại tuyến.
+2. Tìm contact trong cache hoặc qua `getOrLookupContact`. Giữ khóa `dialing` trong lúc lookup còn chờ.
+3. Với gọi một người, `CallService` đọc presence mới của người nhận trước khi gửi lệnh SIP. Nếu thiếu dữ liệu hoặc đọc thất bại thì báo chưa xác minh được trạng thái. `callPolicy` chặn người đang bận (`busy`, `talking`, `holding`), đang đổ chuông (`ringing`, `progressing`) hoặc ngoại tuyến (`offline`, `unavailable`); trạng thái Không làm phiền (`dnd`) chỉ hiển thị bận trên giao diện, không chặn lệnh gọi.
 4. Kiểm tra thiết bị phù hợp nếu API trình duyệt có hỗ trợ, rồi kiểm tra lại context/thế hệ.
-5. Tạo activeCall cục bộ với callId của Web, thông tin người nhận, direction outbound và status ringing.
-6. Bật âm ringback, gọi placeSdkCall. Hàm này dùng sdk.Phone.call(extension, false), tức không bật camera.
-7. Nhận SDK session và gắn vào activeCall nếu vẫn là lượt gọi đó. Kết quả success của lệnh chưa đồng nghĩa bên kia đã nghe máy.
+5. Tạo `activeCall` cục bộ với `callId` của Web, thông tin người nhận, `direction: 'outbound'` và `status: 'ringing'`.
+6. Bật âm ringback, gọi `placeSdkCall`. Hàm này dùng `sdk.Phone.call(extension, false)`, tức không bật camera.
+7. Nhận SDK session và gắn vào `activeCall` nếu vẫn là lượt gọi đó. Kết quả `success` của lệnh chưa đồng nghĩa bên kia đã nghe máy.
 
-CallService.connect đăng ký callback với SDK trước lệnh connect để không bỏ lỡ ON_REGISTERED phát sớm. Có token đăng nhập nhưng chưa ON_REGISTERED thì Header chưa được báo SIP sẵn sàng.
+`CallService.connect` đăng ký callback với SDK trước/sau bước kết nối để không bỏ lỡ `ON_REGISTERED` phát sớm. Có token đăng nhập nhưng chưa `ON_REGISTERED` thì Header chưa được báo SIP sẵn sàng.
 
 ### Kết quả không chỉ là một response JSON
 
-sdk.Phone.call trả session để điều khiển nhánh gọi. Sau đó SDK phát các sự kiện như ON_PROGRESS, ON_CALL_ACCEPTED, ON_CALL_FAILED, ON_CALL_ENDED. phoneEventHandlers tạo các callback; CallService gắn/gỡ chúng.
+`sdk.Phone.call` trả session để điều khiển nhánh gọi. Sau đó SDK phát các sự kiện như `ON_PROGRESS`, `ON_CALL_ACCEPTED`, `ON_CALL_FAILED`, `ON_CALL_ENDED`. `phoneEvents.js` tạo các callback; `CallService` gắn/gỡ chúng.
 
 | Tín hiệu hoặc state | Web làm gì |
 | --- | --- |
-| ON_REGISTERED | callState.isRegistered=true |
-| ON_PROGRESS | Giữ trạng thái đổ chuông nếu chưa connected |
-| ON_CALL_ACCEPTED | Gắn session, chuyển connected, đặt startTime, chạy đồng hồ |
-| ON_CALL_FAILED hoặc REJECTED | Kết thúc nhánh/cuộc gọi theo lý do |
-| ON_CALL_ENDED | Chạy cleanup và ghi lịch sử tạm |
+| `ON_REGISTERED` | `callState.isRegistered = true` |
+| `ON_PROGRESS` | Giữ trạng thái đổ chuông nếu chưa `connected` |
+| `ON_CALL_ACCEPTED` | Gắn session, chuyển `connected`, đặt `startTime`, chạy đồng hồ |
+| `ON_CALL_FAILED` hoặc `REJECTED` | Kết thúc nhánh/cuộc gọi theo lý do |
+| `ON_CALL_ENDED` | Chạy cleanup và ghi lịch sử tạm |
 
-PhoneAdapter hỗ trợ gắn remote MediaStream vào audio element dự phòng và áp dụng mic/loa. MediaStream là luồng âm thanh sống, không phải file JSON hoặc bản ghi âm. File ghi âm server thuộc RecordingService, một việc khác.
+`PhoneAdapter` hỗ trợ gắn remote `MediaStream` vào audio element dự phòng và áp dụng mic/loa đã chọn. `MediaStream` là luồng âm thanh sống, không phải file JSON hoặc bản ghi âm.
 
 ### Gọi đến và nghe máy
 
-ON_CALL_INCOMING đi vào createCallIncomingHandler, tìm tên liên hệ rồi ghi callState.incomingCall. App.vue đọc state này và mở IncomingCallModal, kể cả người dùng đang ở trang Messages.
+`ON_CALL_INCOMING` đi vào `createCallIncomingHandler`, tìm tên liên hệ rồi ghi `callState.incomingCall`. `App.vue` đọc state này và mở `IncomingCallModal` ở mọi trang đang đăng nhập. Trong `IncomingCallModal.vue`, các hàm `handleAccept`/`handleReject`/`handleTimeout` được khai báo trước `watch(..., { immediate: true })` và dọn `ringTimer`/chuông trong `onUnmounted`.
 
-Bấm Nghe máy phát accept từ modal; App gọi acceptIncomingCall. Controller dựng activeCall với status answering, xóa incomingCall và await SDK accept. Chỉ khi SDK xác nhận kết nối, handler mới chuyển connected và chạy thời gian đàm thoại.
+Bấm Nghe máy phát `accept` từ modal; `App.vue` gọi `acceptIncomingCall`. `CallService` dựng `activeCall` với `status: 'answering'`, xóa `incomingCall` và `await` SDK accept. Chỉ khi SDK xác nhận kết nối, handler mới chuyển `connected` và chạy thời gian đàm thoại.
 
-Bấm Từ chối hoặc hết thời gian đổ chuông đi qua reject/miss và cleanup. Nếu đang bận, handler hiện có nhánh từ chối cuộc gọi mới và ghi CDR nhỡ.
+Bấm Từ chối hoặc hết thời gian đổ chuông đi qua `rejectIncomingCall` / `missIncomingCall` và cleanup (`CallService` xóa `incomingCall`/`currentCallSession` rồi phát `playCallEndedTone()` một lần duy nhất; modal chỉ dừng chuông đến và timer). Nếu đang bận, `rejectBusyIncomingCall()` gọi `callSession.reject()` hoặc trực tiếp `sdk.Phone.reject(callSession)` (không gọi `callService.rejectSdkCall()` để tránh tắt âm chờ hoặc ngắt cuộc gọi đi đang hoạt động) và ghi CDR nhỡ.
 
 ### Mute DTMF và cúp máy
 
@@ -475,81 +465,17 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 ## 9 Tin nhắn phòng trực tiếp và phòng nhóm
 
-### Giao diện và các phần được chia
-
-MessagesView là trang chọn phòng và thực hiện lệnh. MessageList chỉ hiển thị nội dung/thời gian/lỗi gửi và cung cấp scrollToBottom. MessageComposer quản lý textarea, kích thước, phím Enter/IME rồi phát sự kiện send; quyết định gọi API nằm ở ChatService.
-
-Người dùng có thể mở phòng, gửi tin, mở chat từ liên hệ, tạo nhóm có nhiều người và gọi điện từ phòng. Ghim và trạng thái đã gửi/đã xem vẫn được bỏ. Theo yêu cầu mới 20/11/2026, badge tin đến chưa mở đã được khôi phục ở menu và từng hội thoại, cùng cache tạm theo tài khoản/máy chủ; xem chương 22.
-
-### Tải danh sách và mở phòng
-
-MessagesView.loadRooms gọi ChatService.getRooms. Service GET /api/chatd/1.0/users/me/rooms, ánh xạ users thành members, tìm thông tin từ ContactService và phân loại phòng trực tiếp/phòng nhóm theo logic hiện tại.
-
-Phòng là một model UI có id, title, isDirect, members, messages, preview, updatedAt... JSON server và model UI không giống hệt nhau. Preview là nội dung xem trước của tin cuối, không phải endpoint riêng.
-
-Service có thể tải trước tối đa 15 tin gần nhất cho các phòng chưa có messages. Chọn phòng gọi getRoomMessages(roomId), mặc định limit 50, sắp xếp thời gian và ánh xạ thành các bubble. roomSelectionVersion giúp kết quả của lựa chọn trước không kéo UI về sai phòng.
-
-```json
-{
-  "items": [{
-    "uuid": "room-peer",
-    "name": "",
-    "users": ["u-me", "u-peer"]
-  }]
-}
-```
-
-Đây là dạng tối giản để hiểu luồng. Metadata quản trị phải đến từ trường server mà code hỗ trợ, ví dụ admin_uuid/creator_uuid; không được suy quyền từ việc tên có chữ admin hoặc mình là người đầu tiên trong mảng users.
-
-### Mở chat từ danh bạ
-
-CallsView.handleMessage chuyển sang /messages cùng query ext/name/uuid. checkDirectChatRoute tìm phòng RAM tương ứng, xóa query tránh chạy lặp rồi gọi getOrCreateDirectRoom.
-
-Service tìm UUID đối phương qua ContactService, thử GET rooms?user_uuid={uuid}, nếu không tìm được phòng thích hợp thì POST /users/me/rooms với name và users. Khi chưa tạo được phòng server, code có thể giữ phòng tạm direct-{máy lẻ} trong RAM; đây là trạng thái chờ để UI mở hội thoại, không phải đã gửi được dữ liệu lên server.
-
-### Gửi tin và nhận tin trở lại
-
-1. MessagesView lấy inputText, kiểm tra phòng, lưu targetId rồi xóa ô nhập.
-2. ChatService.sendMessage tạo ID cmsg-... cho tin tạm và thêm vào phòng trong RAM để hiển thị nhanh.
-3. Nếu là phòng direct- tạm, service thử nâng cấp sang ID server thật.
-4. POST /api/chatd/1.0/users/me/rooms/{id}/messages với content và alias.
-5. Khi nhận JSON có uuid/id, cập nhật ID/thời gian của tin tạm. Lỗi HTTP được chuyển thành thông báo và sendFailed.
-6. EventConnection có thể nhận event tin nhắn trước hoặc sau HTTP ACK. ChatService.handleIncomingMessage khử trùng ID/tin tạm rồi cập nhật phòng.
-7. View đồng bộ lại danh sách, giữ nguyên phòng người dùng đang chọn và cuộn phù hợp.
-
-```json
-{
-  "content": "Chào bạn",
-  "alias": "Người gửi"
-}
-```
-
-Response tối giản mà code nhận biết:
-
-```json
-{
-  "uuid": "message-server-id",
-  "created_at": "2026-11-19T10:00:00Z"
-}
-```
-
-HTTP ACK là xác nhận request gửi của server, không phải bằng chứng đối phương đã đọc. Model UI dùng sender mine/theirs, senderName, text, time, timestamp. UUID người gửi đến từ server; không dùng alias hiển thị làm danh tính phân quyền.
-
-### Nhóm và thao tác quản trị hiện có
-
-createGroupRoom POST phòng với name và users, cần tổng cộng ít nhất ba UUID hợp lệ. renameGroup và deleteRoom hiện dùng tin command có tag ROOM_RENAME/ROOM_CLOSED; không phải đã có API đổi tên/đóng bền vững riêng. isTrustedRoomCommand chỉ chấp nhận từ admin UUID đã xác nhận trong model phòng.
-
-addMembersToGroup và removeMemberFromGroup đang ném lỗi yêu cầu API server phù hợp; không tự tạo lại phòng rồi chuyển toàn bộ lịch sử như một cách giả cập nhật thành viên. deleteMultipleRooms trả deletedIds/failures để UI báo kết quả từng phần.
-
-Có hai lỗi cần nhớ khi bảo trì: sendFailed có thể không kích hoạt render do tham chiếu object thô; tin thường sau tombstone có thể mở lại nhóm. “Xóa nhóm” hiện chưa phải thu hồi membership/xóa vĩnh viễn trên server.
+> **Phần lịch sử:** Màn `MessagesView.vue`, `MessageList.vue`, `MessageComposer.vue`, `ChatService` và `eventBus.js` đã được gỡ khỏi bản Web SSO-only hiện hành (đường dẫn `/messages` tự chuyển về `/calls`). Tính năng lập danh sách và gọi nhóm hiện dùng `CallGroupsView.vue` cùng `callGroupsService.js` (xem chương 8).
 
 ## 10 Lịch sử cuộc gọi và bản ghi âm
 
-### Xem lịch sử
+### Xem lịch sử trong phạm vi 1 tháng
 
-HistoryView.fetchHistory lấy snapshot RAM để hiển thị nhanh nếu có, sau đó gọi historyService.getHistory với tab all, limit 100 và forceRefresh theo thao tác người dùng.
+`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory('all', { withinOneMonth: true })` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory('all', 100, forceRefresh, { withinOneMonth: true })`. Trong `finally`, view kiểm tra `if (request === historyRequest)` trước khi đặt `loading.value = false` để phản hồi cũ không tắt spinner của lượt tải mới hơn.
 
-Service GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc. mapCallHistoryRecord nhận từng CDR và máy lẻ hiện tại để xác định chiều. Với cuộc gọi internal, nguồn trùng máy lẻ của mình thì được coi là outbound; nếu không là inbound.
+Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc&from=...` (với `from` từ `getRecentHistoryRange()` có kẹp ngày cuối tháng, ví dụ `2026-03-31` → `2026-02-28`). `isRecordWithinRange()` và bộ lọc `:min`/`:max` trên `input[type="date"]` của `HistoryView` áp dụng thống nhất mốc 1 tháng gần nhất cho danh sách, bộ đếm tab (`ALL`, `INCOMINGS`, `OUTGOINGS`, `MISSED`) và tìm kiếm.
+
+`mapCallHistoryRecord` nhận từng CDR và máy lẻ hiện tại để xác định chiều. Với cuộc gọi `internal`, nguồn trùng máy lẻ của mình được coi là `outbound`; nếu không là `inbound`.
 
 ```json
 {
@@ -561,84 +487,58 @@ Service GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc
     "destination_name": "An",
     "answered": true,
     "duration": 48,
-    "start": "2026-11-19T10:00:00Z",
-    "recordings": [{ "uuid": "recording-42" }]
+    "start": "2026-11-19T10:00:00Z"
   }]
 }
 ```
 
-UI nhận model có date, name, extension, direction, status, answered, recordings, hasRecording. View lọc ngày/từ khóa/tab và tính bộ đếm trên dữ liệu tương ứng. Không phải bấm tab nào cũng phát một endpoint hoàn toàn khác.
+UI nhận model có `date`, `name`, `extension`, `peerUuid`, `peerEmail`, `dept`, `direction`, `status`, `answered`. Khi lịch sử còn thiếu email hoặc bộ phận trên `peerUuid`, `HistoryView` gọi `contactService.hydrateContactsByUuid()` để bổ sung.
 
-HistoryService.addRecord còn ghi CDR tạm trong RAM ngay sau kết thúc cuộc gọi, trước khi server kịp phản ánh vào call-logd. Nó không POST một bản ghi lịch sử vào database riêng. Service có logic ghép bản tạm và dữ liệu server để hạn chế trùng; không nên hiểu cache RAM là dữ liệu bền vững.
+Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` chuẩn hóa thông báo tiếng Việt qua `formatHistoryLoadError()`, lưu `state.loadError` và ném lỗi để `HistoryView` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
 
-### Bắt đầu và dừng ghi âm server
+`HistoryService.addRecord` còn ghi CDR tạm trong RAM ngay sau kết thúc cuộc gọi, trước khi server kịp phản ánh vào call-logd. Service ghép bản tạm và dữ liệu server để hạn chế trùng; cache RAM này không phải dữ liệu bền vững.
 
-Nút ghi âm trên Calls gọi RecordingService.startRecording. Nếu chưa có server call ID, service hỏi /api/calld/1.0/users/me/calls và hiện chọn cuộc gọi đầu tiên theo code. Điều này cần kiểm chứng thêm khi người dùng có nhiều nhánh/thiết bị đang hoạt động.
+### Lưu ý về ghi âm
 
-Start gọi PUT /users/me/calls/{id}/record/start. HTTP404 thử endpoint /calls/{id}/record/start. Chỉ khi server xác nhận mới đặt recordingState.isRecording. Stop tương tự với record/stop, có promise dùng chung để tránh thao tác stop trùng.
-
-recordingState lưu isStarting/isStopping/isRecording/currentCallId/duration. Đây là trạng thái điều khiển ghi âm phía tổng đài, không phải trình duyệt tự dùng MediaRecorder để ghi cuộc gọi.
-
-### Phát và tải file
-
-HistoryView dùng useRecordingPlayer. Composable hỏi RecordingService.getAudioUrlForCall, service GET media tại /api/call-logd/1.0/users/me/cdr/{cdrId}/recordings/{recordingUuid}/media với X-Auth-Token.
-
-Response ở đây là dữ liệu nhị phân. Service đọc blob, tạo ObjectURL bằng URL.createObjectURL và cache trong phiên; player gắn URL vào Audio. Không gọi response.json cho file âm thanh.
-
-Khi đổi bản ghi/chuyển trang/có cuộc gọi mới, player dừng audio hoặc bỏ kết quả trả về đã lỗi thời. Logout thu hồi các ObjectURL trong cache. Nút tải tạo đường dẫn download; tên mặc định hiện có đuôi wav, không nên dùng tên nút/đuôi file để suy chắc codec mà server thực sự trả.
+`RecordingService` và `useRecordingPlayer.js` đã được gỡ khỏi bản Web hiện hành. `HistoryView` chỉ hiển thị nhật ký cuộc gọi và thao tác gọi lại/sao chép số máy lẻ.
 
 ## 11 Cài đặt hệ thống
 
-AppHeader phát open-settings; App mở SettingsModal. Modal có nhóm âm thanh, dịch vụ PBX, tài khoản/mật khẩu và cờ phân hệ. Một số tùy chọn ngôn ngữ/notification/âm lượng chuông chưa có triển khai đầy đủ nên đang vô hiệu hóa.
+`AppHeader` phát `open-settings`; `App.vue` mở `SettingsModal`. Bản hiện hành chỉ giữ phần cấu hình thiết bị âm thanh cục bộ (`Microphone` và `Loa / Tai nghe`); `SettingsService`, cấu hình DND/chuyển tiếp, biểu mẫu đổi/đặt lại mật khẩu, thanh trượt `ringtoneVol` và cờ phân hệ `config/features.js` đã được gỡ bỏ.
 
 ### Microphone và loa
 
-Trình duyệt dùng mediaDevices để liệt kê thiết bị và xin microphone khi kiểm tra. useMicrophoneMeter sở hữu stream, AudioContext, analyser và vòng requestAnimationFrame để hiển thị mức tín hiệu; đóng modal phải dừng track/context.
+Trình duyệt dùng `mediaDevices` để liệt kê thiết bị và xin microphone khi kiểm tra. `useMicrophoneMeter` sở hữu stream, `AudioContext`, `analyser` và vòng `requestAnimationFrame` để hiển thị mức tín hiệu; đóng modal phải dừng track/context.
 
-Chọn mic để thử chỉ khởi động lại phép đo. Khi bấm Lưu, PhoneAdapter.applyAudioDevices áp dụng vào SDK và audio element khi trình duyệt hỗ trợ; sau đó mới lưu ID lựa chọn vào localStorage. Chọn thiết bị ở UI không bảo đảm mọi trình duyệt hỗ trợ setSinkId giống nhau.
-
-### DND và chuyển tiếp
-
-loadCallServices gọi SettingsService. Service dùng WazoApiClient để GET /api/confd/1.1/users/me/services/dnd và /users/me/forwards song song.
-
-Response DND có enabled. Forwards gồm busy/noanswer/unconditional với enabled và destination. Service chuẩn hóa thành dnd và ba chuỗi số. Trường tải lỗi giữ null trong baseline để không tự ghi đè cấu hình server chưa biết.
-
-handleSave gửi các giá trị đã thay đổi. saveCallServices PUT từng đường services/dnd hoặc forwards/{type}; trả baseline mới và failures. Lưu một phần lỗi thì modal không được báo thành công toàn bộ.
-
-### Tài khoản và cờ giao diện
-
-Đổi mật khẩu gọi AuthService.changePassword; đặt lại mật khẩu gọi resetPassword. Hai luồng này có vấn đề audit về trim mật khẩu và nhầm display name với username cần sửa, không xem chúng là mẫu xử lý mật khẩu chuẩn.
-
-saveFeatures giữ các cờ calls/messages/history trong localStorage và phát smartcall-features-changed. Sidebar ẩn/hiện mục, router kiểm tra route. Cờ này là lựa chọn giao diện trên client, không thay ACL server và không được dùng làm cơ chế phân quyền bảo mật.
-
-Hiện tắt cả ba cờ có thể gây vòng lặp router; đây là lỗi đã tái hiện, không phải hành vi mong muốn của sản phẩm.
+Chọn mic để thử chỉ khởi động lại phép đo. Khi bấm Lưu, `PhoneAdapter.applyAudioDevices` áp dụng vào SDK và audio element khi trình duyệt hỗ trợ; sau đó mới lưu ID lựa chọn vào `localStorage` (`smartcall_selected_mic`, `smartcall_selected_speaker`). Chọn thiết bị ở UI không bảo đảm mọi trình duyệt hỗ trợ `setSinkId` giống nhau.
 
 ## 12 Theo một request HTTP từ đầu đến cuối
 
-### Ví dụ thực tế là lưu DND
+### Ví dụ thực tế là đọc danh bạ hoặc lưu nhóm gọi qua FastAPI
 
-DND nghĩa là Không làm phiền. Người dùng mở Settings, chọn tab dịch vụ, đợi dữ liệu rồi thay đổi DND và bấm Lưu.
+Khi người dùng tra danh bạ hoặc tạo/sửa một nhóm gọi ở `CallGroupsView`, request đi qua tầng API dùng chung tới backend FastAPI cùng origin (`/api/...`).
 
-Đường đi cụ thể là SettingsModal.handleSave → SettingsService.saveCallServices → WazoApiClient.putJson → request → createSessionFetch → fetch của trình duyệt. Khi request thành công, service cập nhật baseline; modal nhận kết quả và hiện thông báo.
+Đường đi cụ thể là `CallGroupsView` → `callGroupsService.saveCallGroup` → `requestSmartCall` (`services/common/smartCallApi.js`) → `createSessionFetch` → `fetch` của trình duyệt. Khi response xác nhận `response.ok`, service trả bản ghi đã lưu; view mới cập nhật danh sách và thông báo.
 
 ```javascript
-// Tương ứng cách SettingsService gọi client hiện tại
-await this.apiClient.putJson(
-  '/api/confd/1.1/users/me/services/dnd',
-  { enabled: true },
-  { context }
-)
+// Tương ứng cách callGroupsService gọi backend hiện tại
+export function saveCallGroup(token, id, name, members) {
+  return requestSmartCall(id ? 'call-groups/' + encodeURIComponent(id) : 'call-groups', token, {
+    method: id ? 'PUT' : 'POST',
+    body: { name, members },
+  })
+}
 ```
 
-WazoApiClient ghép host, lấy token từ AuthService, thêm Accept/X-Auth-Token/Content-Type, JSON.stringify body và đặt method PUT. HTTP request này đi từ trình duyệt tới Wazo Confd, không đi qua thư mục backend trong repository.
+`requestSmartCall` gắn `X-Auth-Token`, `credentials: 'same-origin'`, `Content-Type: application/json`, timeout 25 giây và đọc JSON an toàn (kể cả khi proxy trả body rỗng hoặc HTML). Các luồng gọi thẳng Wazo (`CallControlApi`, `ContactService`, `HistoryService`, `AuthService`) dùng `createSessionFetch` kèm `X-Auth-Token` và `https://{host}/api/...`.
 
-Với HTTP204 thành công, không nhất thiết có JSON body. putJson hiện trả Response để caller biết request đã được xác nhận. Với GET JSON, getJson đọc response.json; 204 trả null.
+Với HTTP `204` thành công không có JSON body (ví dụ ghi Yêu thích Dird hay xóa nhánh Calld), caller chỉ kiểm tra `response.ok` hoặc status trước khi xác nhận state.
 
 ### Nhìn request trong DevTools
 
-Mở Network và lọc theo phần đường dẫn, ví dụ services/dnd. Đối chiếu Request Method, URL, Status Code, Request Headers, Payload và Response. Khi chia sẻ ảnh/log, che X-Auth-Token, Authorization, cookie và các dữ liệu riêng tư.
+Mở Network và lọc theo phần đường dẫn, ví dụ `/api/directory/contacts`, `/api/call-groups` hoặc `/api/call-logd/1.0/users/me/cdr`. Đối chiếu Request Method, URL, Status Code, Request Headers, Payload và Response. Khi chia sẻ ảnh/log, che `X-Auth-Token`, `X-CSRF-Token`, `Authorization`, cookie và các dữ liệu riêng tư.
 
-Nếu không thấy HTTP request khi bấm gọi, có thể thao tác đang qua SDK/SIP/WebSocket hoặc bị controller chặn trước bước gửi. Đặt breakpoint trong handleDial và startCall để biết nó dừng ở đâu; không mặc định lỗi là do API server.
+Nếu không thấy HTTP request khi bấm gọi, có thể thao tác đang qua SDK/SIP/WebSocket hoặc bị `CallService`/`callPolicy` chặn trước bước gửi. Đặt breakpoint trong `handleDial` và `startCall` để biết nó dừng ở đâu; không mặc định lỗi là do API server.
 
 ### Những kiểu lỗi khác nhau
 
@@ -647,71 +547,70 @@ Nếu không thấy HTTP request khi bấm gọi, có thể thao tác đang qua 
 | Không phát request | UI chưa gọi hàm, điều kiện chặn, thiếu token hoặc lỗi JS |
 | Request bị chặn trước response | CORS, chứng chỉ, mạng, DNS hoặc secure context |
 | HTTP401 | Credential thiếu/hết hiệu lực hoặc server từ chối xác thực |
-| HTTP403 | Server không cấp quyền cho thao tác |
+| HTTP403 | Server không cấp quyền cho thao tác (hoặc thiếu CSRF/Origin với cookie backend) |
 | HTTP404 | Đường dẫn/nguồn/đối tượng không tồn tại; có nhánh fallback riêng |
 | HTTP500 hoặc 503 | Server/dịch vụ phía sau lỗi hoặc chưa sẵn sàng |
 | HTTP thành công nhưng UI sai | Mapping, state, reactivity, chọn sai ID hoặc response đã lỗi thời |
 
-fetch chỉ reject với các lỗi kiểu mạng/abort, không tự reject mọi HTTP4xx/5xx. Caller phải kiểm tra res.ok hoặc status. await giúp viết chuỗi bất đồng bộ dễ đọc; nó không đóng băng toàn bộ giao diện để chờ mạng.
+`fetch` chỉ reject với các lỗi kiểu mạng/abort, không tự reject mọi HTTP 4xx/5xx. Caller phải kiểm tra `res.ok` hoặc status. `await` giúp viết chuỗi bất đồng bộ dễ đọc; nó không đóng băng toàn bộ giao diện để chờ mạng.
 
 ### Ba lớp bảo vệ không được nhầm
 
-HTTP kiểm tra server có nhận lệnh thành công không. sessionScope kiểm tra kết quả còn thuộc đúng phiên Web không. Mapper kiểm tra/đổi dữ liệu sang dạng UI cần. Không lớp nào tự thay thế ACL của server.
+HTTP kiểm tra server có nhận lệnh thành công không. `sessionScope` kiểm tra kết quả còn thuộc đúng phiên Web không. Mapper kiểm tra/đổi dữ liệu sang dạng UI cần. Không lớp nào tự thay thế ACL của server.
 
 Ví dụ API trả 200 cho request của A nhưng B đã đăng nhập trước lúc body được đọc: response không nên được đưa lên UI của B. Ngược lại, scope còn đúng mà server trả 403 thì không được báo thành công.
 
-### Chỗ chưa thống nhất của code hiện tại
+### Cách chia lớp request hiện tại
 
-WazoApiClient đang được SettingsService dùng rõ nhất. ContactService/ChatService/AuthService/RecordingService và CallControlApi vẫn có nhiều lời gọi createSessionFetch rồi tự dựng URL/header. Một số hàm throw; một số trả false, null hoặc danh sách RAM khi lỗi. Vì vậy người mới cần đọc hợp đồng return/catch của chính hàm đang gọi.
+Các endpoint SmartCall trên FastAPI đi qua `smartCallApi.js` (token Wazo), `singleIdApi.js` (`/api/auth/*` với cookie phiên và `X-CSRF-Token`) hoặc `adminApi.js` (`/api/admin/*`). Các lời gọi trực tiếp Wazo (`CallControlApi`, `ContactService`, `HistoryService`, `AuthService`) dùng `createSessionFetch` từ `sessionScope.js`. `WazoApiClient` (`apiClient.js`), `SettingsService`, `ChatService` và `RecordingService` đã được gỡ bỏ.
 
-Không được lấy một catch im lặng hoặc mảng rỗng làm bằng chứng server đang không có dữ liệu. Đây cũng là lý do nên chuẩn hóa lớp API và lỗi trong bước tiếp theo.
+Không được lấy một catch im lặng hoặc mảng rỗng làm bằng chứng server đang không có dữ liệu (ví dụ `HistoryService` và `HistoryView` truyền lỗi qua `formatHistoryLoadError()` để hiển thị giao diện lỗi rõ ràng).
 
 ## 13 WebSocket sự kiện và cập nhật giao diện
 
-EventConnection mở wss://{host}/api/websocketd/?token=...&version=2. Khi socket mở, nó gửi các lệnh subscribe theo event_name rồi op start. Đường truyền này giữ kết nối để server chủ động báo thay đổi.
+`EventConnection` (`services/realtime/wazoEvents.js`) mở `wss://{host}/api/websocketd/?token=...&version=2`. Khi socket mở, nó gửi các lệnh `subscribe` theo `event_name` (`call_created`, `call_answered`, `call_updated`, `call_ended`, các sự kiện `adhoc_conference_*`/`conference_user_participant_*`, `chatd_presence_updated`, `chatd_user_presence_updated`) rồi `op: start`. Đường truyền này giữ kết nối để server chủ động báo thay đổi.
 
-Envelope mà handleWazoEvent đang xử lý có thể ở dạng:
+Envelope mà `handleWazoEvent` (`services/realtime/wazoEventHandler.js`) đang xử lý có dạng:
 
 ```json
 {
   "op": "event",
   "data": {
-    "name": "chatd_user_room_message_created",
+    "name": "chatd_user_presence_updated",
     "data": {
-      "room_uuid": "room-peer",
-      "uuid": "message-server-id",
-      "user_uuid": "u-peer",
-      "content": "Chào bạn"
+      "uuid": "u-peer",
+      "state": "available",
+      "status": "available"
     }
   }
 }
 ```
 
-EventConnection chịu trách nhiệm socket và reconnect. handleWazoEvent đọc tên/nội dung, xử lý một số nghiệp vụ cuộc gọi/presence rồi đẩy eventHub.emit(name, data). ChatService đăng ký với EventHub để nhận tin/phòng mới.
+`EventConnection` chịu trách nhiệm socket và reconnect, rồi gọi thẳng callback `onEnvelope` → `handleWazoEvent(eventContext, envelope)`. `wazoEventHandler.js` đọc tên/nội dung để cập nhật trực tiếp `ContactService`, `GroupCallService`, `CallService` hoặc `AuthService` (`EventHub` / `services/realtime/eventBus.js` đã được gỡ bỏ).
 
-Ngoài EventHub còn có window CustomEvent như app-toast, app-login-success, smartcall-cdr-updated, smartcall-rooms-updated và wazo-presence-updated. Hai cơ chế cùng tồn tại, nên phải xem nơi phát và nơi nghe, không chỉ tìm một event bus duy nhất.
+Ngoài `onEnvelope`, các module giao tiếp chéo bằng `window` `CustomEvent` / `Event` và `SDK Phone` events:
 
 | Sự kiện | Nơi phát hoặc chuyển tiếp | Nơi nhận tiêu biểu |
 | --- | --- | --- |
-| app-login-success | LoginView | App.vue |
-| app-toast | Nhiều service/view | App.vue |
-| smartcall-cdr-updated | HistoryService | HistoryView |
-| smartcall-rooms-updated | ChatService | MessagesView |
-| wazo-presence-updated | handleWazoEvent | ContactService |
-| chatd_user_room_message_created | EventConnection qua EventHub | ChatService |
-| ON_CALL_ACCEPTED | SDK Phone | phoneEventHandlers |
+| `app-login-success` | `CallbackView.vue` | `App.vue` |
+| `app-toast` | Nhiều service/view (`AppHeader`, `HistoryView`, `CallsView`, ...) | `App.vue` |
+| `smartcall-cdr-updated` | `HistoryService` | `HistoryView.vue` |
+| `smartcall-call-ended` | `CallService` | `CallsView.vue` |
+| `smartcall-directory-reconnect` | `createServices.js` (hook `onConnected`) | `DirectoryPanel.vue` |
+| `smartcall-session-kicked` | `AuthService` | `App.vue` |
+| `ON_CALL_ACCEPTED` | SDK Phone | `phoneEvents.js` |
 
-Có ba điều cần kiểm tra khi debug event: event có tới không, tên/schema có đúng không, event có thực sự thuộc phiên/cuộc gọi đang hoạt động không. Chỉ kiểm tra event.name là chưa đủ cho quyền và danh tính đối tượng.
+Có ba điều cần kiểm tra khi debug event: event có tới không, tên/schema có đúng không, event có thực sự thuộc phiên/cuộc gọi đang hoạt động không. Chỉ kiểm tra `event.name` là chưa đủ cho quyền và danh tính đối tượng.
 
-Nếu một trang được KeepAlive giữ lại, nó có thể vẫn còn listener. Tác vụ chỉ nên cập nhật/phát media khi view còn hoạt động; tài nguyên cần có đường dừng trên deactivate/dispose phù hợp.
+Nếu một trang được `KeepAlive` giữ lại, nó có thể vẫn còn listener. Tác vụ chỉ nên cập nhật/phát media khi view còn hoạt động; tài nguyên cần có đường dừng trên `onDeactivated`/`onUnmounted` phù hợp.
 
 ## 14 Phía Android có file API còn Web thì sao
 
 ### File Android thực tế chứa gì
 
-File FileQuest/CodeAndroid/wazoApiService.py có dòng đầu WazoApiService.java và nội dung Java interface dùng Retrofit. Phần mở rộng .py là tên file lưu tham khảo, không biến đoạn code đó thành Python.
+File `FileQuest/CodeAndroid/wazoApiService.py` có dòng đầu `WazoApiService.java` và nội dung Java interface dùng Retrofit. Phần mở rộng `.py` là tên file lưu tham khảo, không biến đoạn code đó thành Python.
 
-Ví dụ interface khai báo @GET cho danh bạ/CDR, @POST cho phòng/conference/token, @PUT cho presence và @DELETE cho phiên/nhánh gọi. @Header, @Path, @Query, @Body mô tả cách tạo request. Retrofit thực hiện phần HTTP; DTO biểu diễn dữ liệu trả về.
+Ví dụ interface khai báo `@GET` cho danh bạ/CDR, `@POST` cho phòng/conference/token, `@PUT` cho presence và `@DELETE` cho phiên/nhánh gọi. `@Header`, `@Path`, `@Query`, `@Body` mô tả cách tạo request. Retrofit thực hiện phần HTTP; DTO biểu diễn dữ liệu trả về.
 
 Nó tập trung các lời gọi REST được khai báo trong file đó. Không đồng nghĩa mọi SIP/WebRTC/socket và mọi API nội bộ thư viện Android đều nằm ở đó. Logic Activity, lifecycle, quyền mic và điều khiển cuộc gọi vẫn có nơi khác.
 
@@ -719,172 +618,163 @@ Nó tập trung các lời gọi REST được khai báo trong file đó. Không
 
 | Phần Web hiện có | Tương đương trách nhiệm gì | Phạm vi thực tế |
 | --- | --- | --- |
-| WazoApiClient | Cách gửi HTTP chung | Ghép host/token/header, timeout, lỗi HTTP; chưa được mọi service dùng |
-| CallControlApi | Một API service theo nhóm endpoint | REST Calld cho active call và hội nghị |
-| createSessionFetch | Fetch được ràng buộc phiên | Kiểm tra context và đọc body |
-| AuthService và các feature service | Vừa transport vừa nghiệp vụ | Còn tự dựng nhiều endpoint/header |
-| sdk.Auth và sdk.Phone | Thư viện kết nối mức cao | Có lời gọi/protocol nội bộ không khai báo thành URL trong source Web |
+| `smartCallApi.js`, `singleIdApi.js`, `adminApi.js` | Cổng HTTP tới backend FastAPI | Dùng chung cho `/api/directory/*`, `/api/call-groups*`, `/api/auth/*`, `/api/admin/*` |
+| `CallControlApi` | Một API service theo nhóm endpoint | REST Calld cho active call và hội nghị |
+| `createSessionFetch` | Fetch được ràng buộc phiên | Kiểm tra context và đọc body |
+| `AuthService`, `ContactService`, `HistoryService` | Vừa transport Wazo vừa nghiệp vụ | Gọi thẳng một số endpoint Wazo qua `createSessionFetch` |
+| `sdk.Auth` và `sdk.Phone` | Thư viện kết nối mức cao | Có lời gọi/protocol nội bộ không khai báo thành URL trong source Web |
 
-Vì vậy câu trả lời là: Web đã có những thành phần làm việc này, nhưng chưa có một nơi duy nhất liệt kê toàn bộ REST như WazoApiService của Android. Không nên nói rằng có WazoApiClient là API đã được gom hết.
+Vì vậy câu trả lời là: Web đã gom phần API qua FastAPI vào các helper dùng chung (`smartCallApi`, `singleIdApi`, `adminApi`) và gom điều khiển cuộc gọi vào `CallControlApi`, nhưng các lời gọi trực tiếp sang Wazo vẫn còn phân tán một phần ở `AuthService`/`ContactService`/`HistoryService`.
 
 ### Có nên tập trung API không
 
-Nên có một cổng REST rõ ràng vì hiện có nhiều nhóm endpoint và header/host/lỗi bị lặp. Nó giúp người mới tìm “endpoint này ở đâu”, giúp đổi timeout/lỗi đồng nhất và giảm tải cho ChatService/AuthService. Việc dùng SDK cho SIP và một client cho HTTP là bình thường.
+Nên giữ tách bạch transport với nghiệp vụ để người mới dễ tìm "endpoint này ở đâu" và xử lý timeout/lỗi đồng nhất. Việc dùng SDK cho SIP và các module helper nhỏ cho HTTP là bình thường.
 
-Tuy nhiên một file API không nên chứa cả tạo UI, sorting, đồng hồ gọi, lifecycle, permission popup và cache phòng. Nếu chuyển toàn bộ service vào API.js thì chỉ đổi tên một file lớn, không giải quyết sự khó hiểu.
+Tuy nhiên một file API không nên chứa cả tạo UI, sorting, đồng hồ gọi, lifecycle, permission popup và cache. Nếu chuyển toàn bộ service vào `API.js` thì chỉ đổi tên một file lớn, không giải quyết sự khó hiểu.
 
 ### Hướng đơn giản phù hợp dự án này
 
-Đề xuất chưa triển khai: giữ WazoApiClient cho transport chung, thêm một cổng WazoApi có các nhóm auth/contacts/chat/calls/recordings/settings. Có thể bắt đầu bằng một file REST nhỏ theo nhóm hàm để dễ tìm; chỉ tách các nhóm thành file riêng khi thật sự lớn. CallControlApi có thể được tái sử dụng thay vì viết lại.
+Mô hình thực tế đã áp dụng cho API backend là tách helper transport (`smartCallApi.js`) khỏi service/view gọi nghiệp vụ:
 
 ```text
 View
-  -> Feature service hoặc controller
-  -> WazoApi theo nhóm REST
-  -> WazoApiClient
+  -> Feature service hoặc composable
+  -> smartCallApi / CallControlApi / Wazo REST
   -> createSessionFetch
-  -> Wazo
+  -> Backend FastAPI hoặc Wazo
 ```
 
-Luồng SDK Phone và WebSocket vẫn có adapter riêng. Không bắt chúng đi qua một hàm fetch JSON chỉ để trông giống Android.
+Luồng SDK Phone và WebSocket vẫn có adapter riêng (`wazoPhone.js`, `wazoEvents.js`). Không bắt chúng đi qua một hàm fetch JSON chỉ để trông giống Android.
 
-Ví dụ cách gọi đề xuất:
+Ví dụ cách gọi hiện tại trong `callGroupsService.js`:
 
 ```javascript
-// ĐỀ XUẤT tên và hợp đồng, hiện chưa có trong source
-const dto = await wazoApi.chat.listRooms({ context })
-const rooms = mapRoomsForDisplay(dto, contacts)
-// State và quy tắc phòng vẫn thuộc ChatService
+export async function listCallGroups(token) {
+  return (await requestSmartCall('call-groups', token)).items
+}
 ```
 
-API layer trả DTO/kết quả request; service quyết định cập nhật state nào, giữ lựa chọn nào, có được thực hiện lệnh không. Mapper chuẩn hóa trường dữ liệu. Cách chia này cho phép giao diện tiếp tục gọi ChatService.getRooms mà không cần biết URL đã chuyển file.
+API helper trả DTO/kết quả request; service/view quyết định cập nhật state nào, giữ lựa chọn nào, có được thực hiện lệnh không. Mapper chuẩn hóa trường dữ liệu.
 
 ### Điều kiện để việc gom API có ích
 
 1. Mỗi hàm có method/path/body/query và kiểu kết quả rõ; có JSDoc/typedef nếu vẫn dùng JavaScript.
-2. Thống nhất xử lý HTTP204, abort, 401/403, lỗi server và lỗi parse JSON.
+2. Thống nhất xử lý HTTP 204, abort, 401/403, lỗi server và lỗi parse JSON.
 3. Không giấu thất bại dưới mảng rỗng trừ khi hợp đồng nói rõ là trả cache/dự phòng.
 4. Token/host lấy từ cùng một nguồn, không tự hardcode riêng ở mỗi nhóm.
 5. Test request contract và giữ các test nghiệp vụ/race hiện có.
 6. Chuyển từng nhóm, không copy endpoint Android mà Web chưa dùng; không đổi endpoint theo phỏng đoán.
 7. Không đổi quyền server thành kiểm tra trên UI. Lớp API gọn hơn không tự sửa được lỗ hổng phân quyền.
 
-Nên sửa các lỗi P1 đã audit trước hoặc cùng lúc với việc tách lớp liên quan. Chỉ gom endpoint mà chưa sửa identity/lifecycle sẽ làm file đẹp hơn nhưng lỗi vẫn còn.
-
 ## 15 Đọc và sửa dự án như người mới
 
 ### Bài thực hành một là lần nút Gọi
 
-Mở CallsView, tìm handleDial. Đi tới CallService.startCall, đọc điều kiện chặn và callPolicy. Tiếp tục placeSdkCall rồi createCallAcceptedHandler. Cuối cùng quay lại CallsView tìm computed từ callState.activeCall. Bạn phải chỉ ra được nơi tạo ID Web, nơi nhận SDK session và nơi chuyển connected.
+Mở `CallsView`, tìm `handleDial`. Đi tới `CallService.startCall`, đọc điều kiện chặn và `callPolicy`. Tiếp tục `placeSdkCall` rồi `createCallAcceptedHandler`. Cuối cùng quay lại `CallsView` tìm computed từ `callState.activeCall`. Bạn phải chỉ ra được nơi tạo ID Web, nơi nhận SDK session và nơi chuyển `connected`.
 
 ### Bài thực hành hai là thêm một trường danh bạ để hiển thị
 
-Trước tiên kiểm tra server có trả trường đó không. Nếu có, thêm mapping ở contactMapper để tạo tên UI ổn định. Sau đó bổ sung chỗ hiển thị trong view/panel và test mapper với dạng items/bảng cột phù hợp. Không đọc field server rải rác ở mọi template.
+Trước tiên kiểm tra backend `/api/directory/*` hoặc Wazo có trả trường đó không. Nếu có, thêm mapping ở `contactMapper` để tạo tên UI ổn định. Sau đó bổ sung chỗ hiển thị trong `ContactCard`/`DirectoryPanel` và test mapper với dạng `items`/bảng cột phù hợp. Không đọc field server rải rác ở mọi template.
 
 Nếu server chưa có trường, sửa giao diện không tự tạo ra dữ liệu thật; cần hợp đồng API trước.
 
-### Bài thực hành ba là sửa thông báo gửi thất bại
+### Bài thực hành ba là theo dấu lỗi tải Lịch sử cuộc gọi
 
-Theo MessageComposer emit send đến MessagesView.sendMessage và ChatService.sendMessage. Kiểm tra response HTTP500, object trong rooms và phần MessageList đọc sendFailed. Dùng test reactivity/component thật; chỉ expect trên object raw trả về là chưa đủ bắt lỗi render.
+Mở `HistoryView.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory(..., { withinOneMonth: true })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi `formatHistoryLoadError()` gán `state.loadError`, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `HistoryView.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
 
 ### Khi sửa lỗi hãy trả lời sáu câu hỏi
 
 - Người dùng làm thao tác nào và mong điều gì?
 - Hàm UI đầu tiên nhận thao tác là gì?
-- Service/controller nào sở hữu quyết định?
+- Service/composable nào sở hữu quyết định?
 - Có HTTP, SDK, WebSocket hoặc thiết bị nào tham gia?
 - Response/event thuộc đúng session/call/selection hiện tại không?
 - State đổi ở đâu và test có quan sát đúng state/giao diện không?
 
 ### Những việc không nên làm
 
-Không sửa node_modules hoặc dist để vá tính năng. Không thêm fetch vào template/view vì thấy tiện. Không bỏ assertSessionContext để làm lỗi biến mất. Không lấy display name làm UUID hay username. Không tự coi timer hoặc toast là xác nhận server đã thực hiện lệnh.
+Không sửa `node_modules` hoặc `dist` để vá tính năng. Không thêm `fetch` vào template/view vì thấy tiện. Không bỏ `assertSessionContext` để làm lỗi biến mất. Không lấy display name làm UUID hay username. Không tự coi timer hoặc toast là xác nhận server đã thực hiện lệnh.
 
 Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Không tạo endpoint backend/IdP chưa tồn tại. Không copy nguyên lifecycle Android sang Vue; trên Web cần lifecycle component, tab, quyền trình duyệt và SDK khác nhau.
 
 ## 16 Những giới hạn người mới cần biết
 
-- Backend/IdP chưa có implementation hoặc hợp đồng tích hợp hoàn chỉnh. Không đổi URL thành endpoint tự nghĩ ra và không đặt secret vào VITE_*.
-- Đóng nhóm chat hiện là giao thức SmartCall: Web ghi/đọc tombstone đáng tin, ẩn nhóm và chặn gửi tiếp. Đây không phải API xóa phòng hoặc thu hồi membership trên Wazo. Client khác gọi API trực tiếp vẫn cần server kiểm soát quyền.
-- Tin thường không được mở lại UUID nhóm đã đóng. Khi tải phòng, Web tìm tombstone trên server ngoài trang tin mới nhất. Nếu không xác minh được trạng thái của nhóm có admin đã được server xác nhận, tạm ẩn và thông báo thay vì tự coi là mở.
-- Gate xác thực chỉ kết thúc chờ form khi timeout; giữ khóa SDK đến khi request cũ và logout hoàn tất. Nếu SDK treo hoặc cleanup lỗi, cần chờ/tải lại trang. Không bắt đầu login chồng để che lỗi.
-- GROUP/ADD_REQ/LEFT/NOTICE kiểm tra UUID, peer, host và thành viên; kiểm tra Web không thay thế ACL Wazo. Schema Android cũ chưa có nonce/chữ ký ràng buộc mỗi cuộc gọi.
-- Thiếu conference ID/call_id đáng tin thì bỏ qua event hội nghị; không đoán theo tên hoặc số người.
-- Các sửa F01–F08 đã có kiểm thử trong source hiện tại. Báo cáo audit cũ là bằng chứng tại snapshot trước; đọc phần cập nhật ngày 20/11 ở đầu báo cáo để biết trạng thái mới.
-- 143 test hiện tại kiểm soát SDK/network/device tại ranh giới; chưa thay thế kiểm tra SIP, media và Android trên tổng đài thật. Không khẳng định coverage 100% hoặc không còn mọi lỗi.
-- Chỉnh ngôn ngữ, desktop notification, chat sound và âm lượng chuông chưa được triển khai hoàn chỉnh; UI vô hiệu các điều khiển đó. Ghim/read receipts/trạng thái đã gửi-đã xem vẫn bị bỏ. Badge chưa mở đã được khôi phục theo yêu cầu mới, không phải read receipt.
+- Backend FastAPI trong `backend/` xử lý Single ID, danh bạ (`/api/directory/*`), nhóm gọi (`/api/call-groups*`) và quản trị (`/api/admin/*`), còn thoại/CDR/presence vẫn gọi Wazo trực tiếp từ trình duyệt. Không đặt secret IdP/admin vào biến `VITE_*`.
+- `Gate` xác thực (`SdkAuthenticationGate`) giữ khóa SDK đến khi request cũ và logout hoàn tất. Nếu SDK treo hoặc cleanup lỗi, cần chờ/tải lại trang. Không bắt đầu login chồng để che lỗi.
+- `GROUP`/`GROUP_SYNC`/`ADD_REQ`/`LEFT`/`NOTICE` kiểm tra UUID, peer, host và thành viên; kiểm tra Web không thay thế ACL Wazo. Schema Android cũ chưa có nonce/chữ ký ràng buộc mỗi cuộc gọi.
+- Thiếu conference ID/`call_id` đáng tin thì bỏ qua event hội nghị; không đoán theo tên hoặc số người.
+- Bộ kiểm thử hiện có **241 test** trên **29 file** Vitest (cùng **127 test** backend) kiểm soát SDK/network/device/DB tại ranh giới; chưa thay thế kiểm tra SIP, media, IdP, PostgreSQL và Android trên môi trường công ty thật. Không khẳng định coverage 100% hoặc không còn mọi lỗi.
+- `SettingsModal` hiện chỉ cấu hình microphone và loa cục bộ; các luồng cũ (`MessagesView`/`ChatService`, `LoginView`, `RecordingService`, `SettingsService`, `idp-logout`) đã được gỡ bỏ. Ghim/read receipts/trạng thái đã gửi-đã xem vẫn bị bỏ.
 
 ## 17 Danh mục từng file source và lý do đặt tại đó
 
-Đây là danh mục toàn bộ 53 file runtime trong frontend/src. Các nhóm là thư mục vật lý hiện tại, không phải các tầng kiến trúc bắt buộc. File cấu hình/test được giải thích ở chương 18.
+Đây là danh mục toàn bộ **51 file** runtime hiện hành trong `frontend/src`. Các nhóm là thư mục vật lý hiện tại, không phải các tầng kiến trúc bắt buộc. File cấu hình/test được giải thích ở chương 18.
 
 | File | Trách nhiệm cụ thể | Khi nào mở file này |
 | --- | --- | --- |
-| [App.vue](../frontend/src/App.vue) | Khung ứng dụng, modal và vòng đời phiên/UI riêng tư | Sửa logout, menu, cách giữ hoặc bỏ màn hình |
-| [assets/main.css](../frontend/src/assets/main.css) | CSS nền dùng chung | Đổi giao diện nền chung |
-| [components/call/ActiveCallPanel.vue](../frontend/src/components/call/ActiveCallPanel.vue) | Tên/avatar, thời gian, ghi âm và nút đàm thoại | Sửa phần hiển thị cuộc gọi đang diễn ra |
-| [components/call/AddParticipantModal.vue](../frontend/src/components/call/AddParticipantModal.vue) | Lọc người có thể mời và giữ lựa chọn tạm | Sửa hộp thoại mời người |
-| [components/call/DialerPanel.vue](../frontend/src/components/call/DialerPanel.vue) | Ô số và bàn phím; phát digit/dial/erase | Sửa phím số và bố cục bàn phím |
-| [components/call/IncomingCallModal.vue](../frontend/src/components/call/IncomingCallModal.vue) | Thông báo cuộc gọi đến; phát accept/reject/timeout | Sửa UI nhận cuộc gọi |
-| [components/common/DebugLogDrawer.vue](../frontend/src/components/common/DebugLogDrawer.vue) | Hiển thị và xuất nhật ký đã che thông tin nhạy cảm | Xem luồng debug |
-| [components/common/SettingsModal.vue](../frontend/src/components/common/SettingsModal.vue) | Form thiết bị, dịch vụ tổng đài, mật khẩu và cờ UI | Sửa phần hiển thị cài đặt |
-| [components/contacts/ContactCard.vue](../frontend/src/components/contacts/ContactCard.vue) | Một liên hệ và các nút gọi/chat/yêu thích | Sửa giao diện một hàng liên hệ |
-| [components/contacts/ContactsPanel.vue](../frontend/src/components/contacts/ContactsPanel.vue) | Tìm kiếm, tabs, bộ phận và lựa chọn gọi nhóm | Sửa cách lọc/chọn liên hệ |
-| [components/layout/AppHeader.vue](../frontend/src/components/layout/AppHeader.vue) | Tên người dùng, tìm kiếm chung, SIP status và menu | Sửa Header/tìm kiếm từ mọi trang |
-| [components/layout/AppSidebar.vue](../frontend/src/components/layout/AppSidebar.vue) | Menu theo cờ tính năng | Sửa điều hướng bên trái |
-| [components/messages/MessageComposer.vue](../frontend/src/components/messages/MessageComposer.vue) | Nhập tin, xử lý Enter/IME và phát send | Sửa thao tác soạn tin |
-| [components/messages/MessageList.vue](../frontend/src/components/messages/MessageList.vue) | Vẽ tin nhắn và trạng thái lỗi gửi | Sửa cách hiển thị hội thoại |
-| [composables/useContactFilters.js](../frontend/src/composables/useContactFilters.js) | Tìm kiếm không dấu, tab và bộ phận | Sửa quy tắc lọc giao diện danh bạ |
+| [App.vue](../frontend/src/App.vue) | Khung ứng dụng, điều hướng SSO khi chưa đăng nhập, modal và toast | Sửa logout, menu, vòng đời phiên hoặc modal gọi đến |
+| [components/call/ActiveCallPanel.vue](../frontend/src/components/call/ActiveCallPanel.vue) | Tên/avatar, thời gian, DTMF và nút đàm thoại (dùng chung `@keyframes` từ `CallsView.vue`) | Sửa phần hiển thị cuộc gọi đang diễn ra |
+| [components/call/AddParticipantModal.vue](../frontend/src/components/call/AddParticipantModal.vue) | Tìm/lọc người có thể mời theo `loadContacts`, giữ lựa chọn và kiểm tra khả dụng trước khi xác nhận | Sửa hộp thoại mời người vào cuộc gọi |
+| [components/call/DialerPanel.vue](../frontend/src/components/call/DialerPanel.vue) | Ô số và bàn phím; phát `digit`/`dial`/`erase` | Sửa phím số và bố cục bàn phím |
+| [components/call/IncomingCallModal.vue](../frontend/src/components/call/IncomingCallModal.vue) | Thông báo cuộc gọi đến, dọn timer/chuông; phát `accept`/`reject`/`timeout` | Sửa UI nhận cuộc gọi |
+| [components/common/SettingsModal.vue](../frontend/src/components/common/SettingsModal.vue) | Chọn microphone/loa cục bộ, VU meter và thử loa | Sửa phần thiết bị âm thanh trong cài đặt |
+| [components/common/UiIcon.vue](../frontend/src/components/common/UiIcon.vue) | Định nghĩa 31 icon SVG và 24 `iconGlyphs` dùng chung | Thêm hoặc sửa icon trong ứng dụng |
+| [components/common/UserAvatar.vue](../frontend/src/components/common/UserAvatar.vue) | Hiển thị avatar theo ảnh tổ chức/chữ cái viết tắt và hộp thoại xem ảnh lớn | Sửa hiển thị hoặc preview avatar |
+| [components/contacts/ContactCard.vue](../frontend/src/components/contacts/ContactCard.vue) | Một liên hệ, chấm trạng thái, sao yêu thích và nút gọi/chỉ đọc (`readonlyMode`) | Sửa giao diện một hàng liên hệ |
+| [components/contacts/ContactPresenceDot.vue](../frontend/src/components/contacts/ContactPresenceDot.vue) | Chấm trạng thái xanh/xám (xanh cho `online`/`busy`/`ringing`/`dnd`/`away`) | Sửa quy tắc hiển thị chấm trạng thái |
+| [components/contacts/DirectoryPanel.vue](../frontend/src/components/contacts/DirectoryPanel.vue) | Các tab danh bạ (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), tìm kiếm, lọc và danh sách kết quả | Sửa giao diện hoặc luồng thao tác danh bạ |
+| [components/layout/AppHeader.vue](../frontend/src/components/layout/AppHeader.vue) | Tên người dùng, trạng thái SIP, đổi presence (chờ xác nhận service) và nút cài đặt/logout | Sửa Header hoặc điều khiển presence |
+| [components/layout/AppSidebar.vue](../frontend/src/components/layout/AppSidebar.vue) | Thanh điều hướng Gọi điện & Danh bạ, Gọi nhóm và Lịch sử cuộc gọi | Sửa menu điều hướng bên trái |
+| [composables/useDirectoryResults.js](../frontend/src/composables/useDirectoryResults.js) | Debounce tìm kiếm, hủy request cũ, giữ trạng thái tải/lỗi cho `DirectoryPanel` và modal mời | Sửa cơ chế tải/lọc danh bạ phản hồi theo phiên |
 | [composables/useMicrophoneMeter.js](../frontend/src/composables/useMicrophoneMeter.js) | Preview mic/VU meter và thu hồi stream đến muộn | Sửa mic preview/lifecycle |
-| [composables/useRecordingPlayer.js](../frontend/src/composables/useRecordingPlayer.js) | Player audio, lựa chọn mới nhất và cleanup | Sửa phát/dừng khi đổi trang/bản ghi |
-| [config/features.js](../frontend/src/config/features.js) | Chuẩn hóa ba cờ calls/messages/history | Thay cách bật/tắt màn hình |
-| [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue và router | Tìm nơi ứng dụng bắt đầu |
-| [router/index.js](../frontend/src/router/index.js) | Ánh xạ URL, xác thực và cờ màn hình | Thêm trang hoặc sửa điều hướng |
-| [services/common/apiClient.js](../frontend/src/services/common/apiClient.js) | WazoApiClient và ApiError cho HTTP dùng chung | Sửa xử lý HTTP chung/timeout/status |
-| [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | CallToneService phát DTMF/ringback/nhạc báo cục bộ | Sửa âm báo Web, không sửa file ghi âm server |
-| [services/auth/authService.js](../frontend/src/services/auth/authService.js) | Login, restore, refresh, logout, profile và thu hồi phiên | Sửa xác thực/định danh/cleanup phiên |
-| [services/calls/callApi.js](../frontend/src/services/calls/callApi.js) | CallControlApi chứa HTTP điều khiển Calld | Thêm/sửa endpoint gọi/hội nghị |
-| [services/calls/callService.js](../frontend/src/services/calls/callService.js) | CallService: gọi/nhận/cúp/mute/DTMF, kết nối SIP và state cuộc gọi | Sửa luồng một nhánh và kiểm tra SIP ID |
-| [services/data/chatService.js](../frontend/src/services/data/chatService.js) | Rooms, messages, quyền command và tombstone trong RAM/API | Sửa gửi/nhận/đóng/đổi tên phòng |
-| [services/data/contactService.js](../frontend/src/services/data/contactService.js) | Dird, presence, yêu thích và cache danh bạ RAM | Sửa nguồn danh bạ hoặc cập nhật favorite |
-| [services/createServices.js](../frontend/src/services/createServices.js) | Tạo service và nối dependency/lifecycle tại một nơi | Thêm dependency hoặc tạo fixture kiểm thử |
-| [services/realtime/eventBus.js](../frontend/src/services/realtime/eventBus.js) | EventHub phát sự kiện nội bộ và trả hàm hủy đăng ký | Nối người nhận event, không tạo socket mới |
-| [services/calls/groupCallService.js](../frontend/src/services/calls/groupCallService.js) | GroupCallService: mời nhánh, timeout, ghép và dọn hội nghị | Sửa nghiệp vụ gọi nhóm |
-| [services/data/historyService.js](../frontend/src/services/data/historyService.js) | Call-logd, ánh xạ CDR và chống refresh đảo thứ tự | Sửa lịch sử cuộc gọi |
-| [services/index.js](../frontend/src/services/index.js) | Lắp SDK thật vào bộ service và export instance | View lấy service từ đây; nghiệp vụ không import ngược file này |
-| [services/common/loggerService.js](../frontend/src/services/common/loggerService.js) | Logger giữ snapshot, che credential và tránh object vòng | Sửa log/console/export |
-| [services/calls/phoneEvents.js](../frontend/src/services/calls/phoneEvents.js) | Callback SDK đã đặt tên, gắn đúng listener/session/call | Tìm ON_CALL_ACCEPTED/ENDED/FAILED/PROGRESS |
-| [services/audio/recordingService.js](../frontend/src/services/audio/recordingService.js) | Bắt đầu/dừng ghi âm và lấy audio server; dọn ObjectURL | Sửa ghi âm hoặc tải bản ghi |
+| [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue, error handler toàn cục và gắn router | Tìm nơi ứng dụng bắt đầu |
+| [router/index.js](../frontend/src/router/index.js) | Ánh xạ 5 view (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`) và chuyển hướng các route cũ | Thêm trang hoặc sửa điều hướng |
+| [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | `CallToneService` phát DTMF/ringback/nhạc báo cục bộ | Sửa âm báo Web |
+| [services/audio/wazoPhone.js](../frontend/src/services/audio/wazoPhone.js) | `PhoneAdapter` giữ thiết bị, remote stream và phần can thiệp auto-hold SDK | Sửa mic/loa/audio hoặc tương thích SDK |
+| [services/auth/adminApi.js](../frontend/src/services/auth/adminApi.js) | Gọi cụm `/api/admin/*` (đăng nhập quản trị, duyệt/từ chối SSO, tra cứu danh bạ quản trị) | Sửa API trang `/admin` |
+| [services/auth/authService.js](../frontend/src/services/auth/authService.js) | Single ID SSO, restore/refresh/logout, `smartcall_client_id` dùng chung tab và thu hồi phiên | Sửa xác thực/định danh/cleanup phiên |
 | [services/auth/sdkAuthenticationGate.js](../frontend/src/services/auth/sdkAuthenticationGate.js) | Tuần tự hóa thao tác Auth SDK có side effect | Sửa timeout và SDK session về muộn |
 | [services/auth/sessionScope.js](../frontend/src/services/auth/sessionScope.js) | Đánh dấu chủ sở hữu phiên, abort fetch và chặn kết quả cũ | Sửa ranh giới tài khoản/request |
-| [services/data/settingsService.js](../frontend/src/services/data/settingsService.js) | Load/save DND/forward với baseline và kết quả từng phần | Sửa dữ liệu tổng đài của Settings |
-| [services/realtime/wazoEventHandler.js](../frontend/src/services/realtime/wazoEventHandler.js) | Phân loại envelope WebSocket; kiểm tra tín hiệu nhóm và ID hội nghị | Tìm GROUP/ADD_REQ/LEFT/NOTICE/conference_deleted |
-| [services/realtime/wazoEvents.js](../frontend/src/services/realtime/wazoEvents.js) | EventConnection sở hữu một socket và reconnect theo thế hệ | Sửa subscribe/kết nối/đóng WebSocket |
-| [services/audio/wazoPhone.js](../frontend/src/services/audio/wazoPhone.js) | PhoneAdapter giữ thiết bị, remote stream và phần can thiệp auto-hold SDK | Sửa mic/loa/audio hoặc tương thích SDK |
-| [state/callState.js](../frontend/src/state/callState.js) | callState, recordingState và factory state hội nghị | Đọc các trường trạng thái cuộc gọi/ghi âm |
-| [state/sessionState.js](../frontend/src/state/sessionState.js) | userSessionState cho hồ sơ người đang đăng nhập | Đọc tên/UUID/máy lẻ trên Header và View |
-| [utils/avatar.js](../frontend/src/utils/avatar.js) | Chữ viết tắt và màu avatar ổn định | Sửa avatar dùng chung |
-| [utils/callHistoryMapper.js](../frontend/src/utils/callHistoryMapper.js) | CDR → bản ghi lịch sử theo góc nhìn người dùng | Sửa chiều gọi/trạng thái missed/định dạng CDR |
-| [utils/callPolicy.js](../frontend/src/utils/callPolicy.js) | Chuẩn hóa máy lẻ và lý do chặn cuộc gọi | Sửa điều kiện busy/DND/offline |
-| [utils/contactMapper.js](../frontend/src/utils/contactMapper.js) | Dird items hoặc bảng cột → Contact chuẩn | Sửa schema danh bạ |
-| [utils/formatMessageDateTime.js](../frontend/src/utils/formatMessageDateTime.js) | Định dạng timestamp tin nhắn | Sửa hiển thị thời gian chat |
-| [utils/userProfile.js](../frontend/src/utils/userProfile.js) | SDK/Confd → hồ sơ Web có định danh rõ | Sửa cách đọc profile |
-| [views/CallsView.vue](../frontend/src/views/CallsView.vue) | Nối sự kiện của UI gọi điện với router và service | Tìm lệnh từ bàn phím/danh bạ/khung cuộc gọi |
-| [views/HistoryView.vue](../frontend/src/views/HistoryView.vue) | Lọc lịch sử và điều khiển phát bản ghi | Tìm luồng xem/phát CDR |
-| [views/LoginView.vue](../frontend/src/views/LoginView.vue) | Form đăng nhập và quên mật khẩu | Sửa validation hoặc thông báo form |
-| [views/MessagesView.vue](../frontend/src/views/MessagesView.vue) | Chọn phòng, gửi tin và phối hợp UI chat | Tìm luồng chat trực tiếp/nhóm |
+| [services/auth/singleIdApi.js](../frontend/src/services/auth/singleIdApi.js) | Helper gọi cụm `/api/auth/*` với cookie phiên và `X-CSRF-Token` | Sửa giao tiếp API Single ID |
+| [services/calls/callApi.js](../frontend/src/services/calls/callApi.js) | `CallControlApi` chứa HTTP điều khiển Calld | Thêm/sửa endpoint gọi/hội nghị |
+| [services/calls/callService.js](../frontend/src/services/calls/callService.js) | `CallService`: gọi/nhận/cúp/mute/DTMF, kết nối SIP và state cuộc gọi | Sửa luồng một nhánh và kiểm tra SIP ID |
+| [services/calls/groupCallService.js](../frontend/src/services/calls/groupCallService.js) | `GroupCallService`: mời nhánh, timeout, ghép và dọn hội nghị | Sửa nghiệp vụ gọi nhóm |
+| [services/calls/phoneEvents.js](../frontend/src/services/calls/phoneEvents.js) | Callback SDK đã đặt tên (`ON_CALL_*`, `rejectBusyIncomingCall`), gắn đúng listener/session/call | Tìm xử lý sự kiện thoại SDK |
+| [services/common/loggerService.js](../frontend/src/services/common/loggerService.js) | `LoggerService` che thông tin nhạy cảm và in log ra Console | Sửa định dạng/che dữ liệu log |
+| [services/common/smartCallApi.js](../frontend/src/services/common/smartCallApi.js) | `requestSmartCall` gọi backend `/api/*` kèm `X-Auth-Token` và timeout | Sửa chuẩn lỗi/JSON với FastAPI |
+| [services/createServices.js](../frontend/src/services/createServices.js) | Tạo service và nối dependency/lifecycle/hook socket tại một nơi | Thêm dependency hoặc tạo fixture kiểm thử |
+| [services/data/callGroupsService.js](../frontend/src/services/data/callGroupsService.js) | CRUD nhóm gọi cá nhân qua `/api/call-groups` | Sửa lưu/tải/xóa nhóm gọi |
+| [services/data/contactService.js](../frontend/src/services/data/contactService.js) | Danh bạ backend `/api/directory/*`, Dird, Chatd presence, yêu thích và hydrate UUID | Sửa nguồn danh bạ, presence hoặc favorite |
+| [services/data/historyService.js](../frontend/src/services/data/historyService.js) | Call-logd CDR (phạm vi 1 tháng `from`), ánh xạ CDR, thông báo lỗi và cache RAM tạm | Sửa lịch sử cuộc gọi |
+| [services/index.js](../frontend/src/services/index.js) | Lắp SDK thật vào bộ service và export instance | View lấy service từ đây; nghiệp vụ không import ngược file này |
+| [services/realtime/wazoEventHandler.js](../frontend/src/services/realtime/wazoEventHandler.js) | Phân loại envelope WebSocket; xử lý presence, tín hiệu nhóm và ID hội nghị | Tìm `GROUP`/`ADD_REQ`/`LEFT`/`NOTICE`/`conference_deleted` |
+| [services/realtime/wazoEvents.js](../frontend/src/services/realtime/wazoEvents.js) | `EventConnection` sở hữu một socket và reconnect theo thế hệ | Sửa subscribe/kết nối/đóng WebSocket |
+| [state/avatarState.js](../frontend/src/state/avatarState.js) | Theo dõi các URL avatar tải lỗi để tránh yêu cầu lặp | Sửa cache lỗi avatar |
+| [state/callState.js](../frontend/src/state/callState.js) | `callState` (`isRegistered`, `dialing`, `activeCall`, `incomingCall`) và `createGroupCallState()` | Đọc các trường trạng thái cuộc gọi/hội nghị |
+| [state/sessionState.js](../frontend/src/state/sessionState.js) | `userSessionState` cho hồ sơ người đang đăng nhập | Đọc tên/UUID/máy lẻ/email trên Header và View |
+| [utils/avatar.js](../frontend/src/utils/avatar.js) | Trích Knox ID, tạo URL avatar, chữ viết tắt và màu avatar ổn định | Sửa avatar dùng chung |
+| [utils/callHistoryMapper.js](../frontend/src/utils/callHistoryMapper.js) | CDR → bản ghi lịch sử theo góc nhìn người dùng (`peerUuid`) | Sửa chiều gọi/trạng thái missed/định dạng CDR |
+| [utils/callPolicy.js](../frontend/src/utils/callPolicy.js) | Chuẩn hóa máy lẻ và kiểm tra chặn cuộc gọi (`busy`/`ringing`/`offline`; DND không chặn) | Sửa điều kiện cho phép gọi |
+| [utils/contactMapper.js](../frontend/src/utils/contactMapper.js) | Dird/backend items hoặc bảng cột → Contact chuẩn, kiểm tra UUID Wazo | Sửa schema danh bạ |
+| [utils/directorySearch.js](../frontend/src/utils/directorySearch.js) | Kiểm tra độ dài tối thiểu khi tìm theo tên/máy lẻ/email/mã nhân viên | Sửa quy tắc gợi ý tìm kiếm |
+| [utils/userProfile.js](../frontend/src/utils/userProfile.js) | SDK/Confd/Single ID → hồ sơ Web có email và định danh rõ | Sửa cách đọc profile |
+| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`) duyệt tài khoản Single ID và tra cứu danh bạ | Sửa giao diện quản trị |
+| [views/CallbackView.vue](../frontend/src/views/CallbackView.vue) | Hoàn tất đăng nhập Single ID (`/callback`), nạp hồ sơ, xử lý chờ duyệt và tin cậy chứng chỉ | Sửa luồng callback SSO |
+| [views/CallGroupsView.vue](../frontend/src/views/CallGroupsView.vue) | Quản lý danh sách nhóm gọi cá nhân và gọi nhóm nhiều thành viên | Sửa màn hình/tab Gọi nhóm |
+| [views/CallsView.vue](../frontend/src/views/CallsView.vue) | Nối sự kiện của UI gọi điện/danh bạ với router và service; định nghĩa `@keyframes` `.calls-view` | Tìm lệnh từ bàn phím/danh bạ/khung cuộc gọi |
+| [views/HistoryView.vue](../frontend/src/views/HistoryView.vue) | Lịch sử cuộc gọi 1 tháng gần nhất, trạng thái lỗi/thử lại, lọc và gọi lại | Tìm luồng xem/lọc/gọi lại CDR |
 
-Một phần CSS của màn hình gọi có selector phụ thuộc grid/trạng thái của trang. Khi tách component, các selector đó được giữ với namespace .calls-view; animation được đổi tiền tố calls-view-. Điều này giữ layout hiện tại mà không để CSS tác động các trang khác. Không chuyển API hoặc SDK vào component chỉ để làm View ngắn hơn.
+Một phần CSS của màn hình gọi có selector phụ thuộc grid/trạng thái của trang. Khi tách component, các selector đó giữ namespace `.calls-view`; các animation dùng chung trong `CallsView.vue` gồm `calls-view-pulse-ring-amber`, `calls-view-fadeInModal`, `calls-view-scaleUpModal` (được `ActiveCallPanel.vue` và `AddParticipantModal.vue` dùng chung). Không chuyển API hoặc SDK vào component chỉ để làm View ngắn hơn.
 
-State cuộc gọi/ghi âm/hội nghị được đặt chung file vì cùng thuộc một vòng đời gọi, nhưng vẫn là các object có chủ sở hữu riêng. Riêng SDK session trong Map không được deep reactive. Hợp đồng props/event của các component mới:
+State cuộc gọi/hội nghị được đặt chung file vì cùng thuộc một vòng đời gọi, nhưng vẫn là các object có chủ sở hữu riêng. Riêng SDK session trong Map không được deep reactive. Hợp đồng props/event của các component chính ở màn gọi:
 
 | Component | Nhận dữ liệu | Phát sự kiện | Không làm |
 | --- | --- | --- | --- |
-| DialerPanel | Số nhập, liên hệ khớp, trạng thái gọi | digit/dial/erase | Không gọi SDK |
-| ActiveCallPanel | call, group, contacts, recording, durationText | mute/record/hangup/add-participant | Không tạo request |
-| ContactsPanel | contacts, trạng thái tải/gọi, máy lẻ hiện tại, canInviteContact | call/message/favorite/refresh/start-group/clear-search | Không giữ bản sao danh bạ |
-| ContactCard | Một contact, selected/self/busy/canInvite | select/call/message/favorite | Không đọc session/service |
-| AddParticipantModal | contacts, call/group, máy lẻ hiện tại, canInviteContact | close/confirm | Không tự mời hoặc chuyển quyền host |
+| `DialerPanel` | Số nhập, liên hệ khớp, thông báo preview, trạng thái gọi | `digit`/`dial`/`erase` | Không gọi SDK |
+| `ActiveCallPanel` | `call`, `group`, `contacts`, `myExtension`, `durationText`, `dtmfLog`, `canAddParticipant` | `mute`/`hangup`/`add-participant` | Không tạo request |
+| `DirectoryPanel` | `active`, `busy`, `myExtension`, `searchQuery`, `recentContacts`, các hàm tải/làm mới/hydrate | `call`/`remember`/`favorite`/`clear-search`/`clear-recent` | Không tự giữ token hay gọi thẳng SDK |
+| `ContactCard` | Một `contact`, `groupSelectionMode`/`readonlyMode`/`selected`/`isSelf`/`canInvite` | `select`/`call`/`favorite`/`remember` | Không đọc session/service |
+| `AddParticipantModal` | `isOpen`, `contacts`, `call`/`group`, `myExtension`, `canInviteContact`, `loadContacts`, `refreshPresence`, `submitting` | `close`/`confirm` | Không tự mời hoặc chuyển quyền host |
 
 ## 18 Các file cấu hình tài nguyên và kiểm thử
 
@@ -892,130 +782,111 @@ State cuộc gọi/ghi âm/hội nghị được đặt chung file vì cùng thu
 
 | File hoặc thư mục | Dùng để làm gì và khi nào sửa |
 | --- | --- |
-| index.html | Trang HTML gốc có #app và script vào main.js; chỉnh metadata HTML hoặc điểm nạp |
-| package.json | Khai báo dependency, script và Node engines; thêm thư viện có chủ đích tại đây |
-| package-lock.json | Chốt cây phiên bản cho npm ci; đi cùng thay đổi dependency, không tùy ý xóa |
-| vite.config.js | Vue plugin và alias @ cho build/dev; không phải cấu hình server Wazo |
-| vitest.config.js | Plugin/alias, happy-dom, đường dẫn test và chế độ mock; không chứa logic sản phẩm |
-| eslint.config.js | Các quy tắc phát hiện identifier/import/template sai; không chứng minh nghiệp vụ đúng |
-| jsconfig.json | Alias cho editor để Ctrl Click và gợi ý import; cần khớp cấu hình Vite |
-| .prettierrc.json | Quy ước trình bày code; format không tự sửa rule nghiệp vụ |
-| .env.example | Mẫu cấu hình công khai để tạo .env; được lưu Git |
-| .env | Cấu hình local, được ignore; VITE_* vẫn là cấu hình phía trình duyệt |
-| public/app-icon.webp | Icon dùng theo URL /app-icon.webp, không cần import từ src |
-| public/favicon.ico và favicon.png | Tài nguyên icon thay thế/được giữ; index.html đang tham chiếu icon được cấu hình |
-| node_modules | Dependency/cache cài tự động; không sửa để vá source |
-| dist | Build output; static host phục vụ phần này sau khi build |
+| `index.html` | Trang HTML gốc có `#app` và script vào `main.js`; chỉnh metadata HTML hoặc điểm nạp |
+| `package.json` | Khai báo dependency, script và Node engines; thêm thư viện có chủ đích tại đây |
+| `package-lock.json` | Chốt cây phiên bản cho `npm ci`; đi cùng thay đổi dependency, không tùy ý xóa |
+| `vite.config.js` | Vue plugin, alias `@` và proxy `/api` tới FastAPI khi dev |
+| `vitest.config.js` | Plugin/alias, `happy-dom`, đường dẫn test và chế độ mock; không chứa logic sản phẩm |
+| `eslint.config.js` | Các quy tắc phát hiện identifier/import/template sai; không chứng minh nghiệp vụ đúng |
+| `jsconfig.json` | Alias cho editor để Ctrl Click và gợi ý import; cần khớp cấu hình Vite |
+| `.prettierrc.json` | Quy ước trình bày code; format không tự sửa rule nghiệp vụ |
+| `.env.example` | Mẫu cấu hình công khai để tạo `.env`; được lưu Git |
+| `.env` | Cấu hình local, được ignore; `VITE_*` vẫn là cấu hình phía trình duyệt |
+| `public/app-icon.webp` | Icon dùng theo URL `/app-icon.webp`, không cần import từ `src` |
+| `public/favicon.ico` và `favicon.png` | Tài nguyên icon thay thế/được giữ; `index.html` đang tham chiếu icon được cấu hình |
+| `node_modules` | Dependency/cache cài tự động; không sửa để vá source |
+| `dist` | Build output; static host phục vụ phần này sau khi build |
 
-public phù hợp tài nguyên cần URL cố định. src/assets là source được import vào bundle. Đây là hai cách đưa tài nguyên vào Web khác nhau, không phải hai bản CSS của cùng chức năng.
+`public` phù hợp tài nguyên cần URL cố định. Các style ứng dụng hiện nằm trong `<style>`/`<style scoped>` của từng file Vue SFC (`src/assets/main.css` đã được gỡ bỏ; reset `body` cho bản preview nằm tại `frontend/tests/group-ui-preview/preview.css`).
 
 ### Script kiểm tra kiến trúc
 
-frontend/scripts/check-architecture.mjs dùng parser đọc JS/SFC, kiểm tra đường import, cycle, core import ngược, nghiệp vụ import app, một số field callState cũ và dấu vết tính năng đã bỏ. Nó không chạy SIP, không phân tích toàn bộ quyền server và không chứng minh tất cả fetch dưới mọi alias đều được phát hiện.
+`frontend/scripts/check-architecture.mjs` dùng parser đọc **51 module Web** (`.js`/`.vue`), kiểm tra đường import cục bộ, cycle, service không import ngược `index.js`/`createServices.js` hoặc giao diện, `state`/`utils` thuần không import ngược nghiệp vụ/giao diện, HTTP trực tiếp trong SFC, field `callState` hợp lệ (`isRegistered`, `dialing`, `activeCall`, `incomingCall`) và dấu vết tính năng đã bỏ. Nó không chạy SIP, không phân tích toàn bộ quyền server và không chứng minh tất cả fetch dưới mọi alias đều được phát hiện.
 
 Nếu checker thất bại, sửa nguyên nhân hoặc cập nhật rule có lý do. Không chuyển module sang vị trí khác chỉ để né kiểm tra.
 
 ### Bộ kiểm thử hiện hành
 
-| File dưới frontend/tests | Nội dung chính |
-| --- | --- |
-| helpers/createFixture.js | Tạo service thật với SDK/network/device/timer fixture; reset state và cleanup |
-| helpers/mountComponent.js | Mount Vue component bằng createApp để kiểm tra UI thật trong happy-dom |
-| unit/services.test.js | Ownership phiên, chat/quyền command, cuộc gọi/hội nghị, ghi âm và socket |
-| unit/feature-contracts.test.js | ACK favorites, kết quả từng phần, reactive state, settings, media và lookup |
-| unit/outgoing-calls.test.js | Chặn số/status, khóa quay số, lookup dài và SDK trả muộn |
-| unit/authentication-security.test.js | SDK có state, timeout, cleanup và thu hồi phiên đầy đủ |
-| unit/group-presence-security.test.js | Quyền UUID/host/member, nhóm hiện tại, tương thích ADD_REQ cũ |
-| components/session-revocation.test.js | Bỏ view riêng tư/Settings và chuyển login khi bị thu hồi phiên |
-| unit/connection-lifecycle.test.js | Kết nối trùng, listener muộn, timeout, restore, host và SDK cleanup |
-| unit/mappers.test.js | Schema danh bạ và ánh xạ CDR/cờ giao diện |
-| components/presentation.test.js | DialerPanel, MessageComposer, MessageList |
-| components/feature-views.test.js | LoginView, Header, Settings và các tương tác MessagesView |
+Bộ test frontend hiện gồm **29 file Vitest** (**241 test**): 12 file trong `components/` và 17 file trong `unit/`, cùng các helper và bộ xem trước UI:
 
-Test là ví dụ thực thi về hợp đồng mong đợi. Một số mock nhẹ hơn SDK thật nên vẫn có khoảng trống. Bộ audit riêng ngoài tests chính có các ca đỏ được ghi tại doc/refactor/AUDIT_REPRO_CASES.md.
+| Nhóm / File dưới `frontend/tests` | Nội dung chính |
+| --- | --- |
+| `helpers/` (`createFixture.js`, `mountComponent.js`, `sdkPhoneEmitter.js`) | Tạo service thật với SDK/network/device/timer fixture, mount Vue thật bằng `createApp` và giả lập emitter `@wazo/sdk` |
+| `group-ui-preview/` (`build.mjs`, `preview.css`, `preview.js`, `fixtures.js`, `index.html`) | Đóng gói bản HTML tĩnh xem trước UI gọi nhóm, cài đặt và danh bạ |
+| `unit/services.test.js`, `unit/feature-contracts.test.js`, `unit/connection-lifecycle.test.js`, `unit/simplified-regressions.test.js` | Ownership phiên, ACK favorites, kết nối/listener SDK, lifecycle socket, logger và sửa lỗi dọn mã |
+| `unit/outgoing-calls.test.js`, `unit/session-group-cleanup.test.js`, `unit/group-presence-security.test.js`, `unit/latest-fixes.test.js` | Chặn số/status (DND không chặn), khóa quay số, hội nghị, thu hồi/cleanup nhóm, âm phím và `IncomingCallModal` |
+| `unit/authentication-security.test.js`, `unit/single-id.test.js`, `components/single-id-callback.test.js`, `components/session-revocation.test.js` | SSO callback, chứng chỉ TLS, cross-tab `client_id`, chờ `logout()`, gate SDK và thu hồi phiên |
+| `unit/paged-directory.test.js`, `unit/department-description.test.js`, `unit/directory-access-recovery.test.js`, `unit/ux-caches.test.js`, `unit/avatar.test.js`, `unit/mappers.test.js` | Tìm kiếm/phân trang danh bạ, `description`, phục hồi quyền nguồn, cache UX, `UserAvatar` và mapper CDR/contact |
+| `unit/history-enrichment.test.js`, `components/history-avatars.test.js` | Lịch sử 1 tháng (`from`), lỗi Call-Logd, guard spinner, `app-toast`, làm giàu `(!email \|\| !dept)` và avatar lịch sử |
+| `components/calls-layout.test.js`, `components/dialer-contact-preview.test.js`, `components/directory-page-contract.test.js`, `components/paged-directory.test.js`, `components/presentation.test.js` | Layout màn gọi, preview số bấm, `DirectoryPanel`, `AddParticipantModal`, `DialerPanel`, `UiIcon` và `ContactCard` |
+| `components/call-groups-draft.test.js`, `components/call-groups-flow.test.js`, `components/feature-views.test.js`, `components/admin-approval.test.js` | Nhóm gọi cá nhân, `AppHeader` xác nhận presence, `SettingsModal` và luồng quản trị `/admin` |
+
+Test là ví dụ thực thi về hợp đồng mong đợi. Một số mock nhẹ hơn SDK thật nên vẫn có khoảng trống. Các ghi chú audit lịch sử nằm trong `doc/lich-su/refactor/AUDIT_REPRO_CASES.md`.
 
 ## 19 Sổ tra các API mà source Web đang gọi
 
-Bổ sung kiểm tra nhóm đóng: ChatService._verifyRoomClosure gọi GET /api/chatd/1.0/users/me/rooms/{roomId}/messages với search=[SYSTEM:ROOM_CLOSED, limit và offset để tìm tombstone ngoài trang gần nhất. Chỉ UUID admin đã được metadata server xác nhận mới được xem là command đóng nhóm.
+Các URL tới backend SmartCall đi qua cùng origin (`/api/auth/*`, `/api/directory/*`, `/api/call-groups*`, `/api/admin/*`). Các URL Wazo trực tiếp tính từ host `AuthService`, bỏ phần `https://{host}`, dùng `X-Auth-Token` (trừ nhánh refresh có xác thực riêng). Cột dữ liệu mô tả phần code hiện đọc, không phải đặc tả toàn bộ response.
 
-Các URL dưới đây tính từ host AuthService, bỏ phần https://{host}. X-Auth-Token được dùng cho đa số request đã đăng nhập; refresh/reset có cách xác thực riêng theo hàm. Cột dữ liệu mô tả phần code hiện đọc, không phải đặc tả toàn bộ response Wazo.
+### Single ID và Quản trị (`/api/auth/*`, `/api/admin/*`)
 
-### Xác thực hồ sơ và presence
+| Lệnh và đường dẫn | Nơi gọi | Dữ liệu quan trọng |
+| --- | --- | --- |
+| Điều hướng `GET /api/auth/login` | `AuthService.beginSingleIdLogin` | Mở luồng OIDC Single ID tại IdP |
+| `GET /api/auth/user_info` | `AuthService.getSingleIdProfile`, `CallbackView` | `profile`, `csrf_token` |
+| `POST /api/auth/wazo-session` | `AuthService.completeSingleIdLogin` | Gửi `X-CSRF-Token` và `client_id`; nhận `token`, `refresh_token`, `user_uuid`, `host`, `profile` |
+| `POST /api/auth/logout` | `AuthService.endSingleIdSession` | Gửi `X-CSRF-Token`, thu hồi phiên backend (đã gỡ `idp-logout`) |
+| `GET /api/admin/me`, `POST /api/admin/login`, `POST /api/admin/logout` | `adminApi.js` | Kiểm tra/đăng nhập/đăng xuất phiên quản trị bằng cookie + CSRF |
+| `GET /api/admin/approvals`, `POST /api/admin/approvals/approve\|reject` | `adminApi.js` | Danh sách chờ duyệt SSO và thao tác phê duyệt/từ chối |
+| `GET /api/admin/directory/contacts`, `GET /api/admin/directory/departments` | `adminApi.js` | Tra cứu danh bạ và bộ phận trong trang `/admin` |
+
+### Xác thực Wazo, hồ sơ và presence
 
 | Lệnh và đường dẫn | Hàm hoặc lớp | Dữ liệu quan trọng |
 | --- | --- | --- |
-| POST /api/auth/0.1/token | AuthService.refreshAccessToken; login do SDK thực hiện | Refresh body có client_id, refresh_token, expiration; đọc data hoặc payload token |
-| HEAD /api/auth/0.1/token/{token} | verifySessionHealth | Status để kiểm chứng phiên; không cần JSON body |
-| GET /api/confd/1.1/users/me | synchronizeUserProfile; changePassword fallback | uuid, tên, lines, phòng ban |
-| PUT /api/auth/0.1/users/{uuid}/password | changePassword | Body old_password, new_password; caller kiểm tra HTTP |
-| GET /api/auth/0.1/users/password/reset?username=... hoặc email=... | resetPassword | Status; không phải đọc hồ sơ trả về |
-| GET /api/auth/0.1/users/{uuid}/sessions | revokeOtherDeviceSessions | items chứa UUID phiên |
-| DELETE /api/auth/0.1/users/{uuid}/sessions/{sessionUuid} | revokeOtherDeviceSessions | Status xác nhận |
-| GET /api/auth/0.1/users/{uuid}/tokens | revokeOtherDeviceSessions | items chứa client_id/clientId |
-| DELETE /api/auth/0.1/users/{uuid}/tokens/{clientId} | revokeOtherDeviceSessions | Status xác nhận |
-| PUT /api/chatd/1.0/users/{uuid}/presences | updatePresence | Body state và status; trả boolean res.ok |
+| `POST /api/auth/0.1/token` | `AuthService.refreshAccessToken` | Refresh body có `client_id`, `refresh_token`, `expiration`; đọc `data` hoặc payload token |
+| `HEAD /api/auth/0.1/token/{token}` | `verifySessionHealth` | Status để kiểm chứng phiên; không cần JSON body |
+| `GET /api/auth/0.1/status` | `probeWazoCertificate` | Kiểm tra kết nối TLS tới tổng đài Wazo |
+| `GET /api/confd/1.1/users/{uuid}` (hoặc `/me`) | `synchronizeUserProfile` | `uuid`, tên, `lines`, phòng ban (`description`) |
+| `GET /api/auth/0.1/users/{uuid}` | `ensureProfileEmail` | Đọc `emails` fallback |
+| `GET /api/auth/0.1/users/{uuid}/sessions` và `DELETE .../sessions/{sessionUuid}` | `revokeOtherDeviceSessions` | Thu hồi phiên Wazo khác của tài khoản |
+| `GET /api/auth/0.1/users/{uuid}/tokens` và `DELETE .../tokens/{clientId}` | `revokeOtherDeviceSessions` | Thu hồi token của `client_id` cũ khác |
+| `PUT /api/chatd/1.0/users/{uuid}/presences` | `updatePresence` | Body `state` và `status`; trả boolean `res.ok` |
 
 Token login/SDK session có nhiều dữ liệu hơn bảng này. Việc SDK gọi endpoint SIP/profile bên trong không được coi là URL trực tiếp do source Web khai báo. Khi kiểm tra SDK, đọc đúng phiên bản được lock, không chỉ so tên hàm.
 
-### Danh bạ và yêu thích
+### Danh bạ, yêu thích và nhóm gọi
 
 | Lệnh và đường dẫn | Nơi gọi | Code nhận gì |
 | --- | --- | --- |
-| GET /api/dird/0.1/directories/default/sources?backend=wazo | ContactService.getContacts | items, nguồn đầu và uuid |
-| GET /api/dird/0.1/backends/wazo/sources/{uuid}/contacts?limit=1000 | getContacts | items hoặc schema mapper hỗ trợ |
-| GET /api/dird/0.1/directories/lookup/default?term=... | getContacts fallback, resolveUserUuid | items hoặc bảng cột; tìm số/UUID |
-| GET /api/dird/0.1/directories/favorites/default | fetchFavorites | ID liên hệ/source, items hoặc bảng cột |
-| PUT /api/dird/0.1/directories/favorites/{source}/{contactId} | setContactFavorite | HTTP thành công rồi commit state |
-| DELETE cùng đường favorites/{source}/{contactId} | setContactFavorite | HTTP thành công rồi bỏ yêu thích |
-| GET /api/chatd/1.0/users/presences?user_uuid=... | loadPresencesForContacts | items mảng hoặc object theo UUID |
-
-### Phòng và tin nhắn
-
-| Lệnh và đường dẫn | Nơi gọi | Code nhận hoặc gửi gì |
-| --- | --- | --- |
-| GET /api/chatd/1.0/users/me/rooms | ChatService.getRooms | items, uuid, name, users, metadata quản trị nếu có |
-| GET cùng rooms?user_uuid={targetUuid} | getOrCreateDirectRoom | Danh sách ứng viên phòng 1 một |
-| POST /api/chatd/1.0/users/me/rooms | getOrCreateDirectRoom, createGroupRoom | Body name/users; nhận uuid hoặc id |
-| GET /api/chatd/1.0/users/me/rooms/{roomId}/messages?limit=... | getRoomMessages | items, content, người gửi, created_at, uuid |
-| POST /api/chatd/1.0/users/me/rooms/{roomId}/messages | sendMessage, lời chào tạo nhóm | Body content/alias; nhận uuid/id/thời gian |
-
-Hiện không có endpoint membership đang hoạt động trong service Web để thêm/xóa thành viên an toàn. rename/delete nhóm qua command message không được nhầm thành PUT/DELETE quản trị phòng do server xác nhận trạng thái bền vững.
+| `GET /api/directory/contacts?...` | `ContactService.listPublishedContacts` | `items`, `total`, `offset`, `source_uuid` (qua FastAPI) |
+| `GET /api/directory/departments` | `ContactService.listDepartments` | Danh mục bộ phận toàn nguồn |
+| `GET /api/directory/members?ids=...` | `ContactService.hydrateContactsByUuid`, `ensureProfileEmail` | Bổ sung `email`/`dept` theo danh sách UUID |
+| `GET /api/call-groups`, `POST`, `PUT .../id`, `DELETE .../id` | `callGroupsService.js` | Lưu/đọc/xóa nhóm gọi cá nhân trên backend |
+| `GET /api/dird/0.1/directories/default/sources?backend=wazo` | `ContactService` (nhánh Dird) | `items`, nguồn đầu và `uuid` |
+| `GET /api/dird/0.1/backends/wazo/sources/{uuid}/contacts?limit=1000` | `ContactService` | `items` hoặc schema mapper hỗ trợ |
+| `GET /api/dird/0.1/directories/lookup/default?term=...` | `getOrLookupContact` | `items` hoặc bảng cột; tìm số/UUID trước khi gọi |
+| `GET /api/dird/0.1/directories/favorites/default` | `fetchFavorites` | ID liên hệ/source |
+| `PUT /api/dird/0.1/directories/favorites/{source}/{contactId}` và `DELETE` cùng đường | `setContactFavorite` | HTTP thành công rồi commit state |
+| `GET /api/chatd/1.0/users/presences?user_uuid=...` | `loadPresencesForContacts` | `items` mảng hoặc object theo UUID |
 
 ### Điều khiển hội nghị
 
-| Lệnh và đường dẫn | Hàm CallControlApi | Kết quả cho controller |
+| Lệnh và đường dẫn | Hàm `CallControlApi` | Kết quả cho controller |
 | --- | --- | --- |
-| GET /api/calld/1.0/users/me/calls | listActiveCalls | items hoặc mảng các call |
-| POST /api/calld/1.0/users/me/conferences/adhoc | createConference | conference_id hoặc null |
-| PUT /api/calld/1.0/users/me/conferences/adhoc/{conferenceId}/participants/{callId} | addConferenceParticipant | Boolean HTTP |
-| DELETE /api/calld/1.0/users/me/conferences/adhoc/{conferenceId} | deleteConference | Boolean HTTP |
-| DELETE /api/calld/1.0/users/me/calls/{callId} | hangupServerCall | Boolean HTTP |
+| `GET /api/calld/1.0/users/me/calls` | `listActiveCalls` | `items` hoặc mảng các call |
+| `POST /api/calld/1.0/users/me/conferences/adhoc` | `createConference` | `conference_id` hoặc `null` |
+| `PUT /api/calld/1.0/users/me/conferences/adhoc/{conferenceId}/participants/{callId}` | `addConferenceParticipant` | Boolean HTTP |
+| `DELETE /api/calld/1.0/users/me/conferences/adhoc/{conferenceId}` | `deleteConference` | Boolean HTTP |
+| `DELETE /api/calld/1.0/users/me/calls/{callId}` | `hangupServerCall` | Boolean HTTP |
 
-Việc quay số thông thường hiện dùng sdk.Phone.call. Android có khai báo POST /api/calld/1.0/calls trong file tham khảo, nhưng không có nghĩa Web đang gọi endpoint đó cho mọi lần bấm Gọi.
+Việc quay số thông thường hiện dùng `sdk.Phone.call`. Android có khai báo `POST /api/calld/1.0/calls` trong file tham khảo, nhưng không có nghĩa Web đang gọi endpoint đó cho mọi lần bấm Gọi.
 
-### Lịch sử và ghi âm
+### Lịch sử và socket
 
-| Lệnh và đường dẫn | Nơi gọi | Kết quả |
+| Lệnh và đường dẫn | Nơi gọi | Dữ liệu / kết quả |
 | --- | --- | --- |
-| GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc | HistoryService.getHistory | items CDR |
-| GET /api/calld/1.0/users/me/calls | RecordingService.getActiveServerCall | Cuộc gọi server đầu tiên theo logic hiện tại |
-| PUT /api/calld/1.0/users/me/calls/{id}/record/start | startRecording | HTTP thành công để bật state |
-| PUT /api/calld/1.0/calls/{id}/record/start | Fallback HTTP404 của start | HTTP thành công |
-| PUT /api/calld/1.0/users/me/calls/{id}/record/stop | stopRecording và hủy start muộn | HTTP thành công để dừng state |
-| PUT /api/calld/1.0/calls/{id}/record/stop | Fallback HTTP404 của stopRecording | HTTP thành công |
-| PUT /api/calld/1.0/users/me/calls/{id}/record/pause | pauseRecording | Boolean; có trong service, không đồng nghĩa có nút UI tương ứng |
-| PUT /api/calld/1.0/users/me/calls/{id}/record/resume | resumeRecording | Boolean; có trong service |
-| GET /api/call-logd/1.0/users/me/cdr/{cdrId}/recordings/{recordingUuid}/media | getAudioUrlForCall | Blob âm thanh, chuyển ObjectURL |
-
-### Cài đặt và socket
-
-| Lệnh và đường dẫn | Nơi gọi | Dữ liệu |
-| --- | --- | --- |
-| GET /api/confd/1.1/users/me/services/dnd | SettingsService.loadCallServices | enabled |
-| GET /api/confd/1.1/users/me/forwards | loadCallServices | busy/noanswer/unconditional |
-| PUT /api/confd/1.1/users/me/services/dnd | saveCallServices | enabled |
-| PUT /api/confd/1.1/users/me/forwards/{type} | saveCallServices | enabled/destination |
-| WSS /api/websocketd/?token=...&version=2 | EventConnection | subscribe/start và envelope event |
+| `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc[&from=...]` | `HistoryService.getHistory` | `items` CDR (`from` giới hạn 1 tháng gần nhất từ `HistoryView`) |
+| `WSS /api/websocketd/?token=...&version=2` | `EventConnection` | `subscribe`/`start` và envelope event |
 
 Sổ này phục vụ tìm code và đối chiếu. Trước khi đổi endpoint, kiểm tra API reference của đúng môi trường, ACL và phản hồi thực. Không dùng bảng để tự cấp quyền hoặc thử lệnh ghi trên tổng đài thật ngoài phạm vi được giao.
 
@@ -1023,55 +894,57 @@ Sổ này phục vụ tìm code và đối chiếu. Trước khi đổi endpoint
 
 ### Lần đầu, chỉ mở tám nơi
 
-1. frontend/index.html và src/main.js: ứng dụng vào từ đâu.
-2. src/App.vue: khung chung và khi nào màn hình riêng tư xuất hiện/bị gỡ.
-3. src/router/index.js: URL đi tới View nào.
-4. src/views/CallsView.vue: các component được nối với command nào.
-5. src/components/call/DialerPanel.vue: một nút bấm phát event như thế nào.
-6. src/components/contacts/ContactsPanel.vue và ContactCard.vue: cha giữ lựa chọn, con phát hành động.
-7. src/services/calls/callService.js: startCall kiểm tra gì trước khi dùng SDK.
-8. src/services/calls/phoneEvents.js: SDK báo nghe máy thì dữ liệu/UI đổi ra sao.
+1. `frontend/index.html` và `src/main.js`: ứng dụng vào từ đâu.
+2. `src/App.vue`: khung chung, điều hướng SSO và khi nào màn hình riêng tư xuất hiện/bị gỡ.
+3. `src/router/index.js`: URL đi tới View nào (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`).
+4. `src/views/CallsView.vue`: các component được nối với command nào.
+5. `src/components/call/DialerPanel.vue`: một nút bấm phát event như thế nào.
+6. `src/components/contacts/DirectoryPanel.vue` và `ContactCard.vue`: cha giữ điều phối/bộ lọc, con phát hành động.
+7. `src/services/calls/callService.js`: `startCall` kiểm tra gì trước khi dùng SDK.
+8. `src/services/calls/phoneEvents.js`: SDK báo nghe máy thì dữ liệu/UI đổi ra sao.
 
 Không cần đọc logger, mic meter, mapper và toàn bộ gọi nhóm trong ngày đầu nếu chưa sửa các phần đó. Dùng chương 17 để tra đúng file khi có việc cụ thể.
 
 ### Đi theo một thao tác cụ thể
 
-- Đổi giao diện nút cúp: ActiveCallPanel. Đổi việc cúp: CallsView.hangupCall rồi CallService.hangupCurrentCall.
-- Đổi quy tắc lọc danh bạ: useContactFilters. Đổi response Dird: contactMapper. Đổi endpoint: contactService.
-- Gửi tin lỗi: MessageComposer → MessagesView.sendMessage → ChatService.sendMessage → proxy tin nhắn/sendFailed → MessageList.
-- Hội nghị bị kết thúc nhầm: wazoEventHandler → kiểm tra conference ID/call_id → CallService; không sửa cách hiển thị title.
-- Dữ liệu A hiện ở tài khoản B: xem logout/sessionScope và nơi commit sau await; không sửa bằng cách ẩn card trên UI.
+- Đổi giao diện nút cúp: `ActiveCallPanel`. Đổi việc cúp: `CallsView.hangupCall` rồi `CallService.hangupCurrentCall`.
+- Đổi quy tắc tải/debounce danh bạ: `useDirectoryResults`. Đổi response Dird/backend: `contactMapper`. Đổi endpoint: `contactService`.
+- Sửa nhóm gọi đã lưu: `CallGroupsView` → `callGroupsService.saveCallGroup` → `smartCallApi.requestSmartCall`.
+- Lỗi tải lịch sử hoặc lọc 1 tháng: `HistoryView.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `formatHistoryLoadError()`.
+- Hội nghị bị kết thúc nhầm: `wazoEventHandler` → kiểm tra conference ID/`call_id` → `CallService`; không sửa cách hiển thị danh sách thành viên.
+- Dữ liệu phiên A hiện ở tài khoản B: xem `logout`/`sessionScope` và nơi commit sau `await`; không sửa bằng cách ẩn card trên UI.
 
 ### Khi thêm một chức năng
 
 1. Xác định trang/component hiển thị nó; giữ logic lựa chọn của UI ở component phù hợp.
-2. Nếu cần Wazo/backend, viết command ở service đang sở hữu nghiệp vụ; không tạo folder mới cho một hàm nhỏ.
+2. Nếu cần Wazo/backend, viết command ở service đang sở hữu nghiệp vụ hoặc helper trong `services/`; không tạo folder mới cho một hàm nhỏ.
 3. Xác nhận endpoint/schema/quyền từ tài liệu, không suy giao thức IdP qua URL trình duyệt.
-4. Sau await, kiểm tra phiên/thế hệ trước khi sửa state. Xác định cleanup cho listener/timer/stream/URL.
+4. Sau `await`, kiểm tra phiên/thế hệ trước khi sửa state. Xác định cleanup cho listener/timer/stream.
 5. Thêm ca kiểm thử có ý nghĩa cho lỗi hoặc race thực tế; không chỉ test lại cấu trúc source.
-6. Chạy check và format:check. Cập nhật phần luồng và API trong tài liệu này nếu hành vi thay đổi.
+6. Chạy `npm run check` và `npm --prefix frontend run format:check`. Cập nhật phần luồng và API trong tài liệu này nếu hành vi thay đổi.
 
 ### Những việc phải thử với tổng đài thật
 
-Login/restore/logout hai thiết bị; cấp quyền mic; gọi/nhận/cúp; nhiều nhánh hội nghị; host rời nhóm; ghi âm start/stop và phát từ CDR; Chatd search/tombstone và metadata quản trị. Các test hiện tại kiểm soát ranh giới để tái hiện timing, không tự thay cho môi trường này.
+Single ID SSO/restore/logout hai thiết bị; cấp quyền mic; gọi/nhận/cúp (kể cả DND và busy reject); nhiều nhánh hội nghị; host rời nhóm; lịch sử CDR 1 tháng từ Call-Logd; danh bạ PostgreSQL/Dird và `/admin`. Các test hiện tại kiểm soát ranh giới để tái hiện timing, không tự thay cho môi trường này.
 
 ## 21 Cách đọc comment trong code
 
-Comment đã được bổ sung trước các hàm có tên, method, getter/setter và computed của frontend. JSDoc trước hàm giải thích công việc, dữ liệu hoặc tài nguyên mà hàm sở hữu; comment // trong thân hàm giải thích lý do của các kiểm tra quan trọng. Các điểm watch/lifecycle cũng ghi rõ khi nào luồng chạy.
+Comment đã được bổ sung trước các hàm có tên, method, getter/setter và computed của frontend. JSDoc trước hàm giải thích công việc, dữ liệu hoặc tài nguyên mà hàm sở hữu; comment `//` trong thân hàm giải thích lý do của các kiểm tra quan trọng. Các điểm `watch`/lifecycle cũng ghi rõ khi nào luồng chạy.
 
 Khi đọc một chức năng, xem comment trước handler của View, rồi Ctrl+Click command service. Không cần đọc mọi helper ngay: chỉ đi tiếp vào phần liên quan tới việc đang sửa.
 
 | Gặp kiểm tra | Hiểu vì sao cần nó | Nơi xem ví dụ |
 | --- | --- | --- |
-| Context/thế hệ sau await | Người dùng có thể logout, đổi tài khoản, cúp máy hoặc chọn dữ liệu khác trong lúc request còn chạy | services/auth/sessionScope.js, services/calls/callService.js |
-| SIP ID/conference ID | Event cũ không được đổi session hoặc kết thúc cuộc gọi hiện tại | services/calls/phoneEvents.js, services/realtime/wazoEventHandler.js |
-| Gate Auth còn bận/cleanup lỗi | Timeout ở form không hủy side effect trong SDK; không cho hai lần xác thực ghi đè nhau | services/auth/sdkAuthenticationGate.js |
-| UUID/admin/host/member | Không tin tên hiển thị hoặc nội dung tag để tự cấp quyền | services/data/chatService.js, services/realtime/wazoEventHandler.js |
-| HTTP ok và kết quả từng phần | Không báo ghi thành công nếu API thất bại hoặc chỉ một phần request được xác nhận | services/common/apiClient.js, services/data/settingsService.js |
-| Phòng đã đóng | Tin thường hoặc response tải lại không được tự mở lại nhóm | services/data/chatService.js |
-| Listener/timer/stream cần dọn | Component bị ẩn/hủy hoặc phiên đổi thì tài nguyên cũ không được tiếp tục tác động UI | composables/useMicrophoneMeter.js, composables/useRecordingPlayer.js |
+| Context/thế hệ sau `await` | Người dùng có thể logout, đổi tài khoản, cúp máy hoặc chọn dữ liệu khác trong lúc request còn chạy | `services/auth/sessionScope.js`, `services/calls/callService.js`, `services/data/historyService.js` |
+| SIP ID/conference ID | Event cũ không được đổi session hoặc kết thúc cuộc gọi hiện tại | `services/calls/phoneEvents.js`, `services/realtime/wazoEventHandler.js` |
+| `Gate Auth` còn bận/cleanup lỗi | Timeout không hủy side effect trong SDK; không cho hai lần xác thực ghi đè nhau | `services/auth/sdkAuthenticationGate.js` |
+| UUID/host/member | Không tin tên hiển thị hoặc nội dung tag để tự cấp quyền | `services/realtime/wazoEventHandler.js` |
+| HTTP ok và kết quả lỗi rõ ràng | Không báo thành công hoặc giả rỗng khi API thất bại hay chưa xác nhận | `services/common/smartCallApi.js`, `services/auth/adminApi.js`, `services/data/historyService.js` |
+| Listener/timer/stream cần dọn | Component bị ẩn/hủy hoặc phiên đổi thì tài nguyên cũ không được tiếp tục tác động UI | `composables/useMicrophoneMeter.js`, `composables/useDirectoryResults.js`, `components/call/IncomingCallModal.vue` |
 
 Đợt thêm comment được đối chiếu AST với snapshot: thân chương trình không đổi; template và CSS cũng được giữ nguyên. Nếu sửa logic sau này, cập nhật comment ngay trong cùng thay đổi để tránh tài liệu mô tả hành vi cũ.
+
+> **Ghi chú lịch sử (20–23/11/2026):** Các mục từ chương 22 trở xuống được giữ lại để đối chiếu theo mốc thời gian cũ. Những phần nhắc tới `MessagesView`/`ChatService`, `LoginView`, luồng `idp-logout`, chặn gọi theo DND hay các mốc `143`–`185` test đã được thay thế bởi bản cập nhật hiện hành (xem các chương 1–21, [PROGRESS.md](refactor/PROGRESS.md) và [VERIFICATION.md](refactor/VERIFICATION.md)).
 
 ## 22 Các bản sửa mới và cách lần luồng — 20/11/2026
 
@@ -1109,7 +982,7 @@ Kết quả hiện hành: 148/148 test (14 file), lint/architecture/build đạt
 
 MessagesView.startVoiceCall chỉ phát app-action/dial cho chat 1-1. App.onDial là nơi duy nhất chuyển route kèm number/autocall; CallsView nhận query và gọi CallService.startCall. Không gọi router.push('/calls') thêm lần nữa vì sẽ làm mất query tự gọi.
 
-Chat nhóm: MessagesView lấy máy lẻ thành viên, bỏ chính mình/trùng số → GroupCallService.startGroupCall → ContactService.isContactAvailableForCall loại bận/đổ chuông/DND/offline/không xác định khả dụng → không còn ai: dừng; còn một: CallService.startCall; nhiều người: khởi tạo nhóm và mời các nhánh còn lại. Phần kiểm tra SIP, mic và phiên vẫn thuộc dịch vụ gọi. Người gọi ban đầu giữ host.
+Chat nhóm (mốc 20/11): MessagesView lấy máy lẻ thành viên, bỏ chính mình/trùng số → GroupCallService.startGroupCall → ContactService.isContactAvailableForCall loại bận/đổ chuông/DND/offline/không xác định khả dụng (từ 02/12/2026 không chặn DND mà chỉ giữ hiển thị bận) → không còn ai: dừng; còn một: CallService.startCall; nhiều người: khởi tạo nhóm và mời các nhánh còn lại. Phần kiểm tra SIP, mic và phiên vẫn thuộc dịch vụ gọi. Người gọi ban đầu giữ host.
 
 View chờ kết quả success trước khi chuyển màn hình/gửi thông báo chat; khóa bấm lặp và trả khóa trong finally. Giữ room ID lúc bắt đầu, kiểm tra session trước khi xử lý kết quả. Thông báo chỉ nói đã khởi tạo cuộc gọi, chưa khẳng định người được mời đã nghe máy. Bộ lọc dùng presence hiện có, cần xử lý cả trường hợp trạng thái đổi sau kiểm tra và tổng đài từ chối. Không thay đổi admin.
 

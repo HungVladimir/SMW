@@ -318,7 +318,7 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
 .calls-view .call-avatar.ringingPulse {
   border-color: #f59e0b;
   box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.25);
-  animation: calls-view-calls-view-pulse-ring-amber 1.5s infinite;
+  animation: calls-view-pulse-ring-amber 1.5s infinite;
 }
 
 .calls-view .caller-title {
@@ -354,7 +354,7 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   color: #fbbf24;
   font-size: 1.05rem;
   letter-spacing: 0.5px;
-  animation: calls-view-calls-view-pulse-ring-amber 1.5s infinite;
+  animation: calls-view-pulse-ring-amber 1.5s infinite;
 }
 
 .calls-view .controls-row {
@@ -426,10 +426,6 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   fill: #ffffff;
   width: 24px;
   height: 24px;
-}
-
-.calls-view .btn-star.active {
-  color: #f59e0b;
 }
 @media (max-width: 1199px) and (min-width: 768px) {
   .calls-view .status-col.is-active-call {
