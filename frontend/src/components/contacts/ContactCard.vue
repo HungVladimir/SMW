@@ -2,11 +2,12 @@
   <div
     class="contact-item-card"
     :class="{
-      favorite: contact.isFavorite,
+      favorite: contact.isFavorite && !isReadonly,
+      'readonly-card': isReadonly,
       'group-selectable': groupSelectionMode,
       'group-selected': groupSelectionMode && selected,
     }"
-    @click="groupSelectionMode ? emit('select', contact) : emit('remember', contact)"
+    @click="handleCardClick"
   >
     <!-- Checkbox khi ở tab Gọi nhóm -->
     <div
@@ -21,12 +22,13 @@
           disabled: isSelf || !canInvite,
         }"
       >
-        <UiIcon name="selection-check" v-if="selected" class="check-svg" />
+        <UiIcon v-if="selected" name="selection-check" class="check-svg" />
       </div>
     </div>
-    <!-- Đánh dấu liên hệ yêu thích khi đang duyệt danh bạ. -->
+    <!-- Đánh dấu liên hệ yêu thích khi đang duyệt danh bạ (ẩn ở chế độ chỉ đọc quản trị). -->
     <button
-      v-else
+      v-else-if="!isReadonly"
+      type="button"
       class="btn-star"
       :class="{ active: contact.isFavorite }"
       :title="contact.isFavorite ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'"
@@ -62,12 +64,23 @@
             </span>
           </strong>
         </div>
+        <span v-if="isReadonly" class="status-text-badge" :class="statusClass">
+          {{ statusText }}
+        </span>
       </div>
       <div class="meta-row-sub">
         <span class="ext-badge">Máy lẻ {{ contact.number || '---' }}</span>
         <span v-if="contact.dept" class="dept-text" :title="contact.dept"
           >• {{ contact.dept }}</span
         >
+      </div>
+      <div v-if="isReadonly && (contact.email || contact.employeeId)" class="meta-row-details">
+        <span v-if="contact.email" class="contact-detail-item" :title="contact.email">
+          {{ contact.email }}
+        </span>
+        <span v-if="contact.employeeId" class="contact-detail-item employee-id-tag">
+          Mã NV: {{ contact.employeeId }}
+        </span>
       </div>
     </div>
 
@@ -76,9 +89,10 @@
       <span class="badge-group-selected"> <UiIcon name="check-text" /> Đã chọn </span>
     </div>
 
-    <!-- Gọi trực tiếp từ thẻ liên hệ. -->
-    <div v-if="!groupSelectionMode" class="contact-actions">
+    <!-- Gọi trực tiếp từ thẻ liên hệ (ẩn ở chế độ chỉ đọc quản trị). -->
+    <div v-if="!groupSelectionMode && !isReadonly" class="contact-actions">
       <button
+        type="button"
         class="btn-action-icon call"
         :title="
           !contact.number || !contact.number.trim()
@@ -98,23 +112,60 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import ContactPresenceDot from './ContactPresenceDot.vue'
+
 /** Một liên hệ: chỉ hiển thị và phát hành động, không sở hữu danh sách hoặc gọi API. */
-defineProps({
+const props = defineProps({
   contact: { type: Object, required: true },
   groupSelectionMode: Boolean,
+  readonlyMode: Boolean,
+  adminMode: Boolean,
   selected: Boolean,
   isSelf: Boolean,
   canInvite: Boolean,
   busy: Boolean,
 })
 const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
+
+const onlineStates = new Set(['online', 'busy', 'ringing', 'dnd', 'away'])
+
+/** Bật chế độ tra cứu chỉ đọc khi dùng trong màn hình quản trị hoặc thẻ readonly. */
+const isReadonly = computed(function getReadonlyState() {
+  return Boolean(props.readonlyMode || props.adminMode)
+})
+
+/** Chuẩn hóa lớp màu cho nhãn trạng thái khi thẻ hiển thị ở chế độ tra cứu chỉ đọc. */
+const statusClass = computed(function getStatusClass() {
+  if (onlineStates.has(props.contact?.status)) return 'is-online'
+  if (props.contact?.status === 'offline' || props.contact?.status === 'unavailable') {
+    return 'is-offline'
+  }
+  return 'is-unknown'
+})
+
+/** Lấy nhãn chữ cho trạng thái hiện diện ở chế độ tra cứu chỉ đọc. */
+const statusText = computed(function getStatusText() {
+  if (props.contact?.statusLabel) return props.contact.statusLabel
+  if (onlineStates.has(props.contact?.status)) return 'Trực tuyến'
+  if (props.contact?.status === 'offline' || props.contact?.status === 'unavailable') {
+    return 'Ngoại tuyến'
+  }
+  return 'Chưa rõ'
+})
+
+/** Chặn sự kiện ghi gần đây hoặc chọn nhóm khi thẻ đang ở chế độ chỉ đọc quản trị. */
+function handleCardClick() {
+  if (isReadonly.value) return
+  if (props.groupSelectionMode) emit('select', props.contact)
+  else emit('remember', props.contact)
+}
 </script>
 
-<style>
-.calls-view .contact-item-card {
+<style scoped>
+.contact-item-card {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -126,13 +177,17 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   transition: all 0.15s ease;
 }
 
-.calls-view .contact-item-card:hover {
+.contact-item-card:hover {
   background: #f8fafc;
   border-color: #e2e8f0;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
-.calls-view .btn-star {
+.contact-item-card.readonly-card {
+  cursor: default;
+}
+
+.btn-star {
   background: none;
   border: none;
   font-size: 1.1rem;
@@ -151,21 +206,21 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   flex-shrink: 0;
 }
 
-.calls-view .btn-star:hover {
+.btn-star:hover {
   transform: scale(1.2);
   color: #f59e0b;
 }
 
-.calls-view .btn-star.active {
+.btn-star.active {
   color: #f59e0b;
 }
 
-.calls-view .avatar-wrap {
+.avatar-wrap {
   position: relative;
   flex-shrink: 0;
 }
 
-.calls-view .contact-avatar {
+.contact-avatar {
   width: 38px;
   height: 38px;
   border-radius: 50%;
@@ -178,7 +233,7 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
-.calls-view .contact-meta {
+.contact-meta {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -186,21 +241,21 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   gap: 4px;
 }
 
-.calls-view .meta-row-top {
+.meta-row-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
-.calls-view .name-status-group {
+.name-status-group {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.calls-view .contact-name {
+.contact-name {
   font-size: 0.92rem;
   color: #1e293b;
   white-space: nowrap;
@@ -208,7 +263,27 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   text-overflow: ellipsis;
 }
 
-.calls-view .self-badge {
+.status-text-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.status-text-badge.is-online {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-text-badge.is-offline {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.self-badge {
   display: inline-block;
   font-size: 0.7rem;
   font-weight: 600;
@@ -221,7 +296,7 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   vertical-align: middle;
 }
 
-.calls-view .mobile-phone-badge {
+.mobile-phone-badge {
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
@@ -229,12 +304,12 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   color: #10b981;
 }
 
-.calls-view .phone-svg-icon {
+:deep(.phone-svg-icon) {
   display: inline-block;
   vertical-align: middle;
 }
 
-.calls-view .meta-row-sub {
+.meta-row-sub {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -242,7 +317,29 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   color: #64748b;
 }
 
-.calls-view .ext-badge {
+.meta-row-details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 0.75rem;
+  color: #475569;
+}
+
+.contact-detail-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.employee-id-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  color: #334155;
+  font-weight: 600;
+}
+
+.ext-badge {
   background: #e0f2fe;
   color: #0284c7;
   font-weight: 600;
@@ -251,20 +348,20 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   white-space: nowrap;
 }
 
-.calls-view .dept-text {
+.dept-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.calls-view .contact-actions {
+.contact-actions {
   display: flex;
   gap: 6px;
   flex-shrink: 0;
   margin-left: 6px;
 }
 
-.calls-view .btn-action-icon {
+.btn-action-icon {
   width: 34px;
   height: 34px;
   border-radius: 8px;
@@ -279,7 +376,7 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   position: relative;
 }
 
-.calls-view .btn-action-icon .action-svg {
+.btn-action-icon :deep(.action-svg) {
   width: 15px;
   height: 15px;
   flex-shrink: 0;
@@ -288,36 +385,37 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
     color 0.15s ease;
 }
 
-.calls-view .btn-action-icon:hover:not(:disabled) {
+.btn-action-icon:hover:not(:disabled) {
   transform: translateY(-1px);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
 }
 
-.calls-view .btn-action-icon:hover:not(:disabled) .action-svg {
+.btn-action-icon:hover:not(:disabled) :deep(.action-svg) {
   transform: scale(1.12);
 }
 
-.calls-view .btn-action-icon.call {
+.btn-action-icon.call {
   color: #10b981;
 }
 
-.calls-view .btn-action-icon.call:hover:not(:disabled) {
+.btn-action-icon.call:hover:not(:disabled) {
   background: #ecfdf5;
   border-color: #10b981;
   color: #059669;
 }
 
-.calls-view .btn-action-icon:disabled {
+.btn-action-icon:disabled {
   opacity: 0.35;
   cursor: not-allowed;
   transform: none;
   box-shadow: none;
 }
 
-.calls-view .btn-action-icon:disabled * {
+.btn-action-icon:disabled * {
   pointer-events: none;
 }
-.calls-view .group-select-checkbox-wrap {
+
+.group-select-checkbox-wrap {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -325,7 +423,7 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   flex-shrink: 0;
 }
 
-.calls-view .custom-check-box {
+.custom-check-box {
   width: 20px;
   height: 20px;
   border-radius: 6px;
@@ -337,43 +435,43 @@ const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
   transition: all 0.15s ease;
 }
 
-.calls-view .custom-check-box.checked {
+.custom-check-box.checked {
   background: #2563eb;
   border-color: #2563eb;
   box-shadow: 0 1px 3px rgba(37, 99, 235, 0.35);
 }
 
-.calls-view .custom-check-box.disabled {
+.custom-check-box.disabled {
   opacity: 0.4;
   cursor: not-allowed;
   background: #f1f5f9;
 }
 
-.calls-view .check-svg {
+:deep(.check-svg) {
   width: 13px;
   height: 13px;
   stroke: #ffffff;
 }
 
-.calls-view .contact-item-card.group-selectable {
+.contact-item-card.group-selectable {
   cursor: pointer;
   user-select: none;
 }
 
-.calls-view .contact-item-card.group-selected {
+.contact-item-card.group-selected {
   background: #f8faff;
   border: 1.5px solid #93c5fd !important;
   box-shadow: 0 2px 6px rgba(59, 130, 246, 0.08);
 }
 
-.calls-view .group-select-indicator {
+.group-select-indicator {
   margin-left: auto;
   flex-shrink: 0;
   display: flex;
   align-items: center;
 }
 
-.calls-view .badge-group-selected {
+.badge-group-selected {
   display: inline-flex;
   align-items: center;
   padding: 3px 10px;

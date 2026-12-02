@@ -882,6 +882,19 @@ class WazoClient:
                 # Tài khoản bị khóa hoặc thuộc tenant khác không được phép liên kết vào phiên hiện tại.
                 if user and (user.get("tenant_uuid") not in (None, settings.wazo_tenant_uuid) or user.get("enabled") is False):
                     fail("WAZO_USER_UNAVAILABLE", "Tài khoản Wazo bị khóa hoặc không thuộc tenant cấu hình.", 403)
+                if not user and bool(settings.sso_approval_required):
+                    clean_email = str(profile["email"] or "").strip().casefold()
+                    approval = await self.store.get_registration_approval(settings.wazo_tenant_uuid, clean_email)
+                    if not approval or not approval.get("approved"):
+                        await self.store.upsert_pending_approval(
+                            settings.wazo_tenant_uuid, clean_email, profile, identity,
+                        )
+                        contact_text = str(settings.approval_contact_text or "").strip() or "quản trị viên hệ thống"
+                        fail(
+                            "WAZO_APPROVAL_REQUIRED",
+                            f"Tài khoản chưa được phê duyệt sử dụng. Vui lòng liên hệ {contact_text} để được phê duyệt.",
+                            403,
+                        )
                 auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
                 can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
                 was_originally_managed = (

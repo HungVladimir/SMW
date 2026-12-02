@@ -9,7 +9,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from redis.exceptions import RedisError
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
@@ -64,8 +64,30 @@ class WazoSessionRequest(BaseModel):
     client_id: str = Field(min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
 
 
+class AdminLoginRequest(BaseModel):
+    """Thông tin đăng nhập cổng quản trị độc lập với phiên Single ID."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class AdminApprovalEmailRequest(BaseModel):
+    """Email nhân viên cho thao tác phê duyệt hoặc từ chối tài khoản SSO."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    email: str = Field(min_length=3, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value):
+        cleaned = str(value or "").strip().casefold()
+        if not cleaned or "@" not in cleaned or any(ch.isspace() or ord(ch) < 32 for ch in cleaned):
+            raise ValueError("Email không hợp lệ.")
+        return cleaned
+
+
 wrapper_register_router = APIRouter(tags=["wrapper_register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
+admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
 directory_router = APIRouter(prefix="/api/directory", tags=["directory"])
 app_directory_router = APIRouter(prefix="/api", tags=["app_directory"])
 call_groups_router = APIRouter(prefix="/api/call-groups", tags=["call_groups"])
@@ -203,6 +225,19 @@ async def require_session(request: Request, csrf: bool = False):
     # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token để chặn giả mạo từ tab khác.
     if csrf and not secrets.compare_digest(request.headers.get("x-csrf-token", ""), session["csrf_token"]):
         fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
+    return session
+
+
+# Kiểm tra cookie phiên quản trị trong Redis và CSRF cho thao tác ghi.
+async def require_admin_session(request: Request, csrf: bool = False):
+    session = await request.app.state.store.get("admin_sessions", request.cookies.get("smartcall_admin_session"))
+    if not session or session.get("expires_at", 0) <= time.time():
+        fail("ADMIN_SESSION_EXPIRED", "Phiên quản trị không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
+    if csrf:
+        supplied_csrf = request.headers.get("x-csrf-token", "")
+        expected_csrf = str(session.get("csrf_token") or "")
+        if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
+            fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
     return session
 
 
@@ -454,6 +489,175 @@ async def logout(request: Request):
     return response
 
 
+# Đăng nhập tài khoản quản trị cổng /admin bằng cấu hình riêng, độc lập phiên Single ID.
+@admin_router.post("/login")
+async def admin_login(body: AdminLoginRequest, request: Request):
+    settings = request.app.state.settings
+    configured_user = str(settings.admin_login_username or "").strip()
+    configured_pass = str(settings.admin_login_password or "")
+    if not configured_user or not configured_pass:
+        fail("ADMIN_NOT_CONFIGURED", "Tài khoản quản trị chưa được cấu hình trên backend.", 503)
+    user_ok = secrets.compare_digest(body.username.strip().encode("utf-8"), configured_user.encode("utf-8"))
+    pass_ok = secrets.compare_digest(body.password.encode("utf-8"), configured_pass.encode("utf-8"))
+    if not (user_ok and pass_ok):
+        fail("ADMIN_AUTH_INVALID", "Tên đăng nhập hoặc mật khẩu quản trị không đúng.", 401)
+    ttl = max(1, int(settings.session_ttl))
+    csrf_token = secrets.token_urlsafe(32)
+    expires_at = int(time.time()) + ttl
+    session_id = secrets.token_urlsafe(48)
+    admin_session = {
+        "username": configured_user,
+        "csrf_token": csrf_token,
+        "expires_at": expires_at,
+    }
+    await request.app.state.store.put("admin_sessions", session_id, admin_session, ttl)
+    old_session_id = request.cookies.get("smartcall_admin_session")
+    if old_session_id:
+        await request.app.state.store.delete("admin_sessions", old_session_id)
+    response = JSONResponse({
+        "authenticated": True,
+        "username": configured_user,
+        "csrf_token": csrf_token,
+        "expires_at": expires_at,
+    })
+    response.set_cookie(
+        "smartcall_admin_session",
+        session_id,
+        httponly=True,
+        secure=settings.secure_cookie,
+        samesite="lax",
+        max_age=ttl,
+        path="/api/admin",
+    )
+    return response
+
+
+# Trả trạng thái phiên quản trị và CSRF token hiện hành.
+@admin_router.get("/me")
+async def admin_me(request: Request):
+    session = await require_admin_session(request)
+    return {
+        "authenticated": True,
+        "username": session["username"],
+        "csrf_token": session["csrf_token"],
+        "expires_at": session["expires_at"],
+    }
+
+
+# Đăng xuất phiên quản trị và xóa cookie phạm vi /api/admin.
+@admin_router.post("/logout")
+async def admin_logout(request: Request):
+    await require_admin_session(request, csrf=True)
+    await request.app.state.store.delete("admin_sessions", request.cookies.get("smartcall_admin_session"))
+    response = JSONResponse({"status": "logged_out"})
+    response.delete_cookie("smartcall_admin_session", path="/api/admin")
+    return response
+
+
+# Liệt kê danh sách yêu cầu phê duyệt đăng nhập Single ID thuộc tenant hiện tại.
+@admin_router.get("/approvals")
+async def admin_list_approvals(request: Request):
+    await require_admin_session(request)
+    settings = request.app.state.settings
+    items = await request.app.state.store.list_registration_approvals(settings.wazo_tenant_uuid)
+    return {"items": items}
+
+
+# Phê duyệt yêu cầu theo email để lần đăng nhập Single ID tiếp theo được cấp phát tài khoản Wazo.
+@admin_router.post("/approvals/approve")
+async def admin_approve_registration(body: AdminApprovalEmailRequest, request: Request):
+    session = await require_admin_session(request, csrf=True)
+    settings = request.app.state.settings
+    updated = await request.app.state.store.set_registration_approved(
+        settings.wazo_tenant_uuid, body.email, session["username"], approved=True,
+    )
+    if not updated:
+        fail("APPROVAL_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu phê duyệt cho email này.", 404)
+    return {"item": updated}
+
+
+# Từ chối/xóa yêu cầu phê duyệt theo email khỏi bảng SQLite.
+@admin_router.post("/approvals/reject")
+async def admin_reject_registration(body: AdminApprovalEmailRequest, request: Request):
+    await require_admin_session(request, csrf=True)
+    settings = request.app.state.settings
+    deleted = await request.app.state.store.delete_registration_approval(settings.wazo_tenant_uuid, body.email)
+    if not deleted:
+        fail("APPROVAL_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu phê duyệt cho email này.", 404)
+    return {"deleted": True, "email": body.email}
+
+
+# Tra cứu danh bạ cho quản trị viên (chỉ đọc, không cần Wazo user token).
+@admin_router.get("/directory/contacts")
+async def admin_directory_contacts(
+    request: Request,
+    term: str = Query("", max_length=160),
+    department: str = Query("", max_length=160),
+    field: str = Query("", pattern="^(name|extension|employee_id|email|department)?$"),
+    offset: int = Query(0, ge=0, le=10000),
+    limit: int = Query(30, ge=1, le=50),
+    refresh: bool = False,
+):
+    await require_admin_session(request)
+    directory = request.app.state.directory
+    if field:
+        clean_term = term.strip()
+        matchable = (
+            field == "department" and department.strip()
+            or field == "extension" and len(clean_term) in (4, 5) and clean_term.isascii() and clean_term.isdecimal()
+            or field in ("name", "employee_id", "email") and len(clean_term) >= 2
+        )
+        if not matchable:
+            return {"items": [], "total": 0, "offset": 0, "limited": False, "notice": ""}
+    snapshot, refresh_state = await directory.admin_contacts(refresh=refresh)
+    if field:
+        page_result = search_contacts(snapshot.rows, field, term, department, "")
+        items = page_result["items"]
+        total = len(items)
+        result_offset = 0
+        limited = bool(page_result.get("limited", False))
+    else:
+        page_result = search_page(snapshot.rows, term, department, "", {}, offset, limit, "")
+        items = page_result["items"]
+        total = page_result["total"]
+        result_offset = page_result["offset"]
+        limited = False
+    states = await directory.admin_presences([item["uuid"] for item in items if item.get("uuid")])
+    for item in items:
+        item["presence"] = states.get(item.get("uuid"), "unknown")
+    return {
+        "items": items,
+        "total": total,
+        "offset": result_offset,
+        "limited": limited,
+        "notice": snapshot.notice,
+        "fetched_at": snapshot.fetched_at,
+        "refresh_state": refresh_state,
+    }
+
+
+# Lấy danh mục bộ phận cho tab tra cứu danh bạ của quản trị viên.
+@admin_router.get("/directory/departments")
+async def admin_directory_departments(
+    request: Request,
+    refresh: bool = False,
+):
+    await require_admin_session(request)
+    snapshot, refresh_state = await request.app.state.directory.admin_contacts(refresh=refresh)
+    labels = {}
+    for row in snapshot.rows:
+        label = department_name(row)
+        if label:
+            labels.setdefault(normalize(label), label)
+    return {
+        "items": sorted(labels.values(), key=normalize),
+        "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
+        "notice": snapshot.notice,
+        "fetched_at": snapshot.fetched_at,
+        "refresh_state": refresh_state,
+    }
+
+
 # Lọc nguồn mà user được đọc trước khi cắt trang cố định.
 @directory_router.get("/contacts")
 @app_directory_router.get("/user", name="app_users")
@@ -631,6 +835,7 @@ def create_app(settings=None):
     app.get("/api/health")(health)
     app.include_router(wrapper_register_router)
     app.include_router(auth_router)
+    app.include_router(admin_router)
     app.include_router(directory_router)
     app.include_router(app_directory_router)
     app.include_router(call_groups_router)

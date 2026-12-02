@@ -1,7 +1,12 @@
 <template>
   <section class="contacts-col">
     <div class="contacts-panel-card directory-panel">
-      <div v-if="!picker" class="directory-tabs" aria-label="Danh mục danh bạ">
+      <div
+        v-if="!picker"
+        class="directory-tabs"
+        aria-label="Danh mục danh bạ"
+        :style="{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }"
+      >
         <button
           v-for="tab in tabs"
           :key="tab.id"
@@ -13,7 +18,11 @@
           <span>{{ tab.label }}</span>
         </button>
       </div>
-      <div v-if="groupTabVisited" v-show="activeTab === 'group'" class="directory-results">
+      <div
+        v-if="!adminMode && groupTabVisited"
+        v-show="activeTab === 'group'"
+        class="directory-results"
+      >
         <slot name="groups" />
       </div>
       <template v-if="activeTab !== 'group'">
@@ -129,9 +138,10 @@
               :key="activeTab === 'favorites' ? contact.source + ':' + contact.id : contact.id"
               :contact="contact"
               :group-selection-mode="picker"
+              :readonly-mode="adminMode"
               :selected="selectedIds.includes(contact.uuid)"
-              :is-self="Boolean(contact.number && contact.number === myExtension)"
-              :can-invite="Boolean(contact.number && contact.uuid)"
+              :is-self="!adminMode && Boolean(contact.number && contact.number === myExtension)"
+              :can-invite="!adminMode && Boolean(contact.number && contact.uuid)"
               :busy="busy"
               @select="selectMember"
               @call="emit('call', $event)"
@@ -162,6 +172,7 @@ const props = defineProps({
   active: Boolean,
   busy: Boolean,
   picker: Boolean,
+  adminMode: Boolean,
   selectedIds: { type: Array, default: () => [] },
   myExtension: { type: String, default: '' },
   searchQuery: { type: String, default: '' },
@@ -169,7 +180,7 @@ const props = defineProps({
   loadContacts: { type: Function, required: true },
   peekContacts: { type: Function, default: null },
   loadDepartments: { type: Function, default: null },
-  refreshPresence: { type: Function, required: true },
+  refreshPresence: { type: Function, default: null },
   hydrateContacts: { type: Function, default: null },
 })
 const emit = defineEmits([
@@ -236,8 +247,24 @@ function selectPresence(value, event) {
   closePresenceOptions(event)
 }
 
-/** Cờ gọi nhóm chỉ ảnh hưởng lối vào danh sách nhóm. */
-const tabs = computed(() => (groupsEnabled.value ? directoryTabs : directoryTabs.slice(0, 3)))
+/** Kiểm tra tab có thuộc bộ lọc cho chế độ quản trị chỉ đọc hay không. */
+function isAdminDirectoryTab(tab) {
+  return tab.id === 'all' || tab.id === 'department'
+}
+
+/** Ở chế độ quản trị chỉ hiển thị Tất cả và Bộ phận; chế độ thường phụ thuộc cài đặt gọi nhóm. */
+const tabs = computed(function getVisibleTabs() {
+  if (props.adminMode) return directoryTabs.filter(isAdminDirectoryTab)
+  return groupsEnabled.value ? directoryTabs : directoryTabs.slice(0, 3)
+})
+
+/** Nếu chuyển sang chế độ quản trị khi đang ở Yêu thích/Gọi nhóm thì đưa về tab Tất cả. */
+function enforceAdminTabBounds(isAdmin) {
+  if (isAdmin && activeTab.value !== 'all' && activeTab.value !== 'department') {
+    activeTab.value = 'all'
+  }
+}
+watch(() => props.adminMode, enforceAdminTabBounds, { immediate: true })
 
 /** Áp từ khóa từ màn hình khác vào ô tìm chung. */
 function syncSearchQuery(value) {
@@ -247,8 +274,10 @@ function syncSearchQuery(value) {
 }
 watch(() => props.searchQuery, syncSearchQuery, { immediate: true })
 
-/** Hiện lịch sử ở Tất cả khi chưa gõ, bộ chọn nhóm chỉ hiện khi tìm. */
-const showRecent = computed(() => !props.picker && activeTab.value === 'all' && !term.value.trim())
+/** Hiện lịch sử ở Tất cả khi chưa gõ, tắt hoàn toàn ở chế độ quản trị hoặc chọn thành viên. */
+const showRecent = computed(
+  () => !props.picker && !props.adminMode && activeTab.value === 'all' && !term.value.trim(),
+)
 
 /** Chờ đủ ký tự trước khi tìm trên nguồn danh bạ. Yêu thích lọc tại chỗ. */
 const queryHint = computed(function getQueryHint() {
@@ -322,9 +351,12 @@ const visibleContacts = computed(function getVisibleContacts() {
   return results.contacts.value
 })
 
-/** Phân biệt hết kết quả với lúc người dùng chưa chọn bộ phận. */
+/** Phân biệt hết kết quả với lúc người dùng chưa chọn bộ phận hoặc chưa nhập từ khóa tra cứu. */
 const emptyMessage = computed(function getEmptyMessage() {
   if (showRecent.value) return 'Chưa có liên hệ gần đây.'
+  if (props.adminMode && activeTab.value === 'all' && !term.value.trim()) {
+    return 'Nhập tên, máy lẻ, email, mã nhân viên hoặc bộ phận để tra cứu.'
+  }
   if (activeTab.value === 'department' && !department.value) return 'Chọn bộ phận để xem danh sách.'
   return 'Chưa có kết quả phù hợp.'
 })
@@ -386,7 +418,9 @@ function clearUrlSearch() {
 
 /** Ghi lịch sử khi người dùng chọn một kết quả, không lưu nguyên danh sách vừa tìm. */
 function remember(contact) {
-  if (!props.picker && activeTab.value === 'all' && term.value.trim()) emit('remember', contact)
+  if (!props.picker && !props.adminMode && activeTab.value === 'all' && term.value.trim()) {
+    emit('remember', contact)
+  }
 }
 
 /** Chuyển UUID đã chọn sang biểu mẫu của nhóm, kể cả khi người đó đang offline. */
@@ -397,17 +431,17 @@ function selectMember(contact) {
 
 /** Chỉ đồng bộ tập đã tải, dùng cả các mục Yêu thích đang bị ẩn bởi bộ lọc trạng thái. */
 function syncPresence(event) {
-  if (!props.active || document.visibilityState === 'hidden') return
+  if (!props.active || props.adminMode || document.visibilityState === 'hidden') return
   const contacts = activeTab.value === 'favorites' ? results.contacts.value : visibleContacts.value
   if (contacts.length)
-    props.refreshPresence(contacts, !event || event.type === 'smartcall-directory-reconnect')
+    props.refreshPresence?.(contacts, !event || event.type === 'smartcall-directory-reconnect')
 }
 
 /** Nạp presence và bổ sung định danh/email còn thiếu khi dữ liệu đổi. */
 function syncLoadedContacts() {
   const contacts = showRecent.value ? props.recentContacts : results.contacts.value
   if (props.active && contacts.length) {
-    props.refreshPresence(contacts, false)
+    if (!props.adminMode) props.refreshPresence?.(contacts, false)
     props.hydrateContacts?.(contacts)
   }
 }
@@ -443,6 +477,8 @@ function stopPresenceRefresh() {
 }
 onMounted(listenForPresenceRefresh)
 onUnmounted(stopPresenceRefresh)
+
+defineExpose({ refresh })
 </script>
 
 <style scoped>

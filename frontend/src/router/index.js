@@ -53,6 +53,12 @@ const router = createRouter({
       meta: { requiresAuth: true, title: 'Lịch sử gọi', featureKey: 'history' },
     },
     {
+      path: '/admin',
+      name: 'Admin',
+      component: () => import('../views/AdminView.vue'),
+      meta: { title: 'Quản trị SmartCall' },
+    },
+    {
       path: '/:pathMatch(.*)*',
       redirect: '/calls',
     },

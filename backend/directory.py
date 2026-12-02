@@ -449,6 +449,170 @@ class Directory:
             )
         return await self._load_dird_snapshot(resolved_uuid, resolved_name, path, token, key, refresh=refresh)
 
+    # Tải danh bạ toàn tenant cho cổng quản trị: ưu tiên PostgreSQL nếu đã cấu hình, ngược lại đọc Confd bằng admin token.
+    async def admin_contacts(self, refresh=False):
+        settings = self.wazo.settings
+        if settings.directory_source == "postgres" and settings.wazo_directory_source_uuid:
+            return await self._load_postgres_snapshot(
+                settings.wazo_tenant_uuid,
+                settings.wazo_directory_source_uuid,
+                "wazo_user",
+                refresh=refresh,
+            )
+        return await self._load_admin_confd_snapshot(settings.wazo_tenant_uuid, refresh=refresh)
+
+    # Tải toàn bộ user trong tenant từ Confd bằng quyền quản trị và lưu cache theo SNAPSHOT_TTL.
+    async def _load_admin_confd_snapshot(self, tenant_uuid, refresh=False):
+        self.wazo._ensure_admin_configured()
+        scope = ("admin", tenant_uuid)
+        async with self.lock_for(scope):
+            cached = self.samples.get(scope)
+            now = monotonic()
+            valid = cached and now - cached.loaded_at < SNAPSHOT_TTL
+            if valid and not refresh:
+                return cached, "cached"
+            if refresh and valid and now < self.refresh_after.get(scope, 0):
+                return cached, "cooldown"
+            if refresh:
+                self.remember(self.refresh_after, scope, now + MANUAL_REFRESH_INTERVAL)
+            try:
+                rows, seen = [], set()
+                async with self.wazo.admin_token_scope("smartcall-admin-directory", expiration=60) as admin_token:
+                    for offset in range(0, 10000, 100):
+                        data = await self.read(
+                            "/api/confd/1.1/users",
+                            admin_token,
+                            operation="Wazo Confd (danh bạ quản trị)",
+                            limit=100,
+                            offset=offset,
+                            recurse="false",
+                        )
+                        page = data.get("items")
+                        if not isinstance(page, list) or len(page) > 100:
+                            raise HTTPException(502, "Nguồn Confd không trả trang danh bạ hợp lệ.")
+                        if offset and page and all((item.get("uuid") or item.get("id")) in seen for item in page):
+                            raise HTTPException(502, "Wazo lặp trang danh bạ quản trị.")
+                        for contact in page:
+                            if not isinstance(contact, dict):
+                                continue
+                            if contact.get("tenant_uuid") not in (None, tenant_uuid) or contact.get("enabled") is False:
+                                continue
+                            uuid = contact.get("uuid")
+                            if not uuid or uuid in seen:
+                                continue
+                            seen.add(uuid)
+                            row = published_row(contact, uuid)
+                            if not row.get("number"):
+                                for line in contact.get("lines") or []:
+                                    if not isinstance(line, dict):
+                                        continue
+                                    ext = next(
+                                        (
+                                            item.get("exten")
+                                            for item in (line.get("extensions") or [])
+                                            if isinstance(item, dict) and item.get("exten")
+                                        ),
+                                        "",
+                                    )
+                                    if ext:
+                                        row["number"] = str(ext)
+                                        break
+                            if not row.get("email"):
+                                auth_emails = (contact.get("auth") or {}).get("emails") or []
+                                first_addr = next(
+                                    (
+                                        item.get("address")
+                                        for item in auth_emails
+                                        if isinstance(item, dict) and item.get("address")
+                                    ),
+                                    "",
+                                )
+                                if first_addr:
+                                    row["email"] = str(first_addr)
+                            desc = " ".join(str(row.get("description") or "").split())
+                            row["description"] = desc
+                            row["department_state"] = "confirmed" if desc else "empty"
+                            if not row.get("source"):
+                                row["source"] = "wazo_user"
+                            rows.append(row)
+                        total = data.get("filtered", data.get("total"))
+                        if len(page) < 100 or (isinstance(total, int) and offset + len(page) >= total):
+                            break
+                    else:
+                        raise HTTPException(503, "Nguồn danh bạ vượt giới hạn 10.000 liên hệ.")
+            except HTTPException as error:
+                if error.status_code not in (401, 403, 503) and valid:
+                    return cached, "failed"
+                raise
+            await self._attach_employee_ids(rows, tenant_uuid)
+            snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", "confd")
+            self.remember(self.samples, scope, snapshot)
+            if refresh:
+                self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
+            return snapshot, "updated"
+
+    # Đọc trạng thái Chatd cho trang kết quả quản trị; bỏ qua an toàn nếu Chatd từ chối quyền admin.
+    async def admin_presences(self, uuids):
+        requested = list(dict.fromkeys(str(uid) for uid in (uuids or ()) if uid))
+        if not requested:
+            return {}
+        settings = self.wazo.settings
+        if not (settings.wazo_admin_username and settings.wazo_admin_password and settings.wazo_tenant_uuid):
+            return {}
+        scope = ("admin-presence", settings.wazo_tenant_uuid)
+        now = monotonic()
+        cache = self.presence.get(scope)
+        if not isinstance(cache, dict):
+            cache = {}
+        results = {}
+        missing = []
+        for uid in requested:
+            entry = cache.get(uid)
+            if entry and entry[0] > now:
+                results[uid] = entry[1]
+            else:
+                missing.append(uid)
+        if not missing:
+            return results
+        try:
+            async with self.wazo.admin_token_scope("smartcall-admin-presence", expiration=60) as admin_token:
+                for batch in uuid_batches(missing, "user_uuid"):
+                    data = await self.read(
+                        "/api/chatd/1.0/users/presences",
+                        admin_token,
+                        operation="Wazo Chatd (trạng thái quản trị)",
+                        user_uuid=",".join(batch),
+                    )
+                    items = data.get("items")
+                    if isinstance(items, dict):
+                        items = [
+                            dict(record, uuid=uuid)
+                            for uuid, record in items.items()
+                            if isinstance(record, dict)
+                        ]
+                    if not isinstance(items, list):
+                        return results
+                    seen_batch = set()
+                    for record in items:
+                        if not isinstance(record, dict):
+                            continue
+                        uid = record.get("uuid") or record.get("user_uuid")
+                        if uid in batch:
+                            state = presence_state(record)
+                            results[uid] = state
+                            seen_batch.add(uid)
+                            cache[uid] = (monotonic() + PRESENCE_TTL, state)
+                    for uid in batch:
+                        if uid not in seen_batch:
+                            results.setdefault(uid, "unknown")
+        except (HTTPException, httpx.HTTPError):
+            return results
+        if len(cache) > 4096:
+            fresh_now = monotonic()
+            cache = {uid: entry for uid, entry in cache.items() if entry[0] > fresh_now}
+        self.remember(self.presence, scope, cache)
+        return results
+
     # Phân giải danh sách thành viên theo UUID và/hoặc entry_ids; gộp kết quả và giữ id/source Dird khi trùng UUID.
     async def members(self, source, token, key, ids, entry_ids):
         resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(source, token, key)

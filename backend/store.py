@@ -1,9 +1,42 @@
 """Redis giữ phiên ngắn hạn; SQLite chỉ lưu liên kết danh tính, không lưu mật khẩu."""
 from contextlib import closing
 import asyncio
+from datetime import datetime, timezone
 import json
+from pathlib import Path
 import sqlite3
 from redis.asyncio import Redis
+
+
+def _normalize_email(email):
+    return str(email or "").strip().casefold()
+
+
+def _serialize_approval_row(row):
+    if row is None:
+        return None
+    record = dict(row)
+    record["approved"] = bool(record.get("approved"))
+    return record
+
+
+def _ensure_approval_table(db):
+    db.row_factory = sqlite3.Row
+    db.execute("""CREATE TABLE IF NOT EXISTS sso_registration_requests (
+        email TEXT NOT NULL,
+        tenant TEXT NOT NULL,
+        name TEXT NOT NULL,
+        firstname TEXT NOT NULL DEFAULT '',
+        lastname TEXT NOT NULL DEFAULT '',
+        department TEXT NOT NULL DEFAULT '',
+        employee_id TEXT NOT NULL DEFAULT '',
+        identity TEXT NOT NULL DEFAULT '',
+        approved INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        approved_at TEXT NOT NULL DEFAULT '',
+        approved_by TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(tenant, email))""")
 
 
 class Store:
@@ -180,3 +213,134 @@ class Store:
     # Cập nhật UUID mới sau khi Wazo xác nhận UUID đã liên kết không còn tồn tại.
     async def replace_mapping(self, identity, tenant, expected_user_uuid, value):
         await asyncio.to_thread(self._replace_mapping, identity, tenant, expected_user_uuid, value)
+
+    # Đọc yêu cầu phê duyệt đăng nhập Single ID theo tenant và email đã chuẩn hóa.
+    def _get_registration_approval(self, tenant, email):
+        clean_email = _normalize_email(email)
+        path = Path(self.settings.database_path)
+        if not tenant or not clean_email or not path.is_file():
+            return None
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+            db.row_factory = sqlite3.Row
+            try:
+                row = db.execute(
+                    "SELECT * FROM sso_registration_requests WHERE tenant=? AND email=?",
+                    (tenant, clean_email),
+                ).fetchone()
+            except sqlite3.OperationalError:
+                return None
+            return _serialize_approval_row(row)
+
+    async def get_registration_approval(self, tenant, email):
+        return await asyncio.to_thread(self._get_registration_approval, tenant, email)
+
+    # Tạo hoặc cập nhật hồ sơ chờ duyệt mà không ghi đè trạng thái đã phê duyệt trước đó.
+    def _upsert_pending_approval(self, tenant, email, profile, identity):
+        clean_email = _normalize_email(email)
+        if not tenant or not clean_email:
+            raise ValueError("Cần tenant và email hợp lệ để lưu yêu cầu phê duyệt.")
+        info = profile or {}
+        name = str(info.get("name") or "").strip() or clean_email
+        firstname = str(info.get("firstname") or "").strip()
+        lastname = str(info.get("lastname") or "").strip()
+        department = str(info.get("department") or "").strip()
+        employee_id = str(info.get("employee_id") or "").strip()
+        clean_identity = str(identity or "")
+        now = datetime.now(timezone.utc).isoformat()
+        path = Path(self.settings.database_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path, timeout=10)) as db, db:
+            _ensure_approval_table(db)
+            db.execute(
+                """INSERT INTO sso_registration_requests (
+                    email, tenant, name, firstname, lastname, department, employee_id,
+                    identity, approved, created_at, updated_at, approved_at, approved_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', '')
+                ON CONFLICT(tenant, email) DO UPDATE SET
+                    name=excluded.name,
+                    firstname=excluded.firstname,
+                    lastname=excluded.lastname,
+                    department=excluded.department,
+                    employee_id=excluded.employee_id,
+                    identity=excluded.identity,
+                    updated_at=excluded.updated_at""",
+                (
+                    clean_email, tenant, name, firstname, lastname, department, employee_id,
+                    clean_identity, now, now,
+                ),
+            )
+            row = db.execute(
+                "SELECT * FROM sso_registration_requests WHERE tenant=? AND email=?",
+                (tenant, clean_email),
+            ).fetchone()
+            return _serialize_approval_row(row)
+
+    async def upsert_pending_approval(self, tenant, email, profile, identity):
+        return await asyncio.to_thread(self._upsert_pending_approval, tenant, email, profile, identity)
+
+    # Liệt kê các yêu cầu theo tenant, ưu tiên hàng chờ duyệt mới cập nhật lên đầu.
+    def _list_registration_approvals(self, tenant):
+        path = Path(self.settings.database_path)
+        if not tenant or not path.is_file():
+            return []
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
+            db.row_factory = sqlite3.Row
+            try:
+                rows = db.execute(
+                    """SELECT * FROM sso_registration_requests
+                    WHERE tenant=?
+                    ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC""",
+                    (tenant,),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                return []
+            return [_serialize_approval_row(row) for row in rows]
+
+    async def list_registration_approvals(self, tenant):
+        return await asyncio.to_thread(self._list_registration_approvals, tenant)
+
+    # Đánh dấu phê duyệt (hoặc hoàn tác duyệt) cho yêu cầu đã tồn tại.
+    def _set_registration_approved(self, tenant, email, approved_by, approved=True):
+        clean_email = _normalize_email(email)
+        path = Path(self.settings.database_path)
+        if not tenant or not clean_email or not path.is_file():
+            return None
+        now = datetime.now(timezone.utc).isoformat()
+        approved_int = 1 if approved else 0
+        approved_at = now if approved else ""
+        actor = str(approved_by or "").strip() if approved else ""
+        with closing(sqlite3.connect(path, timeout=10)) as db, db:
+            _ensure_approval_table(db)
+            result = db.execute(
+                """UPDATE sso_registration_requests
+                SET approved=?, approved_by=?, approved_at=?, updated_at=?
+                WHERE tenant=? AND email=?""",
+                (approved_int, actor, approved_at, now, tenant, clean_email),
+            )
+            if result.rowcount != 1:
+                return None
+            row = db.execute(
+                "SELECT * FROM sso_registration_requests WHERE tenant=? AND email=?",
+                (tenant, clean_email),
+            ).fetchone()
+            return _serialize_approval_row(row)
+
+    async def set_registration_approved(self, tenant, email, approved_by, approved=True):
+        return await asyncio.to_thread(self._set_registration_approved, tenant, email, approved_by, approved)
+
+    # Xóa yêu cầu phê duyệt theo tenant và email; trả về True nếu có dòng bị xóa.
+    def _delete_registration_approval(self, tenant, email):
+        clean_email = _normalize_email(email)
+        path = Path(self.settings.database_path)
+        if not tenant or not clean_email or not path.is_file():
+            return False
+        with closing(sqlite3.connect(path, timeout=10)) as db, db:
+            _ensure_approval_table(db)
+            result = db.execute(
+                "DELETE FROM sso_registration_requests WHERE tenant=? AND email=?",
+                (tenant, clean_email),
+            )
+            return result.rowcount > 0
+
+    async def delete_registration_approval(self, tenant, email):
+        return await asyncio.to_thread(self._delete_registration_approval, tenant, email)

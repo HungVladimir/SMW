@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     wazo_existing_password_login: bool = False
     wazo_sso_auto_link_old_issuer: bool = False
     wazo_sso_reset_password: bool = False
+    sso_approval_required: bool = False
+    approval_contact_text: str = "quản trị viên hệ thống"
+    admin_login_username: str = ""
+    admin_login_password: str = ""
     avatar_base_url: str = "http://oneai.sdv.com"
     avatar_tls_verify: bool = True
     directory_source: str = "dird"
@@ -101,6 +105,9 @@ class Settings(BaseSettings):
             target = urlsplit(self.idp_logout_redirect)
             if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
                 raise ValueError("IDP_LOGOUT_REDIRECT phải cùng origin với Web.")
+        self.approval_contact_text = str(self.approval_contact_text or "").strip() or "quản trị viên hệ thống"
+        self.admin_login_username = str(self.admin_login_username or "").strip()
+        self.admin_login_password = str(self.admin_login_password or "")
         self.public_origin = self.public_origin.rstrip("/")
         self.wazo_url = self.wazo_url.rstrip("/")
         return self

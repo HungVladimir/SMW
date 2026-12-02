@@ -1,14 +1,14 @@
 <template>
   <div id="app" class="app-container">
-    <!-- 1. Thanh Top Header (Chỉ hiện khi đã đăng nhập) -->
+    <!-- 1. Thanh Top Header (Chỉ hiện khi đã đăng nhập và không ở trang xác thực/quản trị) -->
     <AppHeader
-      v-if="isLoggedIn && !isPublicAuthPage"
+      v-if="isLoggedIn && !isPublicAuthPage && !isAdminPage"
       @logout="handleLogout"
       @open-settings="showSettings = true"
     />
 
     <!-- 2. Thân ứng dụng chính -->
-    <div v-if="isLoggedIn && !isPublicAuthPage" class="app-body">
+    <div v-if="isLoggedIn && !isPublicAuthPage && !isAdminPage" class="app-body">
       <!-- Sidebar điều hướng bên trái -->
       <AppSidebar />
 
@@ -25,6 +25,11 @@
       </main>
     </div>
 
+    <!-- Màn hình quản trị độc lập hiển thị toàn màn hình, tách biệt khỏi phiên thoại WebRTC -->
+    <div v-else-if="isAdminPage" class="admin-fullscreen">
+      <router-view />
+    </div>
+
     <!-- Màn hình Login hiển thị toàn màn hình nếu chưa đăng nhập hoặc đang ở trang Login -->
     <div v-else class="login-fullscreen">
       <!-- Không render lại route riêng tư trong lúc chuyển về login sau khi mất phiên. -->
@@ -32,10 +37,11 @@
     </div>
 
     <!-- 3. Modal Cài đặt hệ thống (Settings Modal) -->
-    <SettingsModal :is-open="showSettings" @close="showSettings = false" />
+    <SettingsModal v-if="!isAdminPage" :is-open="showSettings" @close="showSettings = false" />
 
     <!-- 4. Modal Cuộc gọi đến WebRTC (Single Source of Truth) -->
     <IncomingCallModal
+      v-if="!isAdminPage"
       :is-open="showIncomingModal"
       :call-data="incomingCallData"
       @accept="onAcceptIncomingCall"
@@ -51,10 +57,10 @@
     </transition>
 
     <!-- 6. Bảng Nhật ký Debug thao tác & Sự kiện WebRTC thời gian thực -->
-    <DebugLogDrawer />
+    <DebugLogDrawer v-if="!isAdminPage" />
 
     <!-- 7. Modal Cảnh báo Đăng nhập 1 Thiết bị (Single Device Login - Mục 9) -->
-    <div v-if="showKickedModal" class="kicked-modal-overlay">
+    <div v-if="showKickedModal && !isAdminPage" class="kicked-modal-overlay">
       <div class="kicked-modal-card">
         <div class="kicked-modal-icon"><UiIcon name="warning" /></div>
         <h3 class="kicked-modal-title">Tài Khoản Đã Đăng Nhập Nơi Khác</h3>
@@ -113,6 +119,8 @@ const incomingCallData = computed(() => callState.incomingCall)
 
 /** Nhận biết login/callback để hiển thị toàn màn hình trong giai đoạn xác thực. */
 const isPublicAuthPage = computed(() => ['/login', '/callback'].includes(route.path))
+/** Nhận biết trang quản trị độc lập để tách hoàn toàn khỏi giao diện và phiên WebRTC. */
+const isAdminPage = computed(() => route.path === '/admin')
 
 // Toast Notification System
 const toastMessage = ref('')
@@ -126,8 +134,8 @@ async function initializeAppSession() {
   window.addEventListener('smartcall-session-kicked', handleSessionKicked)
   window.addEventListener('beforeunload', handleBeforeUnload)
 
-  // Không đá về /login khi đang ở trang callback xử lý mã OIDC Single ID.
-  if (route.path === '/callback') return
+  // Không đá về /login khi đang ở trang callback xử lý mã OIDC Single ID hoặc màn quản trị độc lập.
+  if (route.path === '/callback' || route.path === '/admin') return
 
   const storedLogin = localStorage.getItem('smartcall_logged_in')
   if (storedLogin !== 'false' && (storedLogin === 'true' || authService.isAuthenticated())) {
@@ -291,6 +299,7 @@ body {
   }
 }
 
+.admin-fullscreen,
 .login-fullscreen {
   height: 100vh;
   width: 100vw;
