@@ -1,17 +1,32 @@
-"""Redis giữ phiên ngắn hạn; SQLite chỉ lưu liên kết danh tính, không lưu mật khẩu."""
-from contextlib import closing
-import asyncio
+"""Redis giữ phiên ngắn hạn; PostgreSQL lưu liên kết danh tính và dữ liệu bền vững, không lưu mật khẩu."""
 from datetime import datetime, timezone
 import json
-from pathlib import Path
-import sqlite3
+
 from redis.asyncio import Redis
 
+from postgres_store import (
+    PostgresAppDB,
+    StorageConflictError,
+    StorageDatabaseUnavailable,
+    affected_rows,
+)
 
-def _normalize_email(email):
+
+# Chuẩn hóa email về chữ thường không khoảng trắng để làm khóa tra cứu thống nhất.
+def _normalize_email(email) -> str:
     return str(email or "").strip().casefold()
 
 
+# Chuẩn hóa bản ghi liên kết danh tính từ PostgreSQL/pool giả lập về dict thuần Python.
+def _serialize_identity_row(row):
+    if row is None:
+        return None
+    record = dict(row)
+    record["managed"] = bool(record.get("managed"))
+    return record
+
+
+# Chuẩn hóa bản ghi phê duyệt đăng ký Single ID với cờ approved kiểu bool.
 def _serialize_approval_row(row):
     if row is None:
         return None
@@ -20,32 +35,30 @@ def _serialize_approval_row(row):
     return record
 
 
-def _ensure_approval_table(db):
-    db.row_factory = sqlite3.Row
-    db.execute("""CREATE TABLE IF NOT EXISTS sso_registration_requests (
-        email TEXT NOT NULL,
-        tenant TEXT NOT NULL,
-        name TEXT NOT NULL,
-        firstname TEXT NOT NULL DEFAULT '',
-        lastname TEXT NOT NULL DEFAULT '',
-        department TEXT NOT NULL DEFAULT '',
-        employee_id TEXT NOT NULL DEFAULT '',
-        identity TEXT NOT NULL DEFAULT '',
-        approved INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        approved_at TEXT NOT NULL DEFAULT '',
-        approved_by TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY(tenant, email))""")
-
-
 class Store:
-    """Đóng gói dữ liệu phiên và mapping bền vững theo issuer/sub/tenant."""
-    # Khởi tạo client; chưa kết nối Redis khi import module.
-    def __init__(self, settings):
+    """Đóng gói dữ liệu phiên Redis và mapping bền vững PostgreSQL theo issuer/sub/tenant."""
+
+    # Khởi tạo client Redis và pool PostgreSQL nghiệp vụ; chưa mở kết nối mạng khi import module.
+    def __init__(self, settings, *, pg_db=None, pg_pool_factory=None):
         self.settings = settings
-        self.redis = Redis.from_url(settings.redis_url, decode_responses=True,
-                                    socket_timeout=5, socket_connect_timeout=5)
+        self.redis = Redis.from_url(
+            settings.redis_url,
+            decode_responses=True,
+            socket_timeout=5,
+            socket_connect_timeout=5,
+        )
+        self.pg = pg_db or PostgresAppDB(settings, pool_factory=pg_pool_factory)
+
+    # Mở pool PostgreSQL và đảm bảo 4 bảng nghiệp vụ sẵn sàng khi khởi động ứng dụng.
+    async def start(self) -> None:
+        await self.pg.start()
+
+    # Đóng pool PostgreSQL trước rồi đóng client Redis khi tắt ứng dụng hoặc kết thúc CLI.
+    async def close(self) -> None:
+        try:
+            await self.pg.close()
+        finally:
+            await self.redis.aclose()
 
     # Tạo khóa Redis theo namespace ứng dụng, nhóm dữ liệu và mã bản ghi.
     def key(self, resource, identifier):
@@ -74,168 +87,171 @@ class Store:
         if identifier:
             await self.redis.delete(self.key(resource, identifier))
 
-    # Đọc hoặc cập nhật mã từ IdP trong bảng riêng, không sửa schema liên kết đăng nhập.
-    def _employee_ids(self, tenant, updates=()):
-        self.settings.database_path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.settings.database_path, timeout=5)) as database, database:
-            database.execute("""CREATE TABLE IF NOT EXISTS directory_employee_ids (
-                tenant TEXT NOT NULL, user_uuid TEXT NOT NULL, employee_id TEXT NOT NULL,
-                PRIMARY KEY(tenant, user_uuid))""")
-            if updates:
-                database.executemany("""INSERT INTO directory_employee_ids VALUES(?,?,?)
-                    ON CONFLICT(tenant,user_uuid) DO UPDATE SET employee_id=excluded.employee_id""",
-                    [(tenant, user, employee_id) for user, employee_id in updates])
-                return None
-            return dict(database.execute(
-                "SELECT user_uuid, employee_id FROM directory_employee_ids WHERE tenant=?", (tenant,)
-            ))
-
-    # Đọc mã trong worker, chỉ dùng để ghép với UUID danh bạ đã xác minh quyền.
-    async def employee_ids(self, tenant):
-        return await asyncio.to_thread(self._employee_ids, tenant)
+    # Đọc toàn bộ mã nhân viên theo tenant để ghép với UUID danh bạ đã xác minh quyền.
+    async def employee_ids(self, tenant) -> dict[str, str]:
+        schema = self.pg.schema
+        rows = await self.pg.fetch(
+            f"""SELECT user_uuid, employee_id
+            FROM {schema}.directory_employee_ids
+            WHERE tenant = $1""",
+            tenant,
+        )
+        return {row["user_uuid"]: row["employee_id"] for row in rows}
 
     # Giữ mã nhân viên dưới dạng chuỗi để không mất các số 0 ở đầu.
-    async def remember_employee_id(self, tenant, user, employee_id):
+    async def remember_employee_id(self, tenant, user, employee_id) -> None:
         await self.remember_employee_ids(tenant, [(user, employee_id)])
 
-    # Nhập báo cáo CSV đã xác minh vào một giao dịch, kể cả khi chạy script ở máy khác.
-    async def remember_employee_ids(self, tenant, updates):
-        if updates:
-            await asyncio.to_thread(self._employee_ids, tenant, updates)
+    # Nhập lô mã nhân viên đã xác minh trong một giao dịch upsert nguyên tử.
+    async def remember_employee_ids(self, tenant, updates) -> None:
+        records = [(tenant, user, employee_id) for user, employee_id in (updates or ())]
+        if not records:
+            return
+        schema = self.pg.schema
+        await self.pg.executemany(
+            f"""INSERT INTO {schema}.directory_employee_ids (tenant, user_uuid, employee_id)
+            VALUES ($1, $2, $3)
+            ON CONFLICT (tenant, user_uuid) DO UPDATE
+            SET employee_id = EXCLUDED.employee_id""",
+            records,
+        )
 
-    # Thao tác SQLite có unique constraint; chạy trong worker để tránh chặn event loop.
-    def _mapping(self, identity, tenant, value=None):
-        path = self.settings.database_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path, timeout=10)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("""CREATE TABLE IF NOT EXISTS identities (
-                identity TEXT NOT NULL, tenant TEXT NOT NULL, user_uuid TEXT NOT NULL,
-                username TEXT NOT NULL, managed INTEGER NOT NULL,
-                PRIMARY KEY(identity, tenant), UNIQUE(tenant, user_uuid))""")
-            if value:
-                db.execute("INSERT INTO identities VALUES (?, ?, ?, ?, ?)",
-                           (identity, tenant, value["user_uuid"], value["username"], int(value["managed"])))
-            row = db.execute("SELECT * FROM identities WHERE identity=? AND tenant=?",
-                             (identity, tenant)).fetchone()
-            return dict(row) if row else None
-
-    # Đọc/ghi mapping ngoài event loop; không lưu token hoặc credential vào SQLite.
+    # Đọc hoặc chèn mapping danh tính trong PostgreSQL; trùng khóa duy nhất sẽ ném StorageConflictError.
     async def mapping(self, identity, tenant, value=None):
-        return await asyncio.to_thread(self._mapping, identity, tenant, value)
+        schema = self.pg.schema
+        select_query = f"""SELECT identity, tenant, user_uuid, username, managed
+            FROM {schema}.identities
+            WHERE identity = $1 AND tenant = $2"""
+        if not value:
+            row = await self.pg.fetchrow(select_query, identity, tenant)
+            return _serialize_identity_row(row)
+        async with self.pg.transaction() as conn:
+            await conn.execute(
+                f"""INSERT INTO {schema}.identities (identity, tenant, user_uuid, username, managed)
+                VALUES ($1, $2, $3, $4, $5)""",
+                identity,
+                tenant,
+                value["user_uuid"],
+                value["username"],
+                bool(value["managed"]),
+            )
+            row = await conn.fetchrow(select_query, identity, tenant)
+            return _serialize_identity_row(row)
 
     # Tự chuyển liên kết sang issuer mới (vd dev.idp -> ssodev.idp) nếu trùng user_uuid và khác issuer; chặn 2 sub cùng issuer.
-    def _migrate_issuer_mapping(self, identity, tenant, value):
-        path = self.settings.database_path
-        path.parent.mkdir(parents=True, exist_ok=True)
+    async def migrate_issuer_mapping(self, identity, tenant, value):
+        schema = self.pg.schema
         new_issuer = identity.partition("\0")[0]
-        with closing(sqlite3.connect(path, timeout=10)) as db, db:
-            db.row_factory = sqlite3.Row
-            db.execute("""CREATE TABLE IF NOT EXISTS identities (
-                identity TEXT NOT NULL, tenant TEXT NOT NULL, user_uuid TEXT NOT NULL,
-                username TEXT NOT NULL, managed INTEGER NOT NULL,
-                PRIMARY KEY(identity, tenant), UNIQUE(tenant, user_uuid))""")
-            db.execute("BEGIN IMMEDIATE")
-            by_identity = db.execute(
-                "SELECT * FROM identities WHERE identity=? AND tenant=?",
-                (identity, tenant),
-            ).fetchone()
+        select_by_identity = f"""SELECT identity, tenant, user_uuid, username, managed
+            FROM {schema}.identities
+            WHERE identity = $1 AND tenant = $2"""
+        async with self.pg.transaction() as conn:
+            by_identity = await conn.fetchrow(select_by_identity + " FOR UPDATE", identity, tenant)
             if by_identity is not None:
                 if by_identity["user_uuid"] != value["user_uuid"]:
-                    raise sqlite3.IntegrityError("identity already linked to another user_uuid")
-                if bool(by_identity["managed"]) != bool(value["managed"]) or by_identity["username"] != value["username"]:
-                    db.execute(
-                        "UPDATE identities SET username=?, managed=? WHERE identity=? AND tenant=? AND user_uuid=?",
-                        (value["username"], int(value["managed"]), identity, tenant, value["user_uuid"]),
+                    raise StorageConflictError("identity already linked to another user_uuid")
+                if (
+                    bool(by_identity["managed"]) != bool(value["managed"])
+                    or by_identity["username"] != value["username"]
+                ):
+                    await conn.execute(
+                        f"""UPDATE {schema}.identities
+                        SET username = $1, managed = $2
+                        WHERE identity = $3 AND tenant = $4 AND user_uuid = $5""",
+                        value["username"],
+                        bool(value["managed"]),
+                        identity,
+                        tenant,
+                        value["user_uuid"],
                     )
-                row = db.execute("SELECT * FROM identities WHERE identity=? AND tenant=?", (identity, tenant)).fetchone()
-                return dict(row) if row else None
+                row = await conn.fetchrow(select_by_identity, identity, tenant)
+                return _serialize_identity_row(row)
 
-            by_user = db.execute(
-                "SELECT * FROM identities WHERE tenant=? AND user_uuid=?",
-                (tenant, value["user_uuid"]),
-            ).fetchone()
+            by_user = await conn.fetchrow(
+                f"""SELECT identity, tenant, user_uuid, username, managed
+                FROM {schema}.identities
+                WHERE tenant = $1 AND user_uuid = $2 FOR UPDATE""",
+                tenant,
+                value["user_uuid"],
+            )
             if by_user is None:
-                db.execute(
-                    "INSERT INTO identities VALUES (?, ?, ?, ?, ?)",
-                    (identity, tenant, value["user_uuid"], value["username"], int(value["managed"])),
+                await conn.execute(
+                    f"""INSERT INTO {schema}.identities (identity, tenant, user_uuid, username, managed)
+                    VALUES ($1, $2, $3, $4, $5)""",
+                    identity,
+                    tenant,
+                    value["user_uuid"],
+                    value["username"],
+                    bool(value["managed"]),
                 )
             else:
                 old_issuer = by_user["identity"].partition("\0")[0]
                 # Hai subject khác nhau thuộc cùng một issuer tuyệt đối không được chiếm cùng user_uuid.
                 if old_issuer == new_issuer:
-                    raise sqlite3.IntegrityError("same issuer subject conflict for user_uuid")
-                updated = db.execute(
-                    "UPDATE identities SET identity=?, username=?, managed=? WHERE tenant=? AND user_uuid=? AND identity=?",
-                    (identity, value["username"], int(value["managed"]), tenant, value["user_uuid"], by_user["identity"]),
+                    raise StorageConflictError("same issuer subject conflict for user_uuid")
+                status = await conn.execute(
+                    f"""UPDATE {schema}.identities
+                    SET identity = $1, username = $2, managed = $3
+                    WHERE tenant = $4 AND user_uuid = $5 AND identity = $6""",
+                    identity,
+                    value["username"],
+                    bool(value["managed"]),
+                    tenant,
+                    value["user_uuid"],
+                    by_user["identity"],
                 )
-                if updated.rowcount != 1:
-                    raise sqlite3.IntegrityError("failed to migrate issuer mapping")
-            row = db.execute("SELECT * FROM identities WHERE identity=? AND tenant=?", (identity, tenant)).fetchone()
-            return dict(row) if row else None
-
-    # Chuyển/cập nhật mapping an toàn giữa các issuer khi được phép trong giai đoạn chuyển đổi.
-    async def migrate_issuer_mapping(self, identity, tenant, value):
-        return await asyncio.to_thread(self._migrate_issuer_mapping, identity, tenant, value)
+                if affected_rows(status) != 1:
+                    raise StorageConflictError("failed to migrate issuer mapping")
+            row = await conn.fetchrow(select_by_identity, identity, tenant)
+            return _serialize_identity_row(row)
 
     # Tra liên kết hiện có theo user_uuid trong tenant để phát hiện xung đột cùng issuer trước khi đổi mật khẩu.
-    def _user_mapping(self, tenant, user_uuid):
-        path = self.settings.database_path
-        if not path.is_file():
-            return None
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
-            db.row_factory = sqlite3.Row
-            try:
-                row = db.execute(
-                    "SELECT * FROM identities WHERE tenant=? AND user_uuid=?",
-                    (tenant, user_uuid),
-                ).fetchone()
-            except sqlite3.OperationalError:
-                return None
-            return dict(row) if row else None
-
     async def user_mapping(self, tenant, user_uuid):
-        return await asyncio.to_thread(self._user_mapping, tenant, user_uuid)
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT identity, tenant, user_uuid, username, managed
+            FROM {schema}.identities
+            WHERE tenant = $1 AND user_uuid = $2""",
+            tenant,
+            user_uuid,
+        )
+        return _serialize_identity_row(row)
 
-    # Thay binding cũ theo UUID kỳ vọng trong một transaction; không ghi đè sửa đổi khác.
-    def _replace_mapping(self, identity, tenant, expected_user_uuid, value):
-        with closing(sqlite3.connect(self.settings.database_path, timeout=10)) as database, database:
-            result = database.execute(
-                "UPDATE identities SET user_uuid=?, username=?, managed=? "
-                "WHERE identity=? AND tenant=? AND user_uuid=?",
-                (value["user_uuid"], value["username"], int(value["managed"]),
-                 identity, tenant, expected_user_uuid),
-            )
-            if result.rowcount != 1:
-                from oidc import fail
-                fail("WAZO_MAPPING_CHANGED", "Liên kết tài khoản vừa thay đổi; vui lòng đăng nhập lại.", 409)
-
-    # Cập nhật UUID mới sau khi Wazo xác nhận UUID đã liên kết không còn tồn tại.
-    async def replace_mapping(self, identity, tenant, expected_user_uuid, value):
-        await asyncio.to_thread(self._replace_mapping, identity, tenant, expected_user_uuid, value)
+    # Thay binding cũ theo UUID kỳ vọng với điều kiện khớp dòng để không ghi đè sửa đổi đồng thời.
+    async def replace_mapping(self, identity, tenant, expected_user_uuid, value) -> None:
+        schema = self.pg.schema
+        status = await self.pg.execute(
+            f"""UPDATE {schema}.identities
+            SET user_uuid = $1, username = $2, managed = $3
+            WHERE identity = $4 AND tenant = $5 AND user_uuid = $6""",
+            value["user_uuid"],
+            value["username"],
+            bool(value["managed"]),
+            identity,
+            tenant,
+            expected_user_uuid,
+        )
+        if affected_rows(status) != 1:
+            from oidc import fail
+            fail("WAZO_MAPPING_CHANGED", "Liên kết tài khoản vừa thay đổi; vui lòng đăng nhập lại.", 409)
 
     # Đọc yêu cầu phê duyệt đăng nhập Single ID theo tenant và email đã chuẩn hóa.
-    def _get_registration_approval(self, tenant, email):
-        clean_email = _normalize_email(email)
-        path = Path(self.settings.database_path)
-        if not tenant or not clean_email or not path.is_file():
-            return None
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
-            db.row_factory = sqlite3.Row
-            try:
-                row = db.execute(
-                    "SELECT * FROM sso_registration_requests WHERE tenant=? AND email=?",
-                    (tenant, clean_email),
-                ).fetchone()
-            except sqlite3.OperationalError:
-                return None
-            return _serialize_approval_row(row)
-
     async def get_registration_approval(self, tenant, email):
-        return await asyncio.to_thread(self._get_registration_approval, tenant, email)
+        clean_email = _normalize_email(email)
+        if not tenant or not clean_email:
+            return None
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT *
+            FROM {schema}.sso_registration_requests
+            WHERE tenant = $1 AND email = $2""",
+            tenant,
+            clean_email,
+        )
+        return _serialize_approval_row(row)
 
     # Tạo hoặc cập nhật hồ sơ chờ duyệt mà không ghi đè trạng thái đã phê duyệt trước đó.
-    def _upsert_pending_approval(self, tenant, email, profile, identity):
+    async def upsert_pending_approval(self, tenant, email, profile, identity):
         clean_email = _normalize_email(email)
         if not tenant or not clean_email:
             raise ValueError("Cần tenant và email hợp lệ để lưu yêu cầu phê duyệt.")
@@ -247,100 +263,98 @@ class Store:
         employee_id = str(info.get("employee_id") or "").strip()
         clean_identity = str(identity or "")
         now = datetime.now(timezone.utc).isoformat()
-        path = Path(self.settings.database_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(path, timeout=10)) as db, db:
-            _ensure_approval_table(db)
-            db.execute(
-                """INSERT INTO sso_registration_requests (
+        schema = self.pg.schema
+        async with self.pg.transaction() as conn:
+            await conn.execute(
+                f"""INSERT INTO {schema}.sso_registration_requests (
                     email, tenant, name, firstname, lastname, department, employee_id,
                     identity, approved, created_at, updated_at, approved_at, approved_by
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', '')
-                ON CONFLICT(tenant, email) DO UPDATE SET
-                    name=excluded.name,
-                    firstname=excluded.firstname,
-                    lastname=excluded.lastname,
-                    department=excluded.department,
-                    employee_id=excluded.employee_id,
-                    identity=excluded.identity,
-                    updated_at=excluded.updated_at""",
-                (
-                    clean_email, tenant, name, firstname, lastname, department, employee_id,
-                    clean_identity, now, now,
-                ),
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, $9, $10, '', '')
+                ON CONFLICT (tenant, email) DO UPDATE SET
+                    name = EXCLUDED.name,
+                    firstname = EXCLUDED.firstname,
+                    lastname = EXCLUDED.lastname,
+                    department = EXCLUDED.department,
+                    employee_id = EXCLUDED.employee_id,
+                    identity = EXCLUDED.identity,
+                    updated_at = EXCLUDED.updated_at""",
+                clean_email,
+                tenant,
+                name,
+                firstname,
+                lastname,
+                department,
+                employee_id,
+                clean_identity,
+                now,
+                now,
             )
-            row = db.execute(
-                "SELECT * FROM sso_registration_requests WHERE tenant=? AND email=?",
-                (tenant, clean_email),
-            ).fetchone()
+            row = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.sso_registration_requests
+                WHERE tenant = $1 AND email = $2""",
+                tenant,
+                clean_email,
+            )
             return _serialize_approval_row(row)
-
-    async def upsert_pending_approval(self, tenant, email, profile, identity):
-        return await asyncio.to_thread(self._upsert_pending_approval, tenant, email, profile, identity)
 
     # Liệt kê các yêu cầu theo tenant, ưu tiên hàng chờ duyệt mới cập nhật lên đầu.
-    def _list_registration_approvals(self, tenant):
-        path = Path(self.settings.database_path)
-        if not tenant or not path.is_file():
-            return []
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)) as db:
-            db.row_factory = sqlite3.Row
-            try:
-                rows = db.execute(
-                    """SELECT * FROM sso_registration_requests
-                    WHERE tenant=?
-                    ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC""",
-                    (tenant,),
-                ).fetchall()
-            except sqlite3.OperationalError:
-                return []
-            return [_serialize_approval_row(row) for row in rows]
-
     async def list_registration_approvals(self, tenant):
-        return await asyncio.to_thread(self._list_registration_approvals, tenant)
+        if not tenant:
+            return []
+        schema = self.pg.schema
+        rows = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.sso_registration_requests
+            WHERE tenant = $1
+            ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC""",
+            tenant,
+        )
+        return [_serialize_approval_row(row) for row in rows]
 
     # Đánh dấu phê duyệt (hoặc hoàn tác duyệt) cho yêu cầu đã tồn tại.
-    def _set_registration_approved(self, tenant, email, approved_by, approved=True):
+    async def set_registration_approved(self, tenant, email, approved_by, approved=True):
         clean_email = _normalize_email(email)
-        path = Path(self.settings.database_path)
-        if not tenant or not clean_email or not path.is_file():
+        if not tenant or not clean_email:
             return None
         now = datetime.now(timezone.utc).isoformat()
-        approved_int = 1 if approved else 0
-        approved_at = now if approved else ""
-        actor = str(approved_by or "").strip() if approved else ""
-        with closing(sqlite3.connect(path, timeout=10)) as db, db:
-            _ensure_approval_table(db)
-            result = db.execute(
-                """UPDATE sso_registration_requests
-                SET approved=?, approved_by=?, approved_at=?, updated_at=?
-                WHERE tenant=? AND email=?""",
-                (approved_int, actor, approved_at, now, tenant, clean_email),
+        approved_flag = bool(approved)
+        approved_at = now if approved_flag else ""
+        actor = str(approved_by or "").strip() if approved_flag else ""
+        schema = self.pg.schema
+        async with self.pg.transaction() as conn:
+            status = await conn.execute(
+                f"""UPDATE {schema}.sso_registration_requests
+                SET approved = $1, approved_by = $2, approved_at = $3, updated_at = $4
+                WHERE tenant = $5 AND email = $6""",
+                approved_flag,
+                actor,
+                approved_at,
+                now,
+                tenant,
+                clean_email,
             )
-            if result.rowcount != 1:
+            if affected_rows(status) != 1:
                 return None
-            row = db.execute(
-                "SELECT * FROM sso_registration_requests WHERE tenant=? AND email=?",
-                (tenant, clean_email),
-            ).fetchone()
+            row = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.sso_registration_requests
+                WHERE tenant = $1 AND email = $2""",
+                tenant,
+                clean_email,
+            )
             return _serialize_approval_row(row)
 
-    async def set_registration_approved(self, tenant, email, approved_by, approved=True):
-        return await asyncio.to_thread(self._set_registration_approved, tenant, email, approved_by, approved)
-
     # Xóa yêu cầu phê duyệt theo tenant và email; trả về True nếu có dòng bị xóa.
-    def _delete_registration_approval(self, tenant, email):
+    async def delete_registration_approval(self, tenant, email) -> bool:
         clean_email = _normalize_email(email)
-        path = Path(self.settings.database_path)
-        if not tenant or not clean_email or not path.is_file():
+        if not tenant or not clean_email:
             return False
-        with closing(sqlite3.connect(path, timeout=10)) as db, db:
-            _ensure_approval_table(db)
-            result = db.execute(
-                "DELETE FROM sso_registration_requests WHERE tenant=? AND email=?",
-                (tenant, clean_email),
-            )
-            return result.rowcount > 0
-
-    async def delete_registration_approval(self, tenant, email):
-        return await asyncio.to_thread(self._delete_registration_approval, tenant, email)
+        schema = self.pg.schema
+        status = await self.pg.execute(
+            f"""DELETE FROM {schema}.sso_registration_requests
+            WHERE tenant = $1 AND email = $2""",
+            tenant,
+            clean_email,
+        )
+        return affected_rows(status) > 0

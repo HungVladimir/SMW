@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from redis.exceptions import RedisError
 
 from config import ROOT, Settings
+from postgres_store import StorageDatabaseUnavailable
 from store import Store
 from wazo import WazoClient
 
@@ -261,10 +262,10 @@ async def run(args, accounts, errors):
                     if locked and await lock.owned():
                         await lock.release()
                 finally:
-                    await store.redis.aclose()
+                    await store.close()
 
 
-# Đọc các dòng đã có UUID Wazo, bỏ pending và nhập toàn bộ chỉ mục ID vào SQLite backend.
+# Đọc các dòng đã có UUID Wazo, bỏ pending và nhập toàn bộ chỉ mục ID vào PostgreSQL backend.
 async def index_report(path):
     settings = Settings()
     tenant = str(UUID(settings.wazo_tenant_uuid))
@@ -283,14 +284,14 @@ async def index_report(path):
             employees[uuid] = employee_id
     if not employees:
         raise ValueError("Báo cáo chưa có UUID nhân viên đã xác nhận.")
-    if input(f"Nhập TAO để ghi {len(employees)} ID vào SQLite của tenant {tenant}: ").strip() != "TAO":
+    if input(f"Nhập TAO để ghi {len(employees)} ID vào PostgreSQL của tenant {tenant}: ").strip() != "TAO":
         return
     store = Store(settings)
     try:
         await store.remember_employee_ids(tenant, list(employees.items()))
-        print(f"Đã nạp {len(employees)} ID nhân viên vào SQLite backend.")
+        print(f"Đã nạp {len(employees)} ID nhân viên vào PostgreSQL backend.")
     finally:
-        await store.redis.aclose()
+        await store.close()
 
 
 # Chạy qua cửa sổ chọn file, đường dẫn CSV hoặc báo cáo đã có kết quả Wazo.
@@ -298,7 +299,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--csv", type=Path, help="Đường dẫn CSV thay cho cửa sổ chọn file")
-    source.add_argument("--index-report", type=Path, help="Nạp UUID và ID từ CSV kết quả vào SQLite backend")
+    source.add_argument("--index-report", type=Path, help="Nạp UUID và ID từ CSV kết quả vào PostgreSQL backend")
     parser.add_argument("--dry-run", action="store_true", help="Xem trước mà không tạo tài khoản")
     parser.add_argument("--min-extension", type=int)
     parser.add_argument("--max-extension", type=int)
@@ -326,7 +327,7 @@ def main():
         parser.exit(1, f"{detail.get('message', 'Wazo từ chối yêu cầu.') if isinstance(detail, dict) else detail}\n")
     except (httpx.HTTPError, RedisError):
         parser.exit(1, "Không kết nối được Wazo hoặc Redis. Kiểm tra cấu hình và nhật ký lô.\n")
-    except (ValueError, EOFError, OSError, csv.Error) as error:
+    except (StorageDatabaseUnavailable, ValueError, EOFError, OSError, csv.Error) as error:
         parser.exit(1, f"{error}\n")
 
 

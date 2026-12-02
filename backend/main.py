@@ -2,7 +2,6 @@
 from contextlib import asynccontextmanager
 import logging
 import secrets
-import sqlite3
 import ssl
 import time
 from uuid import UUID
@@ -16,6 +15,7 @@ from call_groups import CallGroupInput, call_groups
 from config import Settings
 from directory import Directory, department_name, normalize, search_contacts, search_page
 from oidc import OidcClient, fail, log_oidc_failure
+from postgres_store import StorageConflictError, StorageDatabaseUnavailable
 from store import Store
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
@@ -109,6 +109,8 @@ async def lifespan(app: FastAPI):
             app.state.directory = Directory(app.state.wazo, app.state.directory_db)
             app.state.avatar_client = avatar_client
             try:
+                # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
+                await app.state.store.start()
                 # Chỉ mở pool PostgreSQL khi bật nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
                 if settings.directory_source == "postgres":
                     if settings.wazo_directory_source_uuid:
@@ -120,7 +122,7 @@ async def lifespan(app: FastAPI):
                 try:
                     await app.state.directory_db.close()
                 finally:
-                    await app.state.store.redis.aclose()
+                    await app.state.store.close()
 
 
 # Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.
@@ -196,7 +198,7 @@ async def redis_failure(request: Request, error: RedisError):
 
 
 # Không để hai danh tính chiếm cùng một tài khoản Wazo.
-async def identity_conflict(request: Request, error: sqlite3.IntegrityError):
+async def identity_conflict(request: Request, error: StorageConflictError):
     return JSONResponse(
         {
             "detail": {
@@ -205,6 +207,14 @@ async def identity_conflict(request: Request, error: sqlite3.IntegrityError):
             }
         },
         status_code=409,
+    )
+
+
+# Mất kết nối hoặc lỗi PostgreSQL nghiệp vụ SmartCall thì trả 503, không nuốt lỗi.
+async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable):
+    return JSONResponse(
+        {"detail": str(error) or "Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL."},
+        status_code=503,
     )
 
 
@@ -796,7 +806,7 @@ async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
 async def list_call_groups(request: Request, x_auth_token: str = Header("")):
     settings = request.app.state.settings
     owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(settings.database_path, owner, settings.wazo_tenant_uuid, "list")
+    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "list")
 
 
 # Tạo nhóm mới và trả snapshot sau commit.
@@ -804,7 +814,7 @@ async def list_call_groups(request: Request, x_auth_token: str = Header("")):
 async def create_call_group(body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
     settings = request.app.state.settings
     owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(settings.database_path, owner, settings.wazo_tenant_uuid, "save", value=body)
+    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "save", value=body)
 
 
 # Chỉ chỉnh sửa nhóm thuộc chủ và tenant hiện tại.
@@ -812,7 +822,7 @@ async def create_call_group(body: CallGroupInput, request: Request, x_auth_token
 async def update_call_group(group: UUID, body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
     settings = request.app.state.settings
     owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(settings.database_path, owner, settings.wazo_tenant_uuid, "save", str(group), body)
+    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "save", str(group), body)
 
 
 # Xóa cấu hình nhóm lưu của chủ, không gửi lệnh kết thúc cuộc gọi.
@@ -820,7 +830,7 @@ async def update_call_group(group: UUID, body: CallGroupInput, request: Request,
 async def delete_call_group(group: UUID, request: Request, x_auth_token: str = Header("")):
     settings = request.app.state.settings
     owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(settings.database_path, owner, settings.wazo_tenant_uuid, "delete", str(group))
+    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "delete", str(group))
 
 
 # Lắp ghép cấu hình/adapter; cho phép test thay HTTP/Redis mà không gọi hạ tầng thật.
@@ -830,7 +840,8 @@ def create_app(settings=None):
     app.middleware("http")(protect_response)
     app.add_exception_handler(httpx.HTTPError, upstream_failure)
     app.add_exception_handler(RedisError, redis_failure)
-    app.add_exception_handler(sqlite3.IntegrityError, identity_conflict)
+    app.add_exception_handler(StorageConflictError, identity_conflict)
+    app.add_exception_handler(StorageDatabaseUnavailable, storage_db_failure)
     app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
     app.get("/api/health")(health)
     app.include_router(wrapper_register_router)

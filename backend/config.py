@@ -1,6 +1,7 @@
 """Cấu hình backend; bí mật chỉ đọc từ môi trường hoặc backend/.env."""
 import math
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 from uuid import UUID
 from pydantic import model_validator
@@ -10,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 class Settings(BaseSettings):
-    """Nạp và kiểm tra cấu hình IdP, Wazo, Redis và SQLite của backend."""
+    """Nạp và kiểm tra cấu hình IdP, Wazo, Redis và PostgreSQL của backend."""
     model_config = SettingsConfigDict(env_prefix="SMARTCALL_", env_file=ROOT / ".env", extra="ignore", hide_input_in_errors=True)
     public_origin: str = "http://localhost:8800"
     idp_issuer: str = ""
@@ -27,6 +28,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     redis_prefix: str = "smartcall"
     session_ttl: int = 3600
+    # Chỉ giữ mặc định CLI --sqlite cho script migrate_sqlite_to_postgres.py; runtime dùng PostgreSQL.
     database_path: Path = ROOT / "data" / "identity.sqlite3"
     tls_ca_file: str = ""
     wazo_url: str = "https://107.126.11.126:9443"
@@ -61,6 +63,7 @@ class Settings(BaseSettings):
     wazo_pg_pool_min: int = 1
     wazo_pg_pool_max: int = 5
     wazo_pg_timeout_seconds: float = 5.0
+    pg_schema: str = "smartcall"
 
     # Chặn URL/số máy lẻ cấu hình sai trước khi có request cấp phát.
     @model_validator(mode="after")
@@ -101,6 +104,9 @@ class Settings(BaseSettings):
             raise ValueError("Giới hạn pool PostgreSQL không hợp lệ.")
         if not math.isfinite(self.wazo_pg_timeout_seconds) or not (0.5 <= self.wazo_pg_timeout_seconds <= 60.0):
             raise ValueError("WAZO_PG_TIMEOUT_SECONDS phải nằm trong khoảng 0.5..60.0.")
+        self.pg_schema = str(self.pg_schema or "").strip()
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", self.pg_schema):
+            raise ValueError("PG_SCHEMA chỉ được chứa chữ cái, chữ số và dấu gạch dưới, không bắt đầu bằng chữ số.")
         if self.idp_logout_redirect:
             target = urlsplit(self.idp_logout_redirect)
             if (target.scheme, target.netloc) != (origin.scheme, origin.netloc):
