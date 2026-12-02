@@ -4,7 +4,6 @@ import hashlib
 import logging
 import re
 import secrets
-from urllib.parse import unquote
 from fastapi import HTTPException
 import httpx
 from httpx import BasicAuth
@@ -12,104 +11,6 @@ from oidc import fail
 from postgres_store import normalize_pg_identity, split_identity
 
 logger = logging.getLogger(__name__)
-
-WRAPPER_METHODS = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH"})
-WRAPPER_ALLOWED_PREFIXES = (
-    "/api/confd/1.1/",
-    "/api/dird/0.1/",
-    "/api/chatd/1.0/",
-    "/api/calld/1.0/",
-    "/api/call-logd/1.0/",
-)
-WRAPPER_SENSITIVE_FIELDS = frozenset({
-    "auth",
-    "password",
-    "secret",
-    "auth_section_options",
-    "userfield",
-    "token",
-    "refresh_token",
-    "session_uuid",
-})
-WRAPPER_DESTRUCTIVE_CONF_RESOURCES = (
-    "/api/confd/1.1/users",
-    "/api/confd/1.1/contexts",
-    "/api/confd/1.1/extensions",
-)
-WRAPPER_FORBIDDEN_CONF_ROOTS = (
-    "/api/confd/1.1/tenants",
-    "/api/confd/1.1/trunks",
-    "/api/confd/1.1/registers",
-    "/api/confd/1.1/wizard",
-    "/api/confd/1.1/incalls",
-    "/api/confd/1.1/outcalls",
-)
-WRAPPER_BLOCKED_FRAGMENTS = ("/password", "/tokens", "/sessions")
-
-
-# Loại bỏ credential, mật khẩu SIP và liên kết nội bộ khỏi dữ liệu trả về qua wrapper.
-def sanitize_wrapper_payload(value, *, tenant_uuid=None):
-    if isinstance(value, list):
-        sanitized = []
-        for item in value:
-            if isinstance(item, dict) and tenant_uuid and item.get("tenant_uuid") not in (None, tenant_uuid):
-                continue
-            sanitized.append(sanitize_wrapper_payload(item, tenant_uuid=tenant_uuid))
-        return sanitized
-    if isinstance(value, dict):
-        result = {}
-        for key, entry in value.items():
-            if key in WRAPPER_SENSITIVE_FIELDS:
-                continue
-            item_tenant = tenant_uuid if key == "items" else None
-            result[key] = sanitize_wrapper_payload(entry, tenant_uuid=item_tenant)
-        return result
-    return value
-
-
-# Kiểm tra chặt method, tiền tố Wazo và chặn path traversal hoặc endpoint nhạy cảm trước khi gọi server.
-def validate_wrapper_command(method, path, body=None):
-    clean_method = str(method or "").strip().upper()
-    if clean_method not in WRAPPER_METHODS:
-        fail("WRAPPER_OPERATION_FORBIDDEN", "Phương thức HTTP chưa được phép qua wrapper.", 403)
-    raw_path = str(path or "")
-    unquoted = unquote(raw_path)
-    double_unquoted = unquote(unquoted)
-    for candidate in (raw_path, unquoted, double_unquoted):
-        if (not candidate.startswith("/") or candidate.startswith("//") or "//" in candidate
-                or "?" in candidate or "#" in candidate or "\\" in candidate or "://" in candidate
-                or any(ord(ch) < 32 or ch.isspace() for ch in candidate)):
-            fail("WRAPPER_OPERATION_FORBIDDEN", "Đường dẫn API không hợp lệ.", 403)
-        segments = candidate.split("/")[1:]
-        if any(segment in ("", ".", "..") for segment in segments):
-            fail("WRAPPER_OPERATION_FORBIDDEN", "Đường dẫn API không hợp lệ.", 403)
-    if not any(unquoted.startswith(prefix) for prefix in WRAPPER_ALLOWED_PREFIXES):
-        fail("WRAPPER_OPERATION_FORBIDDEN", "Đường dẫn API Wazo chưa được phép qua wrapper.", 403)
-    lower_path = unquoted.casefold()
-    if "/endpoints/sip" in lower_path:
-        is_template_read = (
-            clean_method == "GET"
-            and (lower_path == "/api/confd/1.1/endpoints/sip/templates"
-                 or lower_path.startswith("/api/confd/1.1/endpoints/sip/templates/"))
-        )
-        if not is_template_read:
-            fail("WRAPPER_OPERATION_FORBIDDEN", "Không được phép đọc/sửa cấu hình SIP qua wrapper.", 403)
-    if any(fragment in lower_path for fragment in WRAPPER_BLOCKED_FRAGMENTS):
-        fail("WRAPPER_OPERATION_FORBIDDEN", "Không được phép truy cập tài nguyên xác thực/mật khẩu qua wrapper.", 403)
-    if any(lower_path == root or lower_path.startswith(root + "/") for root in WRAPPER_FORBIDDEN_CONF_ROOTS):
-        fail("WRAPPER_OPERATION_FORBIDDEN", "Thao tác hạ tầng Wazo chưa được phép qua wrapper.", 403)
-    if clean_method in ("PUT", "PATCH") and (
-        lower_path == "/api/confd/1.1/users" or lower_path.startswith("/api/confd/1.1/users/")
-    ) and isinstance(body, dict) and any(key in body for key in WRAPPER_SENSITIVE_FIELDS):
-        fail("WRAPPER_OPERATION_FORBIDDEN", "Không được phép sửa credential hoặc userfield qua wrapper.", 403)
-    if clean_method == "DELETE" and any(
-        lower_path == resource or re.fullmatch(re.escape(resource) + r"/[^/]+", lower_path)
-        for resource in WRAPPER_DESTRUCTIVE_CONF_RESOURCES
-    ):
-        fail("WRAPPER_OPERATION_FORBIDDEN", "Không được phép xóa user/context/extension qua wrapper.", 403)
-    if clean_method in ("GET", "HEAD") and body is not None:
-        fail("WRAPPER_INVALID_BODY", "Yêu cầu GET không nhận body JSON.", 422)
-    return clean_method, unquoted
 
 
 class WazoClient:
@@ -169,7 +70,7 @@ class WazoClient:
         if response.status_code >= 400:
             logger.warning("Không thu hồi được %s (HTTP %s).", label, response.status_code)
 
-    # Cấp phát admin token ngắn hạn và luôn thu hồi sau khi wrapper hoặc cấp phát dùng xong.
+    # Cấp phát admin token ngắn hạn và luôn thu hồi sau khi cấp phát hoặc đăng ký dùng xong.
     @asynccontextmanager
     async def admin_token_scope(self, client_id, *, expiration=60):
         self._ensure_admin_configured()
@@ -188,80 +89,6 @@ class WazoClient:
                 "/api/auth/0.1/token/" + admin_token,
                 label="admin token Wazo sau thao tác",
             )
-
-    # Đọc một trang context trong tenant cấu hình và chỉ công bố trường cần thiết cho thử nghiệm.
-    async def list_wrapper_contexts(self, limit, offset):
-        async with self.admin_token_scope("smartcall-wrapper-contexts", expiration=60) as admin_token:
-            result = await self.request(
-                "GET", "/api/confd/1.1/contexts", token=admin_token,
-                params={"limit": limit, "offset": offset, "recurse": False},
-            )
-            items = result.get("items") if isinstance(result, dict) else None
-            if not isinstance(items, list):
-                fail("WAZO_RESPONSE_INVALID", "Danh sách context Wazo không đúng định dạng.", 502)
-            fields = ("uuid", "name", "label", "type", "enabled")
-            contexts = [
-                {field: item[field] for field in fields if field in item}
-                for item in items if isinstance(item, dict)
-            ]
-            return {"items": contexts, "total": result.get("total", len(contexts)), "offset": offset}
-
-    # Chuyển tiếp lệnh đã kiểm tra tới Wazo bằng token quản trị của server và lọc trường nhạy cảm.
-    async def execute_wrapper(self, method, path, query=None, body=None):
-        clean_method, clean_path = validate_wrapper_command(method, path, body)
-        raw_query = query or {}
-        if len(raw_query) > 50:
-            fail("WRAPPER_QUERY_TOO_LARGE", "Số lượng tham số query vượt giới hạn cho phép.", 422)
-        params = {}
-        for key, value in raw_query.items():
-            key_text = str(key).strip()
-            if not key_text or len(key_text) > 100 or not isinstance(value, (str, int, float, bool)):
-                fail("WRAPPER_INVALID_QUERY", "Tham số query không hợp lệ.", 422)
-            params[key_text] = "true" if value is True else "false" if value is False else str(value)
-
-        async with self.admin_token_scope("smartcall-wrapper", expiration=60) as admin_token:
-            response = await self.client.request(
-                clean_method,
-                self.settings.wazo_url + clean_path,
-                headers={
-                    "Accept": "application/json",
-                    "Wazo-Tenant": self.settings.wazo_tenant_uuid,
-                    "X-Auth-Token": admin_token,
-                },
-                params=params or None,
-                json=body if body is not None else None,
-            )
-
-        if response.status_code in (401, 403) or response.status_code >= 500:
-            fail(
-                "WAZO_REQUEST_FAILED",
-                f"Wazo từ chối {clean_method} {clean_path} (HTTP {response.status_code}). Kiểm tra quyền và cấu hình trên tổng đài.",
-                502,
-            )
-        if response.status_code >= 400:
-            detail_message = f"Wazo trả lỗi HTTP {response.status_code}."
-            try:
-                error_payload = response.json()
-                if isinstance(error_payload, dict) and isinstance(error_payload.get("message"), str):
-                    detail_message = error_payload["message"].strip()[:300] or detail_message
-                elif isinstance(error_payload, list) and error_payload and isinstance(error_payload[0], str):
-                    detail_message = error_payload[0].strip()[:300] or detail_message
-            except ValueError:
-                # Giữ nguyên thông báo mã HTTP mặc định khi phản hồi 4xx từ Wazo không phải JSON hợp lệ.
-                pass
-            raise HTTPException(
-                response.status_code,
-                detail={"code": "WAZO_CLIENT_ERROR", "status": response.status_code, "message": detail_message},
-            )
-        if response.status_code == 204 or not response.content:
-            return 200, {"ok": True, "status": response.status_code}
-        try:
-            payload = response.json()
-        except ValueError:
-            fail("WAZO_RESPONSE_INVALID", "Wazo trả dữ liệu không đúng định dạng JSON.", 502)
-        if isinstance(payload, dict) and payload.get("tenant_uuid") not in (None, self.settings.wazo_tenant_uuid):
-            fail("WRAPPER_TENANT_FORBIDDEN", "Tài nguyên không thuộc tenant Wazo được cấu hình.", 403)
-        return response.status_code, sanitize_wrapper_payload(payload, tenant_uuid=self.settings.wazo_tenant_uuid)
 
     # Kiểm tra username đã tồn tại trong danh sách user của tenant hay chưa.
     async def find_username(self, username, token):

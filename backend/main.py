@@ -8,7 +8,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
@@ -21,22 +21,6 @@ from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
 logger = logging.getLogger(__name__)
-
-
-class WazoWrapperQuery(BaseModel):
-    """Chỉ nhận các tham số phân trang của thao tác đọc context."""
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    limit: int = Field(default=30, ge=1, le=50, strict=True)
-    offset: int = Field(default=0, ge=0, le=10000, strict=True)
-
-
-class WazoWrapperCommand(BaseModel):
-    """Mô tả yêu cầu gửi tới wrapper; backend tự kiểm tra đường dẫn và gắn token quản trị."""
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    method: str = Field(min_length=1, max_length=12)
-    path: str = Field(min_length=1, max_length=320)
-    query: dict[str, str | int | float | bool] = Field(default_factory=dict)
-    body: dict | list | None = None
 
 
 class CheckRegisterEmailRequest(BaseModel):
@@ -135,7 +119,6 @@ async def protect_response(request: Request, call_next):
         (
             request.method == "POST"
             and request.url.path in (
-                "/api/wrapper",
                 "/api/register",
                 "/api/register/check-email",
                 "/api/call-groups",
@@ -275,41 +258,6 @@ async def read_avatar(
     size: str = Query("sm", max_length=16),
 ):
     return await fetch_avatar(request.app.state.avatar_client, request.app.state.settings, id, size)
-
-
-# Tương thích với phép thử đọc context qua GET.
-@wrapper_register_router.get("/api/wrapper/contexts")
-async def wrapper_contexts(
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-    limit: int = Query(30, ge=1, le=50),
-    offset: int = Query(0, ge=0, le=10000),
-):
-    require_wrapper_key(request, x_smartcall_test_key)
-    return await request.app.state.wazo.list_wrapper_contexts(limit, offset)
-
-
-# Điều phối lệnh đã kiểm tra. Backend tự chọn token admin, tenant, host và URL gọi Wazo.
-@wrapper_register_router.post("/api/wrapper")
-async def wrapper_command(
-    command: WazoWrapperCommand,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_wrapper_key(request, x_smartcall_test_key)
-    method = command.method.strip().upper()
-    if (method, command.path) == ("GET", "/api/confd/1.1/contexts"):
-        if command.body is not None:
-            fail("WRAPPER_INVALID_BODY", "Yêu cầu GET không nhận body JSON.", 422)
-        try:
-            page_query = WazoWrapperQuery.model_validate(command.query)
-        except ValidationError as error:
-            raise HTTPException(422, detail=error.errors()) from None
-        return await request.app.state.wazo.list_wrapper_contexts(page_query.limit, page_query.offset)
-    status_code, payload = await request.app.state.wazo.execute_wrapper(
-        method, command.path, command.query, command.body,
-    )
-    return JSONResponse(payload, status_code=status_code)
 
 
 # Kiểm tra email đã tồn tại trên Wazo chưa (hỗ trợ cả GET query và POST JSON cho App/Web/Postman).
