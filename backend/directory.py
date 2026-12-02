@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 from fastapi import HTTPException
 
+from postgres_store import StorageDatabaseUnavailable
 from wazo_directory_db import DirectoryDatabaseUnavailable
 
 SNAPSHOT_TTL = 120
@@ -221,6 +222,41 @@ def presence_state(record):
     return "unknown"
 
 
+# Kiểm tra chuỗi có đúng định dạng UUID để tránh gửi giá trị rác xuống bộ lọc SQL/Dird.
+def _is_valid_uuid(value) -> bool:
+    try:
+        UUID(str(value or ""))
+    except ValueError:
+        return False
+    return True
+
+
+# Chỉ gọi bù dữ liệu danh bạ khi mục Yêu thích của Dird còn thiếu trường hiển thị chính.
+def _needs_favorite_enrichment(contact) -> bool:
+    has_lookup_key = _is_valid_uuid(contact.get("uuid")) or (
+        bool(contact.get("id")) and bool(contact.get("source"))
+    )
+    if not has_lookup_key:
+        return False
+    return not all(
+        str(contact.get(field) or "").strip()
+        for field in ("number", "email", "department", "employee_id")
+    )
+
+
+# Điền các trường còn thiếu từ danh bạ nguồn nhưng không ghi đè định danh hoặc số Dird đã có.
+def _merge_favorite_member(target, member) -> None:
+    for field in ("uuid", "firstname", "lastname", "name", "number", "email", "employee_id", "directory_source_uuid"):
+        if not str(target.get(field) or "").strip() and str(member.get(field) or "").strip():
+            target[field] = member[field]
+    if not str(target.get("department") or "").strip() and str(member.get("department") or "").strip():
+        target["department"] = member["department"]
+        target["description"] = member.get("description") or member["department"]
+        target["department_state"] = member.get("department_state") or "confirmed"
+    elif target.get("department_state") == "unknown" and member.get("department_state") in ("confirmed", "empty"):
+        target["department_state"] = member["department_state"]
+
+
 class Directory:
     # Mỗi snapshot thuộc token đã xác thực và source, kể cả dữ liệu làm giàu.
     def __init__(self, wazo, db=None):
@@ -294,8 +330,58 @@ class Directory:
             raise HTTPException(502, f"{operation} trả dữ liệu không hợp lệ.")
         return data
 
+    # Bổ sung máy lẻ, email, bộ phận và mã nhân viên cho mục Yêu thích khi Dird trả thiếu, giữ nguyên dữ liệu gốc nếu nguồn bù lỗi.
+    async def _enrich_favorites(self, favorites, token, key):
+        missing = [item for item in favorites if _needs_favorite_enrichment(item)]
+        if not missing:
+            return favorites
+        try:
+            scope_key = key or hashlib.sha256(token.encode()).hexdigest()
+            member_by_uuid = {}
+            uuids = list(dict.fromkeys(str(item["uuid"]) for item in missing if _is_valid_uuid(item.get("uuid"))))
+            for offset in range(0, len(uuids), 100):
+                batch = uuids[offset:offset + 100]
+                resolved = await self.members(None, token, scope_key, batch, [])
+                for member in resolved.get("items") or []:
+                    if member.get("uuid"):
+                        member_by_uuid[member["uuid"]] = member
+            for item in missing:
+                matched = member_by_uuid.get(item.get("uuid"))
+                if matched:
+                    _merge_favorite_member(item, matched)
+
+            unresolved_entries = [
+                item for item in missing
+                if not _is_valid_uuid(item.get("uuid")) and item.get("id") and item.get("source")
+            ]
+            if unresolved_entries:
+                resolved_uuid, resolved_name, _, _ = await self.authorize_source(None, token, scope_key)
+                entry_ids = list(
+                    dict.fromkeys(
+                        str(item["id"])
+                        for item in unresolved_entries
+                        if item.get("source") in (resolved_name, resolved_uuid)
+                    )
+                )
+                member_by_entry = {}
+                for offset in range(0, len(entry_ids), 100):
+                    batch = entry_ids[offset:offset + 100]
+                    resolved = await self.members(resolved_uuid, token, scope_key, [], batch)
+                    for member in resolved.get("items") or []:
+                        entry_key = str(member.get("id") or "")
+                        if entry_key:
+                            member_by_entry[entry_key] = member
+                for item in unresolved_entries:
+                    if item.get("source") in (resolved_name, resolved_uuid):
+                        matched = member_by_entry.get(str(item["id"]))
+                        if matched:
+                            _merge_favorite_member(item, matched)
+        except (HTTPException, DirectoryDatabaseUnavailable, StorageDatabaseUnavailable, httpx.HTTPError):
+            return favorites
+        return favorites
+
     # Đọc danh sách riêng từ Dird, hỗ trợ cả danh sách mục và bảng cột cùng một cấu trúc trả về.
-    async def favorites(self, token):
+    async def favorites(self, token, key=None):
         data = await self.read(
             "/api/dird/0.1/directories/favorites/default", token,
             operation="Wazo Dird (Yêu thích)", allow_list=True,
@@ -310,7 +396,8 @@ class Directory:
         if not isinstance(items, list):
             raise HTTPException(502, "Wazo Dird trả danh sách Yêu thích không hợp lệ.")
         rows = [favorite_contact(item, columns) for item in items]
-        return [public_contact(row) for row in rows]
+        favorites = [public_contact(row) for row in rows]
+        return await self._enrich_favorites(favorites, token, key)
 
     # Kiểm tra nguồn đã phân giải có dùng đường đọc PostgreSQL hay vẫn đi qua Dird.
     def _is_postgres_source(self, is_internal):

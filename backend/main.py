@@ -797,8 +797,8 @@ async def app_department_users(
 @app_directory_router.get("/favorite/user")
 async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
     directory = request.app.state.directory
-    _, token, _ = await directory.actor(x_auth_token)
-    return {"items": await directory.favorites(token)}
+    _, token, key = await directory.actor(x_auth_token)
+    return {"items": await directory.favorites(token, key)}
 
 
 # Đọc nhóm gọi của tài khoản đã xác thực.
