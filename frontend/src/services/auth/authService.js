@@ -117,6 +117,32 @@ export class AuthService {
     return this.host.startsWith('http') ? this.host : `https://${this.host}`
   }
 
+  /** Trả URL endpoint tổng đài để trình duyệt mở xác nhận tin cậy chứng chỉ TLS khi cần. */
+  getWazoCertificateUrl() {
+    return `${this.getHostUrl()}/api/websocketd/`
+  }
+
+  /**
+   * Kiểm tra nhanh trình duyệt có hoàn tất được TLS handshake tới tổng đài Wazo hay không.
+   * Trả true nếu đã tin cậy chứng chỉ, false nếu lỗi chứng chỉ hoặc không kết nối được mạng.
+   */
+  async probeWazoCertificate() {
+    try {
+      const options = {
+        method: 'HEAD',
+        mode: 'no-cors',
+        cache: 'no-store',
+      }
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+        options.signal = AbortSignal.timeout(3000)
+      }
+      await fetch(`${this.getHostUrl()}/api/auth/0.1/status`, options)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /** Đọc an toàn giá trị từ sessionStorage; trả chuỗi rỗng nếu trình duyệt hạn chế storage theo tab. */
   _readSessionStorage(key) {
     try {
@@ -439,8 +465,23 @@ export class AuthService {
       this.host = data.host
       const session = await this.validateSdkSession(data.token, data.refresh_token, context)
       assertSessionContext(context)
+      if (!session) {
+        const tlsReachable = await this.probeWazoCertificate()
+        if (!tlsReachable) {
+          throw Object.assign(
+            new Error(
+              'Trình duyệt chưa tin cậy chứng chỉ bảo mật của máy chủ tổng đài Wazo.',
+            ),
+            { code: 'WAZO_CERTIFICATE_UNTRUSTED' },
+          )
+        }
+        throw Object.assign(
+          new Error('Không xác minh được phiên với máy chủ tổng đài Wazo.'),
+          { code: 'WAZO_SDK_SESSION_INVALID' },
+        )
+      }
       // Không chấp nhận session SDK nếu UUID trả về lệch với user được Single ID liên kết.
-      if (!session || session.uuid !== data.user_uuid)
+      if (session.uuid !== data.user_uuid)
         throw new Error('Danh tính phiên SDK không khớp tài khoản Wazo được liên kết.')
       localStorage.setItem(SESSION_STORAGE_KEYS.host, data.host)
       localStorage.setItem(SESSION_STORAGE_KEYS.authMethod, 'singleid')
