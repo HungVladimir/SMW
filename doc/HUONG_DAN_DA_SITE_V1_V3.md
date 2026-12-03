@@ -265,3 +265,88 @@ SMARTCALL_SITES_JSON='[{"key":"v1","label":"V1","wazo_url":"https://107.126.11.1
 1. **Tài khoản test đã từng tạo ở `lancompany` hoặc `sdvsmartca`**: Do `auth_email` / `auth_user` là duy nhất toàn cụm Wazo, nếu bạn dùng lại đúng email test cũ đã tồn tại ở `lancompany` để thử vào `v1`/`v3`, Wazo sẽ báo trùng (`WAZO_EMAIL_OTHER_TENANT`). Hãy xóa user test đó khỏi tenant cũ trên Wazo trước, hoặc dùng email test chưa từng tạo trên `lancompany`/`sdvsmartca`.
 2. **Kiểm tra gọi chéo Wazo**: Sau khi có 1 máy ở `v1` (số `1xxxx`) và 1 máy ở `v3` (số `3xxxx`), thử bấm bàn phím gọi tay từ `1xxxx` → `3xxxx` để xác nhận tổng đài Wazo chặn gọi chéo giữa 2 context nội bộ.
 3. **Kiểm tra xóa user trên Wazo khi duyệt chuyển site**: Thử duyệt `V1 → V3`, kiểm tra trên Wazo DB/Admin xem máy lẻ cũ ở `V1` đã được giải phóng chưa, rồi thử xin chuyển ngược `V3 → V1`.
+
+---
+
+## 6. Hướng dẫn đổi sang test trên các Tenant khác (Cần sửa gì & ở đâu?)
+
+Khi bạn muốn test sang một hoặc nhiều tenant khác (ví dụ quay lại test `lancompany`/`sdvsmartca`, thay `v1`/`v3` bằng tenant mới, hoặc thêm tenant thứ 3 như `v2`), **bạn không cần sửa bất kỳ dòng code Python hay Vue nào** — chỉ cần lấy thông số từ DB Wazo và chỉnh file cấu hình theo đúng 4 bước dưới đây.
+
+### Bước 1: Lấy 6 thông số của tenant muốn test từ PostgreSQL Wazo (`asterisk`)
+
+Chạy 2 câu SQL sau trong DBeaver/psql để lấy đủ thông số cho tenant đích:
+
+```sql
+-- A. Lấy tenant_uuid, context_name và dải số (ext_min..ext_max)
+SELECT
+    t.uuid AS tenant_uuid,
+    t.slug AS tenant_slug,
+    c.name AS context_name,
+    cn.numberbeg AS ext_min,
+    cn.numberend AS ext_max
+FROM tenant t
+JOIN context c ON c.tenant_uuid = t.uuid AND c.commented = 0 AND c.contexttype = 'internal'
+JOIN contextnumbers cn ON cn.context = c.name AND cn.type = 'user'
+ORDER BY t.slug, c.name;
+
+-- B. Lấy directory_source_uuid (chỉ bắt buộc nếu dùng SMARTCALL_DIRECTORY_SOURCE=postgres)
+--    và kiểm tra chắc chắn tenant đó đã có sẵn 2 SIP template 'global' + 'webrtc'
+SELECT ds.tenant_uuid, ds.uuid AS directory_source_uuid, ds.name AS source_name
+FROM dird_source ds
+WHERE ds.backend = 'wazo'
+ORDER BY ds.name;
+
+SELECT st.tenant_uuid, st.label AS template_label, st.name
+FROM endpoint_sip st
+WHERE st.template = TRUE AND st.label IN ('global', 'webrtc')
+ORDER BY st.tenant_uuid, st.label;
+```
+
+### Bước 2: Chỉnh file [backend/.env](../backend/.env) theo đúng kịch bản test
+
+#### Kịch bản A — Test **nhiều tenant cùng lúc** (thay tenant khác vào `v1`/`v3` hoặc thêm site mới `v2`)
+Sửa biến **`SMARTCALL_SITES_JSON`** (và **`SMARTCALL_DEFAULT_SITE`**) ở cuối file [backend/.env](../backend/.env):
+
+| Trường trong mỗi object JSON | Đổi thành gì? | Ví dụ (test `lancompany` 4 số + `sdvsmartca` 5 số) |
+| --- | --- | --- |
+| `key` | Tên mã viết thường (a-z, 0-9, `-`, `_`) | `"v1"`, `"v3"`, `"v2"` |
+| `label` | Tên hiển thị trên Web & Admin | `"LAN Company"`, `"SDV SmartCall"` |
+| `wazo_url` | URL tổng đài Wazo chứa tenant đó | `"https://107.126.11.126:9443"` |
+| `tenant_uuid` | `tenant_uuid` từ Query A | `"0e9ab2d3-5a36-4c35-b1de-91e06ddde771"` |
+| `context` | `context_name` từ Query A | `"ctx-lancompany-internal-45609ff7-078d-4513-ba32-2f89e8cf7bf5"` |
+| `extension_min` / `extension_max` | `ext_min` / `ext_max` từ Query A | `1000` / `1999` (hoặc `10000` / `30000`) |
+| `extension_digits` | `4` (dải 4 số) hoặc `5` (dải 5 số) | `4` hoặc `5` |
+| `template_labels` | Thường giữ `"global,webrtc"` (khớp Query B) | `"global,webrtc"` |
+| `directory_source_uuid` | `directory_source_uuid` từ Query B (hoặc `""` nếu để chế độ `dird`) | UUID nguồn `auto_wazo_*` của tenant đó |
+| `default_for_app` | `true` cho 1 site mặc định nếu App bỏ trống `site` | `true` / `false` |
+
+**Ví dụ mẫu 1 — Thêm tenant thứ 3 (`v2`, dải `60001–80000`, 5 số) chạy song song với `v1` & `v3`:**
+Chỉ cần chèn thêm 1 phần tử vào mảng `SMARTCALL_SITES_JSON` trong [backend/.env](../backend/.env):
+```dotenv
+SMARTCALL_SITES_JSON='[{"key":"v1",...},{"key":"v3",...},{"key":"v2","label":"V2","wazo_url":"https://107.126.11.126:9443","tenant_uuid":"<UUID_V2>","context":"<CONTEXT_V2>","extension_min":60001,"extension_max":80000,"extension_digits":5,"template_labels":"global,webrtc","directory_source_uuid":"<SOURCE_UUID_V2>","default_for_app":false}]'
+```
+
+**Ví dụ mẫu 2 — Muốn test tạm lại cặp tenant cũ `lancompany` (4 số) & `sdvsmartca` (5 số):**
+Đổi `SMARTCALL_SITES_JSON` thành 2 object ứng với `lancompany` (`extension_digits: 4`, `1000–1999`) và `sdvsmartca` (`extension_digits: 5`, `10000–30000`). Web sẽ tự kiểm tra **4 số** khi vào `lancompany` và **5 số** khi vào `sdvsmartca` mà **không cần build lại Frontend**.
+
+#### Kịch bản B — Test **chỉ 1 tenant duy nhất** (tắt màn hình chọn site, quay về luồng vào thẳng SSO)
+1. Xóa hoặc comment (`#`) 2 dòng `SMARTCALL_DEFAULT_SITE` và `SMARTCALL_SITES_JSON` trong [backend/.env](../backend/.env).
+2. Sửa lại 5 biến đơn site ngay trong [backend/.env](../backend/.env):
+   - `SMARTCALL_WAZO_TENANT_UUID=<tenant_uuid muốn test>`
+   - `SMARTCALL_WAZO_CONTEXT=<context_name của tenant đó>`
+   - `SMARTCALL_WAZO_EXTENSION_MIN=<số đầu>` (vd `1000` hoặc `10000`)
+   - `SMARTCALL_WAZO_EXTENSION_MAX=<số cuối>` (vd `1999` hoặc `30000`)
+   - `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID=<UUID nguồn Dird nếu dùng postgres, hoặc để trống nếu dùng dird>`
+   - *(Nếu đổi sang máy chủ Wazo khác)*: sửa thêm `SMARTCALL_WAZO_URL`, `SMARTCALL_WAZO_ADMIN_USERNAME`, `SMARTCALL_WAZO_ADMIN_PASSWORD`.
+
+### Bước 3: Phía Frontend ([frontend/.env](../frontend/.env)) — có cần sửa không?
+- **Khi chạy Web qua cùng backend ở Bước 2 (Kịch bản A):** **KHÔNG cần sửa `frontend/.env` hay build lại**. Web tự lấy danh sách site, `wazo_url` và `extension_digits` (`4` hoặc `5`) trực tiếp từ `/api/sites` và `/api/auth/wazo-session`.
+- **Chỉ sửa [frontend/.env](../frontend/.env) rồi chạy `npm --prefix frontend run build` khi:**
+  - Chạy Kịch bản B (1 tenant 4 số hoặc 5 số) và muốn đồng bộ giá trị dự phòng `VITE_DIRECTORY_EXTENSION_DIGITS=4` (hoặc `5`), hoặc
+  - Đổi fallback `VITE_WAZO_HOST` lúc chưa gọi qua backend.
+
+### Bước 4: 3 việc bắt buộc làm để test không bị dính cache/dữ liệu tenant cũ
+1. **Khởi động lại backend (`uvicorn`)** sau mỗi lần sửa [backend/.env](../backend/.env) để `Settings` nạp cấu hình mới.
+2. **Xóa phiên trình duyệt cũ (hoặc mở tab Ẩn danh)**: nếu trước đó trình duyệt đã đăng nhập tenant cũ, xóa `localStorage` (`smartcall_wazo_token`, `smartcall_wazo_refreshToken`, `smartcall_user_uuid`, `smartcall_wazo_host`, `smartcall_site_key`, `smartcall_logged_in`) để tránh gửi token của tenant cũ sang tenant mới.
+3. **Dọn bảng `smartcall` nếu giữ nguyên tên key site nhưng trỏ sang `tenant_uuid` khác**: nếu tài khoản Single ID của bạn từng đăng nhập với `key="v1"` ở `tenant_uuid` A, sau đó bạn đổi `key="v1"` sang `tenant_uuid` B trong `.env` để test lại, cần xóa dòng test cũ của user đó trong `smartcall.user_site_assignments` (và `smartcall.identities` / `smartcall.sso_registration_requests` nếu muốn test lại từ bước chờ Admin duyệt).
+   - Đồng thời lưu ý **Wazo Auth kiểm tra trùng `email` và `username` toàn cục** giữa các tenant: không dùng lại email đang còn tồn tại trên tenant khác nếu chưa xóa user đó trên Wazo.
