@@ -113,6 +113,111 @@ def _safe_error_detail(error: Exception) -> str:
     return f"{type(error).__name__}: {str(error)[:300]}"
 
 
+_SENSITIVE_ERROR_KEYS = frozenset({
+    "password",
+    "sip_password",
+    "secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "admin_password",
+    "authorization",
+    "api_key",
+})
+_WAZO_URL_PATTERN = re.compile(r"https?://[^\s'\",;)}\]]+", re.IGNORECASE)
+_AUTH_HEADER_VALUE_PATTERN = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE)
+
+
+# Che URL nội bộ và chuỗi Bearer/Basic token nếu xuất hiện trong nội dung lỗi trả về từ Wazo.
+def _redact_sensitive_wazo_text(raw_text: str) -> str:
+    collapsed = " ".join(str(raw_text or "").split())
+    if not collapsed:
+        return ""
+    without_urls = _WAZO_URL_PATTERN.sub("[url]", collapsed)
+    return _AUTH_HEADER_VALUE_PATTERN.sub(r"\1 [redacted]", without_urls)
+
+
+# Nhận diện khóa trường nhạy cảm để ẩn giá trị vô hướng nhưng vẫn giữ được danh sách thông báo validate.
+def _is_sensitive_error_key(key: str) -> bool:
+    clean_key = str(key or "").strip().casefold()
+    return clean_key in _SENSITIVE_ERROR_KEYS or clean_key.endswith(
+        ("_password", "_secret", "_token", "_api_key")
+    )
+
+
+# Chuyển cấu trúc chi tiết lỗi (dict/list/scalar) từ Wazo thành chuỗi ngắn gọn, không lộ dữ liệu mật.
+def _format_safe_wazo_detail_value(value, *, depth: int = 0) -> str:
+    # Giới hạn độ sâu đệ quy để tránh bùng nổ chuỗi khi Wazo trả cây details lồng nhiều tầng.
+    if depth >= 6:
+        return "..."
+    if isinstance(value, dict):
+        parts = []
+        for index, (raw_key, raw_item) in enumerate(value.items()):
+            if index >= 6:
+                parts.append("...")
+                break
+            key_text = str(raw_key or "").strip()
+            if _is_sensitive_error_key(key_text) and not isinstance(raw_item, (dict, list, tuple)):
+                formatted_item = "***"
+            else:
+                formatted_item = _format_safe_wazo_detail_value(raw_item, depth=depth + 1)
+            if formatted_item:
+                parts.append(f"{key_text}: {formatted_item}" if key_text else formatted_item)
+        return ", ".join(parts)
+    if isinstance(value, (list, tuple)):
+        items = []
+        for raw_item in value[:4]:
+            formatted_item = _format_safe_wazo_detail_value(raw_item, depth=depth + 1)
+            if formatted_item:
+                items.append(formatted_item)
+        return "; ".join(items)
+    if value is None:
+        return ""
+    return _redact_sensitive_wazo_text(str(value))
+
+
+# Trích xuất thông báo lỗi chi tiết (đã lọc secret/URL/HTML) từ phản hồi HTTP >= 400 của Wazo.
+def _extract_safe_wazo_error_detail(response) -> str:
+    if not getattr(response, "content", None):
+        return ""
+    summary = ""
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        raw_text = (getattr(response, "text", "") or "").strip()
+        # Bỏ qua trang HTML lỗi của proxy/nginx để không đẩy markup thô ra UI hoặc log.
+        if raw_text and not raw_text.startswith("<"):
+            summary = _redact_sensitive_wazo_text(raw_text)
+    else:
+        if isinstance(payload, list):
+            summary = _format_safe_wazo_detail_value(payload)
+        elif isinstance(payload, dict):
+            segments = []
+            seen_segments = set()
+            for field_name in ("message", "reason", "details", "resource", "error_id"):
+                if field_name not in payload:
+                    continue
+                formatted_field = _format_safe_wazo_detail_value(payload.get(field_name))
+                if not formatted_field:
+                    continue
+                label_value = (
+                    f"{field_name}: {formatted_field}"
+                    if field_name in ("details", "resource", "error_id")
+                    else formatted_field
+                )
+                if label_value not in seen_segments:
+                    seen_segments.add(label_value)
+                    segments.append(label_value)
+            summary = " | ".join(segments) if segments else _format_safe_wazo_detail_value(payload)
+        elif payload is not None:
+            summary = _format_safe_wazo_detail_value(payload)
+
+    normalized = " ".join(summary.split())
+    if len(normalized) > 320:
+        return normalized[:317] + "..."
+    return normalized
+
+
 # Dựng hồ sơ người dùng từ bản ghi yêu cầu chuyển site để tạo tài khoản mới ở site đích.
 def _build_migration_profile(request_record: dict, email: str, employee_id: str) -> dict:
     name = " ".join(str(request_record.get("name") or "").split()) or email
@@ -199,15 +304,37 @@ class WazoClient:
             return None
         # Username do email quyết định: để Wazo chặn trùng, không tự thêm hậu tố hay chiếm tài khoản cũ.
         if response.status_code == 409 and method == "POST" and path == "/api/confd/1.1/users":
+            wazo_detail = _extract_safe_wazo_error_detail(response)
+            logger.warning(
+                "Wazo báo xung đột 409 khi tạo user trên site %s: %s",
+                resolved_site.key,
+                wazo_detail or "<no detail>",
+            )
             fail(
                 "WAZO_CREATE_CONFLICT",
                 "Wazo báo xung đột khi tạo tài khoản. Kiểm tra username lấy từ email, tài khoản xác thực còn sót hoặc máy lẻ bị trùng; không tự liên kết theo username.",
                 409,
             )
         if response.status_code >= 400:
+            clean_path = path.split("?", 1)[0]
+            wazo_detail = _extract_safe_wazo_error_detail(response)
+            logger.warning(
+                "Wazo từ chối %s %s trên site %s (HTTP %s): %s",
+                method,
+                clean_path,
+                resolved_site.key,
+                response.status_code,
+                wazo_detail or "<no detail>",
+            )
+            if wazo_detail:
+                fail(
+                    "WAZO_REQUEST_FAILED",
+                    f"Wazo từ chối {method} {clean_path} (HTTP {response.status_code}): {wazo_detail}",
+                    502,
+                )
             fail(
                 "WAZO_REQUEST_FAILED",
-                f"Wazo từ chối {method} {path.split('?')[0]} (HTTP {response.status_code}). Kiểm tra quyền và cấu hình trên tổng đài.",
+                f"Wazo từ chối {method} {clean_path} (HTTP {response.status_code}). Kiểm tra quyền và cấu hình trên tổng đài.",
                 502,
             )
         return response.json() if response.content else {}
