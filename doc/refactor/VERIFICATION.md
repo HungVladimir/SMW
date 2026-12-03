@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng API site cho App
+
+- Unittest backend đạt 160 ca. Ca ASGI mới kiểm tra cả ba route, gửi lại cùng tuyến, từ chối đọc yêu cầu của người khác và dùng token site đích đọc trạng thái sau khi chuyển. Luồng kiểm thử cũng xác nhận tài khoản chỉ dùng App có thể liên kết Single ID sau khi được chuyển.
+- Wazo, Redis và PostgreSQL trong ca chuyển site được mô phỏng. Chưa duyệt yêu cầu trên tenant công ty.
+
 ## Kiểm chứng hộp thoại thêm người dùng và toast nhóm gọi
 
 - Bản HTML mô phỏng chạy trên Edge. Kiểm tra site mặc định, focus vào email, đóng bằng Escape và trả focus, bố cục một cột ở 360 px, thêm và xóa user ở danh bạ, tạo, sửa, xóa và gọi nhóm. Toast lưu và xóa xuất hiện sau thao tác thành công, tự ẩn và không làm dịch danh sách.

@@ -20,7 +20,7 @@ from directory import Directory, department_name, normalize, search_contacts, se
 from oidc import OidcClient, fail, log_oidc_failure
 from postgres_store import StorageConflictError, StorageDatabaseUnavailable
 from store import Store
-from wazo import WazoClient
+from wazo import WazoClient, owns_site_assignment
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,7 @@ class AdminSiteChangeRejectRequest(BaseModel):
 
 
 sites_router = APIRouter(tags=["sites"])
+app_sites_router = APIRouter(prefix="/api/v1/me", tags=["app_sites"])
 register_router = APIRouter(tags=["register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -186,6 +187,18 @@ def _enrich_site_change_item(settings, item: dict) -> dict:
     }
 
 
+# Chỉ trả phần trạng thái cần cho App, giữ hồ sơ và chi tiết vận hành ở API Admin.
+def _app_site_change_item(settings, item: dict) -> dict:
+    enriched = _enrich_site_change_item(settings, item)
+    return {
+        field: enriched[field]
+        for field in (
+            "id", "from_site", "from_site_label", "to_site", "to_site_label",
+            "status", "created_at", "updated_at",
+        )
+    }
+
+
 # Dùng chung pool HTTP/Redis và luôn đóng tài nguyên khi tắt backend.
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -231,6 +244,7 @@ async def protect_response(request: Request, call_next):
                 "/api/v1/register",
                 "/api/v1/login",
                 "/api/call-groups",
+                "/api/v1/me/site-change-requests",
             )
         )
         or (
@@ -397,6 +411,43 @@ async def list_public_sites(request: Request):
         "items": [_site_public_summary(site) for site in settings.get_sites()],
         "default_site": settings.default_site_config().key,
     }
+
+
+# Đọc site hiện tại trực tiếp từ tenant của token người dùng đã xác minh.
+@app_sites_router.get("/site")
+async def read_app_current_site(request: Request, x_auth_token: str = Header("")):
+    _, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return {"site": {"key": site.key, "label": site.label, "extension_digits": site.extension_digits}}
+
+
+# Gửi yêu cầu của chủ token vào hàng chờ chuyển site chung với Web.
+@app_sites_router.post("/site-change-requests")
+async def create_app_site_change(body: SiteChangeRequestBody, request: Request, x_auth_token: str = Header("")):
+    user_uuid, _, _, current_site = await request.app.state.directory.actor_with_site(x_auth_token)
+    settings = request.app.state.settings
+    target_site = _resolve_requested_site(settings, body.to_site, allow_empty_default=False)
+    if current_site.key == target_site.key:
+        fail("SITE_ALREADY_ASSIGNED", f"Tài khoản hiện đã thuộc site {target_site.label}.", 409)
+    try:
+        item, created = await request.app.state.wazo.request_app_site_change(
+            user_uuid, current_site, target_site, body.reason,
+        )
+    except StorageConflictError:
+        fail("SITE_CHANGE_CONFLICT", "Tài khoản đã có yêu cầu chuyển site đang xử lý.", 409)
+    return {"request": _app_site_change_item(settings, item), "created": created}
+
+
+# Chỉ trả trạng thái cho chủ yêu cầu, kiểm tra UUID mới sau khi chuyển site hoàn tất.
+@app_sites_router.get("/site-change-requests/{request_id}")
+async def read_app_site_change(request_id: UUID, request: Request, x_auth_token: str = Header("")):
+    user_uuid, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    store = request.app.state.store
+    item = await store.get_site_change_request(str(request_id))
+    assignment = await store.get_site_assignment(item["identity"]) if item else None
+    # Trả cùng lỗi cho mã không tồn tại và mã của người khác để không tiết lộ yêu cầu.
+    if not owns_site_assignment(assignment, user_uuid, site):
+        fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
+    return {"request": _app_site_change_item(request.app.state.settings, item)}
 
 
 # Proxy ảnh đại diện nội bộ theo idKnox (tách từ email) và size cho Web/App không qua Mixed Content.
@@ -1184,6 +1235,7 @@ def create_app(settings=None):
     app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
     app.get("/api/health")(health)
     app.include_router(sites_router)
+    app.include_router(app_sites_router)
     app.include_router(register_router)
     app.include_router(auth_router)
     app.include_router(admin_router)

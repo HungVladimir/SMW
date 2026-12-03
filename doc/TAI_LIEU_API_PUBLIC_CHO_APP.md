@@ -2,7 +2,7 @@
 
 **Bắt đầu tích hợp:** xem [nguồn của từng biến](#nguon-bien-app), [request và response theo từng API](#hop-dong-api), [mẫu Android Java](#android-java) và [kịch bản Postman](#postman). Hai route `/api/wrapper*` cũ đã được gỡ. Nhóm `/api/register*` dùng khóa thử nghiệm và có thao tác có thể đổi mật khẩu Wazo. Chỉ chạy nhóm này với tài khoản và tenant kiểm thử được cấp. Backend chưa xác minh danh tính từ hệ thống quản lý mobile cho nhóm route này.
 
-Tài liệu đối chiếu trực tiếp mã nguồn Backend FastAPI tại [backend/main.py](../backend/main.py), [backend/wazo.py](../backend/wazo.py), [backend/directory.py](../backend/directory.py), [backend/wazo_directory_db.py](../backend/wazo_directory_db.py), [backend/call_groups.py](../backend/call_groups.py), [backend/avatar.py](../backend/avatar.py) và [backend/postgres_store.py](../backend/postgres_store.py) trên nhánh `codex/refactor-architecture`. Khi cần thay URL đã công bố, xem [cách đổi đường dẫn API](#doi-duong-dan-api).
+Tài liệu đối chiếu trực tiếp mã nguồn Backend FastAPI tại [backend/main.py](../backend/main.py), [backend/wazo.py](../backend/wazo.py), [backend/directory.py](../backend/directory.py), [backend/wazo_directory_db.py](../backend/wazo_directory_db.py), [backend/call_groups.py](../backend/call_groups.py), [backend/avatar.py](../backend/avatar.py) và [backend/postgres_store.py](../backend/postgres_store.py) trên nhánh `codex/refactor-architecture`. Khi cần thay URL đã công bố, xem [cách đổi đường dẫn API](#doi-duong-dan-api). Cấu hình tenant, dải máy lẻ và thao tác Admin nằm trong [hướng dẫn vận hành V1 / V3](HUONG_DAN_DA_SITE_V1_V3.md).
 
 ---
 
@@ -16,17 +16,17 @@ Hiện nay Backend SmartCall đã chuyển toàn bộ lưu trữ nghiệp vụ k
    - Dùng cho danh bạ nội bộ khi bật `SMARTCALL_DIRECTORY_SOURCE=postgres` + `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID`.
    - Truy vấn JOIN trực tiếp 5 bảng `userfeatures`, `user_line`, `linefeatures`, `line_extension`, `extensions` để lấy danh sách nhân sự, số máy lẻ và trường `description` (tên bộ phận) mà **không cần mượn token Admin Wazo** đi qua API Confd/Dird nhiều trang như trước.
 2. **Schema `smartcall` (`PostgresAppDB`, đọc-ghi):**
-   - Gồm 4 bảng nghiệp vụ: `identities`, `directory_employee_ids`, `sso_registration_requests`, `saved_call_groups`.
+   - Các bảng nghiệp vụ gồm `identities`, `directory_employee_ids`, `sso_registration_requests`, `saved_call_groups`, `user_site_assignments` và `site_change_requests`.
    - Lưu danh sách nhóm gọi cá nhân (`saved_call_groups`), mã nhân viên (`directory_employee_ids`), liên kết tài khoản SSO và yêu cầu phê duyệt.
 
 ### 1.2. Đánh giá mức độ cần thiết của từng nhóm API trên Backend
 
-OpenAPI hiện liệt kê **35 thao tác HTTP**, gồm **16 thao tác App và Postman** được mô tả trong tài liệu này, **6 thao tác v1 cho Android** và 13 thao tác Web hoặc Admin. [API v1 cho Android](TAI_LIEU_API_V1_CHO_APP.md) · [backend/main.py](../backend/main.py)
+Phần 2 liệt kê các API App và Postman được hướng dẫn trong tài liệu này. Sáu API Android v1 trước đó có hướng dẫn riêng. Danh sách route đang chạy có thể kiểm tra tại `/openapi.json` của backend. [API v1 cho Android](TAI_LIEU_API_V1_CHO_APP.md) · [backend/main.py](../backend/main.py)
 
 | Nhóm route | Số lượng | Tình trạng & Đánh giá cần thiết khi đã đọc/ghi DB trực tiếp |
 | --- | --- | --- |
-| **1. Nội bộ Web SSO (`/api/auth/*`) & Cổng quản trị (`/api/admin/*`)** | 13 thao tác | Dành cho Web và quản trị SmartCall. |
-| **2. API dành cho App và Postman** | 16 thao tác HTTP | Gồm 13 thao tác danh bạ, nhóm gọi, avatar và health cùng 3 thao tác tài khoản dùng khóa thử nghiệm. Hai route danh bạ là alias của route Web. |
+| **1. Nội bộ Web SSO (`/api/auth/*`) & Cổng quản trị (`/api/admin/*`)** | Xem OpenAPI | Dành cho Web và quản trị SmartCall. |
+| **2. API dành cho App và Postman** | 20 thao tác trong bảng 2.1 | Gồm tài khoản, danh bạ, nhóm gọi, avatar, health và site. |
 | **3. Nhóm Wrapper Admin Wazo cũ (`/api/wrapper/contexts`, `/api/wrapper`)** | 0 route *(đã gỡ 2 route)* | **ĐÃ GỠ BỎ** khỏi `backend/main.py` và `backend/wazo.py` (`GET /api/wrapper/contexts` trả `404`; `POST /api/wrapper` trả `403 ORIGIN_INVALID` khi thiếu `Origin` và `404` khi qua kiểm tra `Origin`). Lý do chi tiết xem mục **1.3** bên dưới. |
 
 ### 1.3. Phân tích lý do đã gỡ bỏ nhóm Wrapper Admin cũ & điểm còn dùng `wazo_admin_token`
@@ -57,7 +57,7 @@ OpenAPI hiện liệt kê **35 thao tác HTTP**, gồm **16 thao tác App và Po
 
 ## Phần 2. Danh sách đầy đủ & Chi tiết cách gọi các API Public cho đội App
 
-### 2.1. Bảng tổng hợp 16 API Public đang mở cho App & Postman
+### 2.1. Bảng tổng hợp API Public cho App & Postman
 
 | STT | Nhóm | Method & Endpoint | Xác thực | Mục đích chính | Trạng thái khuyên dùng |
 | :---: | --- | --- | --- | --- | --- |
@@ -77,6 +77,10 @@ OpenAPI hiện liệt kê **35 thao tác HTTP**, gồm **16 thao tác App và Po
 | 14 | Nhóm gọi | `POST /api/call-groups` | `X-Auth-Token` | Tạo nhóm gọi mới trong PostgreSQL `smartcall` | **Khuyên dùng** |
 | 15 | Nhóm gọi | `PUT /api/call-groups/{group}` | `X-Auth-Token` | Cập nhật tên/thành viên nhóm gọi | **Khuyên dùng** |
 | 16 | Nhóm gọi | `DELETE /api/call-groups/{group}` | `X-Auth-Token` | Xóa nhóm gọi | **Khuyên dùng** |
+| 17 | Site | `GET /api/sites` | Không cần | Lấy danh mục site để người dùng chọn site đích | **Khuyên dùng** |
+| 18 | Site | `GET /api/v1/me/site` | `X-Auth-Token` | Xác định site hiện tại của chủ token | **Khuyên dùng** |
+| 19 | Site | `POST /api/v1/me/site-change-requests` | `X-Auth-Token` | Gửi yêu cầu chuyển site để Admin duyệt | **Khuyên dùng** |
+| 20 | Site | `GET /api/v1/me/site-change-requests/{request_id}` | `X-Auth-Token` | Theo dõi trạng thái yêu cầu của chủ token | **Khuyên dùng** |
 
 > **Lưu ý về 2 route Wrapper cũ đã gỡ:** `GET /api/wrapper/contexts` và `POST /api/wrapper` **đã được gỡ bỏ** khỏi `backend/main.py` và `backend/wazo.py`, không còn mở trên Backend.
 
@@ -91,7 +95,7 @@ OpenAPI hiện liệt kê **35 thao tác HTTP**, gồm **16 thao tác App và Po
    - Nhóm `/api/register*`: truyền `X-SmartCall-Test-Key: <SMARTCALL_WAZO_WRAPPER_TEST_KEY>`. *(Hai route `/api/wrapper*` cũ đã gỡ bỏ).*
    - Nhóm `/api/user`, `/api/department`, `/api/department/user`, `/api/favorite/user`, `/api/directory/*`, `/api/call-groups*` nhận `X-Auth-Token: <wazo_user_token>`. Lấy chuỗi token từ response đăng ký thử nghiệm hoặc một phiên Wazo user hợp lệ. ID token và access token của Single ID có phạm vi khác.
 3. **Quy tắc header `Origin` (Middleware `protect_response`):**
-   - Các client native (App Android/iOS, Postman, `curl`) **không cần gửi header `Origin`**. Các endpoint ghi `POST /api/register/check-email`, `POST /api/register`, `POST /api/call-groups`, `PUT|DELETE /api/call-groups/{group}` đều được phép đi qua khi không có `Origin` (`POST /api/wrapper` đã gỡ khỏi router lẫn danh sách ngoại lệ này).
+   - Các client native (App Android/iOS, Postman, `curl`) **không cần gửi header `Origin`**. Các endpoint ghi dành cho native, gồm `POST /api/v1/me/site-change-requests` và các route đăng ký, đăng nhập v1, nhóm gọi được khai báo trong `protect_response`, chấp nhận yêu cầu không có `Origin`.
    - Tuyệt đối **không tự gắn header `Origin` giả** sai với `SMARTCALL_PUBLIC_ORIGIN`, nếu sai sẽ nhận `403`:
      ```json
      {"detail": {"code": "ORIGIN_INVALID", "message": "Origin không hợp lệ."}}
@@ -630,7 +634,76 @@ Ví dụ response `200`. Dùng `id` trả về để gọi `PUT /api/call-groups
 
 ---
 
-#### 11) Ghi chú về 2 endpoint Wrapper cũ (`GET /api/wrapper/contexts`, `POST /api/wrapper` — ĐÃ GỠ BỎ)
+<a id="chuyen-site-app"></a>
+
+#### 11) `GET /api/v1/me/site` — Đọc site đang đăng nhập
+
+- **Headers:** `X-Auth-Token: <wazo_user_token>`. Lấy trường `token` từ phiên đăng nhập App thành công, ví dụ response của `POST /api/v1/login`.
+- **Query / Body:** Không có. Backend xác minh token và lấy site từ tenant của phiên.
+- **Response `200 OK`:**
+
+  ```json
+  {"site":{"key":"v1","label":"V1","extension_digits":5}}
+  ```
+
+- `key` dùng để đối chiếu với `items[].key` của `GET /api/sites`. `label` dùng để hiển thị. `extension_digits` là số chữ số máy lẻ cấu hình cho site hiện tại.
+
+#### 12) `POST /api/v1/me/site-change-requests` — Gửi yêu cầu chuyển site
+
+- **Headers:** `X-Auth-Token: <wazo_user_token>`, `Content-Type: application/json`.
+- **Body:**
+
+  ```json
+  {"to_site":"v3","reason":"Chuyển nơi làm việc"}
+  ```
+
+- `to_site` là `items[].key` từ `GET /api/sites`, khác `site.key` hiện tại. `reason` có thể bỏ qua, tối đa 500 ký tự. Backend lấy user, site nguồn và hồ sơ từ phiên đã xác thực và tổng đài.
+- **Response `200 OK`:**
+
+  ```json
+  {
+    "created": true,
+    "request": {
+      "id": "90568446-faf6-41d4-9bff-cd2e821fe921",
+      "from_site": "v1",
+      "from_site_label": "V1",
+      "to_site": "v3",
+      "to_site_label": "V3",
+      "status": "pending",
+      "created_at": "2026-12-03T08:00:00+00:00",
+      "updated_at": "2026-12-03T08:00:00+00:00"
+    }
+  }
+  ```
+
+- Lưu `request.id` để tra cứu sau. Nếu cùng tuyến còn đang chờ, gửi lại trả cùng ID và `created: false`. Yêu cầu xuất hiện trong tab **Chuyển site** của Admin. User tiếp tục dùng site hiện tại trong lúc chờ. Với `SITE_CHANGE_REQUIRED` khi đăng nhập site đích, dùng token còn hợp lệ ở site nguồn để gửi yêu cầu.
+
+#### 13) `GET /api/v1/me/site-change-requests/{request_id}` — Theo dõi trạng thái
+
+- **Headers:** `X-Auth-Token: <wazo_user_token>`. **Path:** `request_id` là UUID lấy từ `request.id` ở bước trên. Không cần body.
+- **Ví dụ:** `GET /api/v1/me/site-change-requests/90568446-faf6-41d4-9bff-cd2e821fe921`.
+- **Response `200 OK`:** Trả `{"request": {...}}` với cùng các trường `id`, `from_site`, `from_site_label`, `to_site`, `to_site_label`, `status`, `created_at`, `updated_at` như phần 12.
+
+  | `request.status` | Cách hiển thị |
+  | --- | --- |
+  | `pending` | Đang chờ Admin duyệt |
+  | `rejected` | Admin đã từ chối |
+  | `migration_partial` | Đang hoàn tất cấp tài khoản site đích. Trong bước này, token cũ có thể đã mất hiệu lực. |
+  | `approved` | Đã chuyển site. Đọc bằng token mới sau khi đăng nhập site đích. |
+
+- Khi token site cũ trả `401`, đăng nhập lại. Sau khi được chuyển, đăng nhập site đích rồi dùng token mới với cùng `request_id`, vì tài khoản cũ có thể đã bị thu hồi.
+
+| HTTP | Trường hợp cần xử lý |
+| --- | --- |
+| `400` · `SITE_INVALID` | Site đích không hợp lệ. Nạp lại danh mục từ `GET /api/sites`. |
+| `401` / `403` | Token thiếu, hết hiệu lực hoặc tenant của token ngoài cấu hình. |
+| `404` · `SITE_CHANGE_NOT_FOUND` | ID không tồn tại hoặc không thuộc tài khoản của token. |
+| `404` · `SITE_ASSIGNMENT_NOT_FOUND` | Tài khoản nguồn không còn hoạt động. |
+| `409` · `SITE_ALREADY_ASSIGNED`, `SITE_CHANGE_CONFLICT`, `SITE_CHANGE_BUSY` | Chọn site khác hoặc đọc lại site/trạng thái trước khi thử lại. |
+| `409` · `SITE_CHANGE_EMAIL_REQUIRED` | Tài khoản chưa có email xác thực chính trên tổng đài. |
+| `422` | Body hoặc UUID sai định dạng. |
+
+#### 14) Ghi chú về 2 endpoint Wrapper cũ (`GET /api/wrapper/contexts`, `POST /api/wrapper` — ĐÃ GỠ BỎ)
 - Hai endpoint này **đã được gỡ bỏ hoàn toàn** khỏi [backend/main.py](../backend/main.py) và [backend/wazo.py](../backend/wazo.py) (không còn mở trên Backend; `GET /api/wrapper/contexts` trả `404`, `POST /api/wrapper` trả `403 ORIGIN_INVALID` nếu thiếu `Origin` hoặc `404` khi qua kiểm tra `Origin`).
 - Đội App sử dụng trực tiếp bộ API danh bạ `/api/user`, `/api/department`, `/api/department/user`, `/api/directory/members` thay thế cho các thao tác đọc hồ sơ/bộ phận trước đây.
 
@@ -817,6 +890,13 @@ Ví dụ response `200`. Dùng `id` trả về để gọi `PUT /api/call-groups
 - Trước mỗi lần đổi tài khoản, xóa giá trị `wazo_user_token` đã lưu để request danh bạ sau đó không chạy bằng tài khoản thử trước. [Biến môi trường Postman](https://learning.postman.com/docs/use/send-requests/variables/environment-variables/)
 
 <a id="android-java"></a>
+
+### 3.3. Test luồng chuyển site trên Postman
+
+1. Đăng nhập tài khoản test ở V1 bằng `POST {{backend_base}}/api/v1/login`; lưu trường `token` thành `wazo_user_token`. Gửi `GET {{backend_base}}/api/v1/me/site` với header `X-Auth-Token: {{wazo_user_token}}`, kiểm tra `site.key = v1`.
+2. Gửi `POST {{backend_base}}/api/v1/me/site-change-requests` với cùng header, `Content-Type: application/json` và body `{"to_site":"v3","reason":"Kiểm thử chuyển site"}`. Trong tab **Scripts → Post-response**, lưu ID bằng `pm.environment.set('site_change_request_id', pm.response.json().request.id)`.
+3. Gửi `GET {{backend_base}}/api/v1/me/site-change-requests/{{site_change_request_id}}` với token V1. Kiểm tra `request.status = pending`. Gửi lại POST cùng tuyến để kiểm tra trả cùng ID và `created: false`.
+4. Dùng token của tài khoản test khác với cùng ID để kiểm tra `404 SITE_CHANGE_NOT_FOUND`. Sau đó dùng Admin duyệt yêu cầu trên tenant test, đăng nhập V3 và dùng token V3 mới đọc lại cùng ID. Kết quả mong đợi là `approved` khi tổng đài đã tạo xong tài khoản đích. Duyệt trên Admin sẽ xóa tài khoản và dữ liệu SmartCall ở site nguồn theo luồng chuyển site.
 
 ## Phần 4. Mẫu tích hợp Android Java
 
@@ -1087,6 +1167,26 @@ Trong bảng dưới, `api` là `SmartCallHttp`, `token` là `session.token`, `t
 | `POST /api/call-groups` | `api.json("POST", "/api/call-groups", token, null, groupBody)` | Lấy `result.getString("id")` để sửa hoặc xóa. |
 | `PUT /api/call-groups/{group}` | `api.json("PUT", "/api/call-groups/" + groupId, token, null, updatedGroupBody)` | Trả thông tin nhóm đã lưu, gồm `id`, `name`, `members`. |
 | `DELETE /api/call-groups/{group}` | `api.json("DELETE", "/api/call-groups/" + groupId, token, null, null)` | Khi thành công, `result.getBoolean("deleted")` bằng `true`. |
+
+**Luồng site trên Android.** Dùng helper `SmartCallHttp` trên luồng nền. `token` lấy từ phiên đang đăng nhập, còn `selectedSiteKey` là khóa người dùng chọn từ `GET /api/sites`. Lưu `requestId` cùng tài khoản đang dùng để đọc lại sau khi đăng nhập site đích.
+
+```java
+JSONObject site = api.json("GET", "/api/v1/me/site", token, null, null)
+        .getJSONObject("site");
+String currentSite = site.getString("key");
+
+// Chỉ gửi khi người dùng đã chọn site khác currentSite và xác nhận.
+JSONObject body = new JSONObject()
+        .put("to_site", selectedSiteKey)
+        .put("reason", "Chuyển nơi làm việc");
+JSONObject response = api.json("POST", "/api/v1/me/site-change-requests", token, null, body);
+String requestId = response.getJSONObject("request").getString("id");
+
+// Dùng token mới nếu người dùng đã đăng nhập lại tại site đích.
+JSONObject tracked = api.json(
+        "GET", "/api/v1/me/site-change-requests/" + requestId, token, null, null);
+String status = tracked.getJSONObject("request").getString("status");
+```
 
 **Body tài khoản**. Đặt `email`, `clientId` theo [bảng nguồn biến](#nguon-bien-app).
 
