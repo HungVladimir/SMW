@@ -1,3 +1,4 @@
+import { localizedError } from '@/i18n/index.js'
 import { assertSessionContext, isSessionContextCurrent, StaleSessionError } from './sessionScope.js'
 
 const gates = new WeakMap()
@@ -27,12 +28,10 @@ class SdkAuthenticationGate {
   assertCanAuthenticate() {
     // Giữ ranh giới SDK: không cho tác vụ xác thực mới chạy khi request/cleanup trước chưa kết
     // thúc an toàn.
-    if (this.cleanupFailed)
-      throw new Error('Chưa dọn được phiên SDK cũ. Vui lòng tải lại trang để đăng nhập an toàn.')
+    if (this.cleanupFailed) throw localizedError('logic.auth.sdkCleanupFailed')
     // Giữ ranh giới SDK: không cho tác vụ xác thực mới chạy khi request/cleanup trước chưa kết
     // thúc an toàn.
-    if (this.isAuthenticationPending)
-      throw new Error('Tác vụ xác thực trước chưa kết thúc. Vui lòng chờ hoặc tải lại trang.')
+    if (this.isAuthenticationPending) throw localizedError('logic.auth.sdkAuthenticationPending')
   }
 
   /** Timeout chỉ giải phóng form; khóa SDK được giữ đến khi request và cleanup thật sự kết thúc. */
@@ -46,10 +45,7 @@ class SdkAuthenticationGate {
         if (canceled) throw new StaleSessionError()
         // Giữ ranh giới SDK: không cho tác vụ xác thực mới chạy khi request/cleanup trước chưa kết
         // thúc an toàn.
-        if (this.cleanupFailed)
-          throw new Error(
-            'Chưa dọn được phiên SDK cũ. Vui lòng tải lại trang để đăng nhập an toàn.',
-          )
+        if (this.cleanupFailed) throw localizedError('logic.auth.sdkCleanupFailed')
         assertSessionContext(context)
         let session
         try {
@@ -80,11 +76,7 @@ class SdkAuthenticationGate {
       new Promise((_, reject) => {
         timer = setTimeout(() => {
           canceled = true
-          reject(
-            new Error(
-              'Đăng nhập quá thời gian chờ. Tác vụ SDK đang được thu hồi; vui lòng chờ hoặc tải lại trang.',
-            ),
-          )
+          reject(localizedError('logic.auth.sdkAuthenticationTimedOut'))
         }, timeoutMs)
       }),
     ]).finally(() => clearTimeout(timer))

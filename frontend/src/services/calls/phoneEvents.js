@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 import { callState } from '../../state/callState.js'
 import { userSessionState } from '../../state/sessionState.js'
 import { captureSessionContext, isSessionContextCurrent } from '../auth/sessionScope.js'
@@ -40,10 +41,12 @@ function rejectBusyIncomingCall(callService, callSession, extension) {
   }
 
   const contact = callService.contactService.findContactByExtension(extension)
-  const name = contact?.name || (extension ? `Máy lẻ ${extension}` : 'Đồng nghiệp')
-  const dept = contact?.dept || 'Nội bộ công ty'
+  const name =
+    contact?.name ||
+    (extension ? t('logic.common.extension', { extension }) : t('logic.common.colleague'))
+  const dept = contact?.dept || ''
   callService.historyService.addRecord({
-    name,
+    name: contact?.name,
     extension,
     peerUuid: contact?.uuid || '',
     dept,
@@ -54,7 +57,7 @@ function rejectBusyIncomingCall(callService, callSession, extension) {
   })
   window.dispatchEvent(
     new CustomEvent('app-toast', {
-      detail: { message: `📞 Cuộc gọi nhỡ từ ${name} (Máy bận)`, type: 'warning' },
+      detail: { message: t('logic.calls.missedWhenBusy', { name }), type: 'warning' },
     }),
   )
 }
@@ -159,9 +162,8 @@ function createCallIncomingHandler(callService) {
       callSession?.displayName ||
       callSession?.realDisplayName ||
       callSession?.name ||
-      contact?.name ||
-      (ext ? `Máy lẻ ${ext}` : 'Đồng nghiệp')
-    const dept = callSession?.dept || contact?.dept || 'Nội bộ công ty'
+      (contact?.nameIsFallback ? '' : contact?.name || '')
+    const dept = callSession?.dept || contact?.dept || ''
     const sipHost = (callService.authService.host || '107.126.11.126:9443')
       .replace(/^https?:\/\//, '')
       .split(':')[0]
@@ -200,7 +202,7 @@ function createCallIncomingHandler(callService) {
             sipId !== callService.getSipSessionId(current.session || current.rawSession)
           )
             return
-          current.name = found.name
+          if (!found.nameIsFallback) current.name = found.name
           current.dept = found.dept || current.dept
           current.peerUuid = found.uuid || ''
           current.peerEmail = found.email || ''
@@ -266,7 +268,7 @@ function createCallAcceptedHandler(callService) {
         number: ext,
         peerUuid: contact?.uuid || '',
         peerEmail: contact?.email || '',
-        name: contact?.name || (ext ? `Máy lẻ ${ext}` : 'Đồng nghiệp'),
+        name: contact?.nameIsFallback ? '' : contact?.name || '',
         dept: contact?.dept || '',
         direction: 'inbound',
         status: 'connected',

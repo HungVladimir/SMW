@@ -8,7 +8,7 @@
       <span
         v-if="siteBadgeLabel"
         class="site-badge"
-        :title="`Site tổng đài đang kết nối: ${siteBadgeLabel}`"
+        :title="t('headerUi.siteConnected', { site: siteBadgeLabel })"
       >
         {{ siteBadgeLabel }}
       </span>
@@ -16,12 +16,16 @@
         class="sip-status-badge"
         :class="{ online: isSipOnline, offline: !isSipOnline }"
         :title="
-          isSipOnline ? `Tổng đài: Trực tuyến (máy lẻ: ${userExtension})` : 'Tổng đài: Ngoại tuyến'
+          isSipOnline
+            ? t('headerUi.pbxOnline', { extension: userExtension })
+            : t('headerUi.pbxOffline')
         "
       >
         <span class="sip-dot"></span>
         <span class="sip-status-text">{{
-          isSipOnline ? `Trực tuyến (máy lẻ: ${userExtension})` : 'Ngoại tuyến'
+          isSipOnline
+            ? t('headerUi.sipOnline', { extension: userExtension })
+            : t('presenceUi.offline')
         }}</span>
       </div>
     </div>
@@ -31,12 +35,14 @@
       <select
         v-model="presenceState"
         class="status-select"
-        aria-label="Trạng thái hiện diện trực tuyến"
+        :aria-label="t('headerUi.presence')"
         @change="updatePresence"
       >
-        <option value="available">{{ iconGlyphs['status-available'] }} Online (Sẵn sàng)</option>
-        <option value="away">{{ iconGlyphs['status-away'] }} Vắng mặt (Away)</option>
-        <option value="dnd">{{ iconGlyphs['status-busy'] }} Đang bận (DND)</option>
+        <option value="available">
+          {{ iconGlyphs['status-available'] }} {{ t('headerUi.available') }}
+        </option>
+        <option value="away">{{ iconGlyphs['status-away'] }} {{ t('headerUi.away') }}</option>
+        <option value="dnd">{{ iconGlyphs['status-busy'] }} {{ t('headerUi.dnd') }}</option>
       </select>
 
       <div class="user-profile">
@@ -46,27 +52,36 @@
         </div>
       </div>
 
+      <LanguageSelector class="header-language-selector" compact />
+
       <!-- Nút Cài đặt hệ thống -->
-      <button class="btn-settings-header" title="Cài đặt hệ thống" @click="$emit('open-settings')">
-        <UiIcon name="settings" /> <span class="header-btn-text">SETTINGS</span>
+      <button
+        class="btn-settings-header"
+        :title="t('settingsUi.title')"
+        @click="$emit('open-settings')"
+      >
+        <UiIcon name="settings" /> <span class="header-btn-text">{{ t('settingsUi.title') }}</span>
       </button>
 
       <!-- Nút Đăng xuất thu hồi phiên và quay lại chọn site -->
       <button
         type="button"
         class="btn-logout-header"
-        title="Đăng xuất và quay về chọn site"
+        :title="t('headerUi.logoutTitle')"
         :disabled="loggingOut"
         @click="$emit('logout')"
       >
         <UiIcon name="logout-outline" class="header-btn-icon" />
-        <span class="header-btn-text">{{ loggingOut ? 'Đang thoát…' : 'Đăng xuất' }}</span>
+        <span class="header-btn-text">{{
+          loggingOut ? t('headerUi.signingOut') : t('common.signOut')
+        }}</span>
       </button>
     </div>
   </header>
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { ref, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -74,6 +89,7 @@ import { authService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
 import { userSessionState } from '@/state/sessionState.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import LanguageSelector from '@/components/common/LanguageSelector.vue'
 
 const router = useRouter()
 defineProps({
@@ -92,7 +108,7 @@ function resolveUserName() {
     userSessionState.displayName ||
     authService.getCurrentDisplayName?.() ||
     localStorage.getItem('smartcall_username') ||
-    'Quản trị viên'
+    t('headerUi.administrator')
   )
 }
 
@@ -181,7 +197,7 @@ const updatePresence = async () => {
       new CustomEvent('app-toast', {
         detail: {
           type: 'success',
-          message: `Đã cập nhật trạng thái: ${requestedPresence.toUpperCase()}`,
+          message: t('headerUi.presenceUpdated', { status: t(`headerUi.${requestedPresence}`) }),
         },
       }),
     )
@@ -192,7 +208,7 @@ const updatePresence = async () => {
     new CustomEvent('app-toast', {
       detail: {
         type: 'error',
-        message: 'Không thể cập nhật trạng thái hiện diện. Vui lòng thử lại.',
+        message: t('headerUi.presenceUpdateFailed'),
       },
     }),
   )
@@ -408,6 +424,18 @@ const updatePresence = async () => {
     padding: 0 10px;
   }
 
+  .header-left {
+    min-width: 0;
+    gap: 8px;
+  }
+
+  .site-badge {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .header-left .sip-status-badge .sip-status-text {
     display: none;
   }
@@ -434,6 +462,45 @@ const updatePresence = async () => {
   .btn-logout-header {
     padding: 5px 8px;
     font-size: 0.9rem;
+  }
+}
+
+@media (max-width: 500px) {
+  .app-header {
+    padding-inline: 6px;
+  }
+
+  .brand-logo span {
+    display: none;
+  }
+
+  .header-left,
+  .header-right {
+    gap: 4px;
+  }
+
+  .sip-status-badge {
+    padding-inline: 4px;
+  }
+
+  .avatar-sm {
+    width: 26px;
+    height: 26px;
+  }
+
+  .status-select {
+    max-width: 62px;
+  }
+
+  .header-language-selector {
+    max-width: 78px;
+    min-height: 30px;
+    padding-inline: 4px;
+  }
+
+  .btn-settings-header,
+  .btn-logout-header {
+    padding-inline: 5px;
   }
 }
 </style>

@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 // Theo dõi chủ sở hữu tác vụ; độc lập với SDK và các dịch vụ nghiệp vụ.
 let epoch = 0
 const pending = new Set()
@@ -5,7 +6,8 @@ const pending = new Set()
 export class StaleSessionError extends Error {
   /** Tạo loại lỗi riêng cho tác vụ thuộc phiên cũ để caller nhận biết việc hủy do đổi phiên. */
   constructor() {
-    super('Phiên làm việc đã thay đổi. Vui lòng thử lại.')
+    super(t('logic.auth.sessionChanged'))
+    this.messageKey = 'logic.auth.sessionChanged'
     this.name = 'StaleSessionError'
   }
 }

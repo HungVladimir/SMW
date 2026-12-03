@@ -3,10 +3,10 @@
     <div class="modal-card modal-card-lg">
       <div class="modal-head">
         <div class="head-title">
-          <span><UiIcon name="settings" /> CÀI ĐẶT HỆ THỐNG (SETTINGS)</span>
+          <span><UiIcon name="settings" /> {{ t('settingsUi.modalTitle') }}</span>
           <small>• SmartCall Web v2.0</small>
         </div>
-        <button class="btn-close" aria-label="Đóng cài đặt" @click="$emit('close')">
+        <button class="btn-close" :aria-label="t('settingsUi.closeDialog')" @click="$emit('close')">
           <UiIcon name="close-heavy" />
         </button>
       </div>
@@ -15,22 +15,28 @@
       <div class="st-panel">
         <div class="st-panel-title">
           <UiIcon name="microphone-text" />
-          <span>Âm thanh &amp; WebRTC</span>
+          <span>{{ t('settingsUi.audio') }}</span>
         </div>
 
         <div class="st-field-group">
-          <label class="st-label">Microphone thu âm (Audio Input - Thiết bị thật):</label>
+          <label class="st-label">{{ t('settingsUi.microphoneInput') }}</label>
           <select v-model="selectedMic" class="st-select" @change="restartMicMeter">
             <option v-for="mic in availableMics" :key="mic.deviceId" :value="mic.deviceId">
-              {{ mic.label }}
+              {{
+                mic.label ||
+                t('settingsUi.microphoneFallback', {
+                  number: mic.number,
+                  device: mic.deviceId.slice(0, 8),
+                })
+              }}
             </option>
             <option v-if="availableMics.length === 0" value="default">
-              Microphone Mặc định của hệ thống
+              {{ t('settingsUi.defaultMicrophone') }}
             </option>
           </select>
 
           <div class="mic-meter-box">
-            <span class="meter-text">Tín hiệu Micro (VU Meter thật):</span>
+            <span class="meter-text">{{ t('settingsUi.microphoneMeter') }}</span>
             <div class="mic-meter-bar">
               <div class="mic-meter-fill" :style="{ width: `${micLevel}%` }"></div>
             </div>
@@ -42,27 +48,33 @@
         </div>
 
         <div class="st-field-group">
-          <label class="st-label">Loa / Tai nghe phát tiếng (Audio Output - Thiết bị thật):</label>
+          <label class="st-label">{{ t('settingsUi.speakerOutput') }}</label>
           <div class="output-row">
             <select v-model="selectedSpeaker" class="st-select">
               <option v-for="spk in availableSpeakers" :key="spk.deviceId" :value="spk.deviceId">
-                {{ spk.label }}
+                {{
+                  spk.label ||
+                  t('settingsUi.speakerFallback', {
+                    number: spk.number,
+                    device: spk.deviceId.slice(0, 8),
+                  })
+                }}
               </option>
               <option v-if="availableSpeakers.length === 0" value="default">
-                Loa / Tai nghe Mặc định của hệ thống
+                {{ t('settingsUi.defaultSpeaker') }}
               </option>
             </select>
             <button class="btn-test-sound" @click="testSound">
-              <UiIcon name="speaker" /> Thử loa
+              <UiIcon name="speaker" /> {{ t('settingsUi.testSpeaker') }}
             </button>
           </div>
         </div>
       </div>
 
       <div class="modal-foot">
-        <button class="btn-secondary" @click="$emit('close')">Đóng</button>
+        <button class="btn-secondary" @click="$emit('close')">{{ t('common.close') }}</button>
         <button class="btn-primary" :disabled="saving" @click="handleSave">
-          {{ saving ? 'Đang lưu...' : 'Lưu cài đặt' }}
+          {{ saving ? t('settingsUi.saving') : t('settingsUi.save') }}
         </button>
       </div>
     </div>
@@ -70,6 +82,7 @@
 </template>
 
 <script setup>
+import { t, translateError } from '@/i18n/index.js'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { useMicrophoneMeter } from '../../composables/useMicrophoneMeter.js'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
@@ -116,11 +129,12 @@ function isAudioInputDevice(device) {
   return device.kind === 'audioinput'
 }
 
-/** Chuẩn hóa thiết bị micro đầu vào thành cặp deviceId/label để hiển thị trong dropdown. */
+/** Chuẩn hóa thiết bị micro đầu vào thành mục có ID, tên và số thứ tự để hiển thị trong dropdown. */
 function mapMicrophoneDevice(device, index) {
   return {
     deviceId: device.deviceId,
-    label: device.label || `Microphone ${index + 1} (${device.deviceId.slice(0, 8)}...)`,
+    label: device.label,
+    number: index + 1,
   }
 }
 
@@ -129,11 +143,12 @@ function isAudioOutputDevice(device) {
   return device.kind === 'audiooutput'
 }
 
-/** Chuẩn hóa thiết bị đầu ra thành cặp deviceId/label để hiển thị trong dropdown. */
+/** Chuẩn hóa thiết bị đầu ra thành mục có ID, tên và số thứ tự để hiển thị trong dropdown. */
 function mapSpeakerDevice(device, index) {
   return {
     deviceId: device.deviceId,
-    label: device.label || `Loa / Tai nghe ${index + 1} (${device.deviceId.slice(0, 8)}...)`,
+    label: device.label,
+    number: index + 1,
   }
 }
 
@@ -229,7 +244,7 @@ const testSound = () => {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: `${iconGlyphs['speaker']} Đang phát âm thanh kiểm tra loa (3 nốt nhạc)!`,
+          message: `${iconGlyphs['speaker']} ${t('settingsUi.playingTone')}`,
           type: 'info',
         },
       }),
@@ -256,13 +271,15 @@ const handleSave = async () => {
     emit('close')
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { type: 'success', message: 'Đã lưu các cài đặt đã thay đổi.' },
+        detail: { type: 'success', message: t('settingsUi.saved') },
       }),
     )
   } catch (error) {
     if (isSessionContextCurrent(context))
       window.dispatchEvent(
-        new CustomEvent('app-toast', { detail: { type: 'error', message: error.message } }),
+        new CustomEvent('app-toast', {
+          detail: { type: 'error', message: translateError(error, 'settingsUi.saveFailed') },
+        }),
       )
   } finally {
     saving.value = false

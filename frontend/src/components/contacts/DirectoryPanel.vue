@@ -4,7 +4,7 @@
       <div
         v-if="!picker"
         class="directory-tabs"
-        aria-label="Danh mục danh bạ"
+        :aria-label="t('directoryUi.sections')"
         :style="{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }"
       >
         <button
@@ -15,7 +15,7 @@
           @click="activeTab = tab.id"
         >
           <UiIcon :name="tab.icon" class="directory-tab-icon" />
-          <span>{{ tab.label }}</span>
+          <span>{{ t(tab.labelKey) }}</span>
         </button>
       </div>
       <div
@@ -42,8 +42,8 @@
             v-if="activeTab !== 'department'"
             type="button"
             class="directory-refresh"
-            aria-label="Làm mới danh bạ"
-            title="Làm mới danh bạ"
+            :aria-label="t('directoryUi.refresh')"
+            :title="t('directoryUi.refresh')"
             :disabled="results.loading.value"
             @click="refresh"
           >
@@ -51,20 +51,22 @@
           </button>
         </div>
         <div v-if="activeTab === 'favorites'" class="directory-controls directory-filters">
-          <span class="directory-filter-label">Trạng thái</span>
+          <span class="directory-filter-label">{{ t('directoryUi.status') }}</span>
           <details
             ref="presenceFilter"
             class="directory-presence-filter"
             @keydown.esc.stop="closePresenceOptions"
             @focusout="closePresenceOptionsOnBlur"
           >
-            <summary :aria-label="'Trạng thái: ' + selectedPresence.label">
+            <summary
+              :aria-label="t('directoryUi.statusFilter', { status: t(selectedPresence.labelKey) })"
+            >
               <span
                 class="directory-presence-dot"
                 :class="selectedPresence.color"
                 aria-hidden="true"
               />
-              <span>{{ selectedPresence.label }}</span>
+              <span>{{ t(selectedPresence.labelKey) }}</span>
             </summary>
             <div class="directory-presence-options">
               <button
@@ -75,56 +77,62 @@
                 @click="selectPresence(option.value, $event)"
               >
                 <span class="directory-presence-dot" :class="option.color" aria-hidden="true" />
-                {{ option.label }}
+                {{ t(option.labelKey) }}
               </button>
             </div>
           </details>
         </div>
         <div v-if="showRecent && recentContacts.length" class="directory-controls">
           <button type="button" class="directory-link" @click="emit('clear-recent')">
-            Xóa gần đây
+            {{ t('directoryUi.clearRecent') }}
           </button>
         </div>
         <div v-if="activeTab === 'department'" class="directory-controls directory-filters">
           <label class="directory-department-picker">
-            Bộ phận
+            {{ t('directoryUi.department') }}
             <select v-model="department" :disabled="loadingDepartments">
               <option value="">
                 {{
-                  departments.length || hasUnassigned ? 'Chọn bộ phận' : 'Chưa có dữ liệu bộ phận'
+                  departments.length || hasUnassigned
+                    ? t('directoryUi.selectDepartment')
+                    : t('directoryUi.noDepartments')
                 }}
               </option>
               <option v-for="label in departments" :key="label" :value="label">{{ label }}</option>
-              <option v-if="hasUnassigned" value="__unassigned__">Chưa có bộ phận</option>
+              <option v-if="hasUnassigned" value="__unassigned__">
+                {{ t('directoryUi.unassigned') }}
+              </option>
             </select>
           </label>
           <button
             type="button"
             class="directory-refresh"
-            aria-label="Làm mới bộ phận"
-            title="Làm mới bộ phận"
+            :aria-label="t('directoryUi.refreshDepartments')"
+            :title="t('directoryUi.refreshDepartments')"
             :disabled="loadingDepartments || results.loading.value"
             @click="refresh"
           >
             <UiIcon name="refresh-arrow" />
           </button>
-          <p v-if="departmentError" role="alert">{{ departmentError }}</p>
+          <p v-if="departmentError" role="alert">
+            {{ translateError(departmentError, 'directoryUi.departmentLoadFailed') }}
+          </p>
           <p v-else-if="departmentNotice" role="status">{{ departmentNotice }}</p>
         </div>
         <div class="directory-results" :aria-busy="results.loading.value">
           <p v-if="results.notice.value && activeTab !== 'department'" role="status">
             {{ results.notice.value }}
           </p>
-          <p v-if="showRecent" class="directory-caption">Liên hệ gần đây</p>
+          <p v-if="showRecent" class="directory-caption">{{ t('directoryUi.recent') }}</p>
           <p v-if="queryHint" class="panel-state-message">{{ queryHint }}</p>
           <p v-else-if="picker && !term.trim()" class="panel-state-message">
-            Tìm đồng nghiệp để thêm vào nhóm.
+            {{ t('directoryUi.findGroupMembers') }}
           </p>
           <p
             v-else-if="results.loading.value && !visibleContacts.length"
             class="panel-state-message"
           >
-            Đang tải danh bạ…
+            {{ t('directoryUi.loading') }}
           </p>
           <p
             v-else-if="!visibleContacts.length && !results.error.value"
@@ -151,7 +159,7 @@
           </div>
           <div v-if="results.error.value" class="panel-state-message" role="alert">
             {{ results.error.value }}
-            <button type="button" @click="results.refresh">Thử lại</button>
+            <button type="button" @click="results.refresh">{{ t('common.retry') }}</button>
           </div>
         </div>
       </template>
@@ -160,7 +168,8 @@
 </template>
 
 <script setup>
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { t, translateError } from '@/i18n/index.js'
+import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue'
 import ContactCard from './ContactCard.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
@@ -192,15 +201,15 @@ const emit = defineEmits([
   'toggle-member',
 ])
 const directoryTabs = [
-  { id: 'all', label: 'Tất cả', icon: 'people' },
-  { id: 'favorites', label: 'Yêu thích', icon: 'star' },
-  { id: 'department', label: 'Bộ phận', icon: 'office' },
-  { id: 'group', label: 'Gọi nhóm', icon: 'users' },
+  { id: 'all', labelKey: 'common.all', icon: 'people' },
+  { id: 'favorites', labelKey: 'directoryUi.favorites', icon: 'star' },
+  { id: 'department', labelKey: 'directoryUi.department', icon: 'office' },
+  { id: 'group', labelKey: 'navigationUi.groups', icon: 'users' },
 ]
 const presenceOptions = [
-  { value: '', label: 'Tất cả yêu thích', color: 'is-all' },
-  { value: 'online', label: 'Trực tuyến', color: 'is-online' },
-  { value: 'offline', label: 'Ngoại tuyến', color: 'is-offline' },
+  { value: '', labelKey: 'directoryUi.allFavorites', color: 'is-all' },
+  { value: 'online', labelKey: 'presenceUi.online', color: 'is-online' },
+  { value: 'offline', labelKey: 'presenceUi.offline', color: 'is-offline' },
 ]
 const activeTab = ref('all')
 const groupTabVisited = ref(false)
@@ -214,8 +223,10 @@ const selectedPresence = computed(function getSelectedPresence() {
 })
 const departments = ref([])
 const hasUnassigned = ref(false)
-const departmentError = ref('')
-const departmentNotice = ref('')
+const departmentError = ref(null)
+const departmentResponse = shallowRef(null)
+/** Đọc cảnh báo từ phản hồi bộ phận để nhãn cập nhật khi người dùng đổi ngôn ngữ. */
+const departmentNotice = computed(() => departmentResponse.value?.notice || '')
 const loadingDepartments = ref(false)
 let departmentRequest
 
@@ -287,9 +298,9 @@ const queryHint = computed(function getQueryHint() {
 
 /** Hiện các kiểu dữ liệu người dùng có thể nhập trong cùng một ô. */
 const searchPlaceholder = computed(function getSearchPlaceholder() {
-  if (activeTab.value === 'favorites') return 'Tìm trong Yêu thích'
-  if (activeTab.value === 'department') return 'Tìm trong bộ phận đã chọn'
-  return 'Tìm tên, máy lẻ, email, mã nhân viên hoặc bộ phận'
+  if (activeTab.value === 'favorites') return t('directoryUi.searchFavorites')
+  if (activeTab.value === 'department') return t('directoryUi.searchDepartment')
+  return t('directoryUi.searchAll')
 })
 
 /** Tạo truy vấn mới từ đầu khi đổi từ khóa. Tab bộ phận trống từ khóa vẫn xem cả bộ phận. */
@@ -352,12 +363,12 @@ const visibleContacts = computed(function getVisibleContacts() {
 
 /** Phân biệt hết kết quả với lúc người dùng chưa chọn bộ phận hoặc chưa nhập từ khóa tra cứu. */
 const emptyMessage = computed(function getEmptyMessage() {
-  if (showRecent.value) return 'Chưa có liên hệ gần đây.'
+  if (showRecent.value) return t('directoryUi.noRecent')
   if (props.adminMode && activeTab.value === 'all' && !term.value.trim()) {
-    return 'Nhập tên, máy lẻ, email, mã nhân viên hoặc bộ phận để tra cứu.'
+    return t('directoryUi.adminSearchHint')
   }
-  if (activeTab.value === 'department' && !department.value) return 'Chọn bộ phận để xem danh sách.'
-  return 'Chưa có kết quả phù hợp.'
+  if (activeTab.value === 'department' && !department.value) return t('directoryUi.departmentHint')
+  return t('directoryUi.noResults')
 })
 
 /** Ghi nhớ tab Gọi nhóm đã từng mở để giữ nguyên nội dung nhúng khi chuyển qua lại các tab. */
@@ -372,14 +383,14 @@ async function reloadDepartments(force = false) {
   if (!props.active || activeTab.value !== 'department' || !props.loadDepartments) return
   const request = new AbortController()
   departmentRequest = request
-  departmentError.value = ''
+  departmentError.value = null
   loadingDepartments.value = !departments.value.length || force === true
   try {
     const data = await props.loadDepartments(request.signal, force === true)
     if (request.signal.aborted) return
     departments.value = data.items
     hasUnassigned.value = data.has_unassigned === true
-    departmentNotice.value = data.notice || ''
+    departmentResponse.value = data
     if (
       department.value &&
       !(department.value === '__unassigned__'
@@ -394,9 +405,9 @@ async function reloadDepartments(force = false) {
       departments.value = []
       hasUnassigned.value = false
       department.value = ''
-      departmentNotice.value = ''
+      departmentResponse.value = null
     }
-    departmentError.value = error.message
+    departmentError.value = error
   } finally {
     if (departmentRequest === request) loadingDepartments.value = false
   }

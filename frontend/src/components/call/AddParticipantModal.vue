@@ -4,9 +4,13 @@
       <div class="add-participant-header">
         <div class="add-participant-title">
           <UiIcon name="user-plus" stroke="#2563eb" width="20" height="20" />
-          <span>Thêm người vào cuộc gọi</span>
+          <span>{{ t('inviteUi.title') }}</span>
         </div>
-        <button class="btn-close-modal" @click="closeAddParticipantModal" title="Đóng">
+        <button
+          class="btn-close-modal"
+          @click="closeAddParticipantModal"
+          :title="t('common.close')"
+        >
           <UiIcon name="close-text" />
         </button>
       </div>
@@ -15,19 +19,23 @@
         <input
           v-model="addParticipantSearch"
           type="text"
-          placeholder="Tìm theo tên, số máy lẻ..."
+          :placeholder="t('inviteUi.search')"
           class="add-search-input"
         />
       </div>
 
-      <div v-if="selectedContacts.size" class="add-participant-search" aria-label="Người đã chọn">
+      <div
+        v-if="selectedContacts.size"
+        class="add-participant-search"
+        :aria-label="t('inviteUi.selectedPeople')"
+      >
         <button
           v-for="[identity, contact] in selectedContacts"
           :key="identity"
           type="button"
           @click="toggleContact(contact)"
         >
-          {{ contact.name }} <UiIcon name="remove" />
+          {{ directoryContactName(contact) }} <UiIcon name="remove" />
         </button>
       </div>
       <div class="add-participant-list">
@@ -36,20 +44,20 @@
           v-if="results.loading.value && !availableAddParticipants.length"
           class="add-participant-empty"
         >
-          <p>Đang tìm đồng nghiệp…</p>
+          <p>{{ t('inviteUi.loading') }}</p>
         </div>
         <div v-else-if="results.error.value" class="add-participant-empty" role="alert">
           <p>{{ results.error.value }}</p>
-          <button type="button" @click="results.refresh">Thử lại</button>
+          <button type="button" @click="results.refresh">{{ t('common.retry') }}</button>
         </div>
         <div v-else-if="searchHint" class="add-participant-empty">
           <p>{{ searchHint }}</p>
         </div>
         <div v-else-if="!addParticipantSearch.trim()" class="add-participant-empty">
-          <p>Nhập tên hoặc máy lẻ để tìm người cần mời.</p>
+          <p>{{ t('inviteUi.searchHint') }}</p>
         </div>
         <div v-else-if="availableAddParticipants.length === 0" class="add-participant-empty">
-          <p>Không có đồng nghiệp trực tuyến nào khả dụng để mời.</p>
+          <p>{{ t('inviteUi.empty') }}</p>
         </div>
         <div
           v-for="c in availableAddParticipants"
@@ -66,11 +74,16 @@
               @click.stop="toggleContact(c)"
             />
           </div>
-          <UserAvatar class="add-item-avatar" :name="c.name" :email="c.email" size="org" />
+          <UserAvatar
+            class="add-item-avatar"
+            :name="directoryContactName(c)"
+            :email="c.email"
+            size="org"
+          />
           <div class="add-item-info">
-            <div class="add-item-name">{{ c.name }}</div>
+            <div class="add-item-name">{{ directoryContactName(c) }}</div>
             <div class="add-item-sub">
-              <span class="add-item-ext">Máy lẻ {{ c.number }}</span>
+              <span class="add-item-ext">{{ t('callUi.extension', { extension: c.number }) }}</span>
               <span v-if="c.dept" class="add-item-dept">• {{ c.dept }}</span>
             </div>
           </div>
@@ -79,13 +92,15 @@
       </div>
 
       <div class="add-participant-footer">
-        <button class="btn-add-cancel" @click="closeAddParticipantModal">Hủy</button>
+        <button class="btn-add-cancel" @click="closeAddParticipantModal">
+          {{ t('common.cancel') }}
+        </button>
         <button
           class="btn-add-confirm"
           :disabled="selectedContacts.size === 0 || submitting"
           @click="confirmAddParticipants"
         >
-          Mời vào cuộc gọi ({{ selectedContacts.size }})
+          {{ t('inviteUi.confirm', { count: selectedContacts.size }) }}
         </button>
       </div>
     </div>
@@ -93,11 +108,13 @@
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { ref, computed, watch } from 'vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { DEFAULT_DIRECTORY_EXTENSION_DIGITS, directorySearchHint } from '@/utils/directorySearch.js'
+import { directoryContactName } from '@/utils/contactMapper.js'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 
 /** Chỉ giữ lựa chọn tạm khi modal mở; gửi danh sách liên hệ đã chọn cho view xử lý. */

@@ -6,7 +6,7 @@
         <div class="card-header">
           <div class="incoming-badge">
             <UiIcon name="phone-outline" class="incoming-badge-icon" />
-            <span>CUỘC GỌI ĐẾN</span>
+            <span>{{ t('incomingUi.title') }}</span>
           </div>
         </div>
 
@@ -29,7 +29,7 @@
         <div class="caller-profile">
           <h1 class="caller-name">{{ callerName }}</h1>
           <div class="caller-info-pill">
-            <span class="pill-ext">Máy lẻ {{ callerExt }}</span>
+            <span class="pill-ext">{{ t('callUi.extension', { extension: callerExt }) }}</span>
             <span v-if="callerDept" class="pill-divider">•</span>
             <span v-if="callerDept" class="pill-dept">{{ callerDept }}</span>
           </div>
@@ -40,19 +40,27 @@
         <div class="action-footer">
           <!-- Nút Từ chối -->
           <div class="action-btn-item">
-            <button class="btn-circle btn-reject" title="Từ chối cuộc gọi" @click="handleReject">
+            <button
+              class="btn-circle btn-reject"
+              :title="t('incomingUi.rejectTitle')"
+              @click="handleReject"
+            >
               <UiIcon name="reject" class="action-svg" />
             </button>
-            <span class="action-text text-reject">Từ chối</span>
+            <span class="action-text text-reject">{{ t('incomingUi.reject') }}</span>
           </div>
 
           <!-- Nút Nghe máy -->
           <div class="action-btn-item">
-            <button class="btn-circle btn-accept" title="Nghe máy" @click="handleAccept">
+            <button
+              class="btn-circle btn-accept"
+              :title="t('incomingUi.answer')"
+              @click="handleAccept"
+            >
               <div class="btn-pulse-wave"></div>
               <UiIcon name="phone-outline" class="action-svg" />
             </button>
-            <span class="action-text text-accept">Nghe máy</span>
+            <span class="action-text text-accept">{{ t('incomingUi.answer') }}</span>
           </div>
         </div>
       </div>
@@ -61,6 +69,7 @@
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, watch, onUnmounted } from 'vue'
@@ -87,7 +96,7 @@ function resolveCallerName() {
   return (
     props.callData?.name ||
     props.callData?.remote_name ||
-    (ext ? `Máy lẻ ${ext}` : 'Chưa xác định người gọi')
+    (ext ? t('callUi.extension', { extension: ext }) : t('incomingUi.unknownCaller'))
   )
 }
 
@@ -112,7 +121,7 @@ function resolveCallerSip() {
 const callerSip = computed(resolveCallerSip)
 
 /** Đọc phòng ban của người gọi, dùng nhãn chung khi SDK/danh bạ chưa cung cấp. */
-const callerDept = computed(() => props.callData?.dept || 'Nội bộ công ty')
+const callerDept = computed(() => props.callData?.dept || t('incomingUi.internal'))
 
 /** Email người gọi đến dùng để lấy ảnh đại diện nếu có trong danh bạ. */
 const callerEmail = computed(() => props.callData?.peerEmail || props.callData?.email || '')

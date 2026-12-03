@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 import { ref, computed, onScopeDispose } from 'vue'
 import { logger } from '../services/common/loggerService.js'
 
@@ -16,9 +17,9 @@ export function useMicrophoneMeter({ isActive, getMicrophoneId }) {
   /** Đổi trạng thái microphone/VAD thành nhãn dễ hiểu cho phần thử mic. */
   const micStatusText = computed(function getMicStatusText() {
     if (isVoiceActive.value) {
-      return 'Đang nhận tín hiệu giọng nói'
+      return t('logic.audio.voiceDetected')
     }
-    return 'Sẵn sàng (Hãy nói vào mic để thử)'
+    return t('logic.audio.testReady')
   })
 
   let audioContext = null

@@ -10,6 +10,7 @@
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import { computed } from 'vue'
 
 const props = defineProps({ status: String })
@@ -20,8 +21,8 @@ const isOnline = computed(() => onlineStates.has(props.status))
 
 /** Mô tả chấm bằng chữ cho trình đọc màn hình khi đã xác nhận kết nối. */
 const label = computed(() => {
-  if (isOnline.value) return 'Trực tuyến'
-  if (props.status === 'offline' || props.status === 'unavailable') return 'Ngoại tuyến'
+  if (isOnline.value) return t('presenceUi.online')
+  if (props.status === 'offline' || props.status === 'unavailable') return t('presenceUi.offline')
   return undefined
 })
 </script>

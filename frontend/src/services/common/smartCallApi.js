@@ -1,3 +1,4 @@
+import { localizedError, translateError } from '@/i18n/index.js'
 import { createSessionFetch } from '../auth/sessionScope.js'
 
 /** Gọi backend cùng origin bằng token Wazo hiện tại, giữ guard phiên cả khi đọc body. */
@@ -17,20 +18,23 @@ export async function requestSmartCall(path, token, { method = 'GET', body, sign
     // Proxy có thể trả body rỗng hoặc HTML. Giữ lại mã HTTP và để lỗi hủy/đổi phiên đi tiếp.
     if (!(error instanceof SyntaxError)) throw error
     throw Object.assign(
-      new Error(
-        `Phản hồi từ backend SmartCall không đọc được (HTTP ${response.status}). Kiểm tra FastAPI và cấu hình proxy.`,
+      localizedError(
+        'logic.common.backendResponseInvalid',
+        { status: response.status },
+        { cause: error },
       ),
       { status: response.status },
     )
   }
   if (!response.ok) {
     const detail = data?.detail
-    throw Object.assign(
-      new Error(
-        typeof detail === 'string' ? detail : detail?.message || 'Backend chưa hoàn tất yêu cầu.',
-      ),
-      { status: response.status },
-    )
+    const error = Object.assign(localizedError('logic.common.requestFailed'), {
+      code: detail?.code,
+      status: response.status,
+      details: detail,
+    })
+    error.message = translateError(error)
+    throw error
   }
   return data
 }

@@ -1,3 +1,4 @@
+import { localizedError, t } from '@/i18n/index.js'
 import { captureSessionContext, isSessionContextCurrent } from '../auth/sessionScope.js'
 import { callState, createGroupCallState } from '../../state/callState.js'
 import { normalizeExtension } from '../../utils/callPolicy.js'
@@ -190,7 +191,11 @@ export class GroupCallService {
         availableTargets.push(ext)
       } else {
         const contact = this.contactService.findContactByExtension(ext)
-        busyTargets.push(contact?.name ? `${contact.name} (${ext})` : `Máy lẻ ${ext}`)
+        busyTargets.push(
+          contact?.name
+            ? `${contact.name} (${ext})`
+            : t('logic.common.extension', { extension: ext }),
+        )
       }
     }
 
@@ -202,7 +207,7 @@ export class GroupCallService {
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {
-            message: `⚠️ [${busyTargets.join(', ')}] hiện đang bận hoặc không khả dụng để gọi nhóm! Đã tự động loại bỏ.`,
+            message: t('logic.groups.someTargetsDropped', { targets: busyTargets.join(', ') }),
             type: 'warning',
           },
         }),
@@ -429,8 +434,7 @@ export class GroupCallService {
    */
   async addParticipantsToGroupCall(extensions = []) {
     // Modal có thể còn mở sau khi nhánh thoại kết thúc hoặc tổng đài chỉ phát thông báo.
-    if (!this.canInviteParticipants())
-      throw new Error('Chỉ thêm người sau khi đã xác nhận người đối thoại.')
+    if (!this.canInviteParticipants()) throw localizedError('logic.groups.peerUnconfirmed')
     const groupService = this
 
     /** Xác định máy lẻ còn thiếu thông tin danh bạ hoặc presence trước khi quay nhánh mời. */
@@ -463,7 +467,10 @@ export class GroupCallService {
       if (result.rejected.length)
         window.dispatchEvent(
           new CustomEvent('app-toast', {
-            detail: { type: 'warning', message: 'Không thể mời: ' + result.rejected.join(', ') },
+            detail: {
+              type: 'warning',
+              message: t('logic.groups.inviteRejected', { targets: result.rejected.join(', ') }),
+            },
           }),
         )
     }
@@ -510,7 +517,7 @@ export class GroupCallService {
     // A gọi B thì A luôn là host. B chỉ gửi ADD_REQ cho A, không tự gọi C hoặc tự tạo phòng.
     if (!this.state.isGroupCall && callState.activeCall.direction === 'inbound') {
       if (callState.activeCall.status !== 'connected')
-        throw new Error('Chỉ thêm người sau khi cuộc gọi đã kết nối.')
+        throw localizedError('logic.groups.callNotConnected')
       return {
         delegated: true,
         promise: this.delegateAddParticipantsToHost(
@@ -523,7 +530,7 @@ export class GroupCallService {
     // Người gọi ban đầu nâng cuộc gọi 1-1 thành nhóm và tiếp tục giữ quyền host.
     if (!this.state.isGroupCall && this.callService.hasActiveCall()) {
       if (callState.activeCall.direction !== 'outbound')
-        throw new Error('Chưa xác định được người gọi ban đầu để tạo nhóm.')
+        throw localizedError('logic.groups.originalCallerUnknown')
       this._upgradeDirectCallToGroupHost(myExt)
       return { delegated: false }
     }
@@ -551,7 +558,9 @@ export class GroupCallService {
 
       if (!this.contactService.isContactAvailableForCall(ext)) {
         const contact = this.contactService.findContactByExtension(ext)
-        const label = contact?.name ? `${contact.name} (${ext})` : `Máy lẻ ${ext}`
+        const label = contact?.name
+          ? `${contact.name} (${ext})`
+          : t('logic.common.extension', { extension: ext })
         busyOrUnavailable.push({ ext, label })
         continue
       }
@@ -576,7 +585,7 @@ export class GroupCallService {
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {
-            message: `⚠️ [${busyNames}] hiện đang bận hoặc không khả dụng, không thể mời vào nhóm!`,
+            message: t('logic.groups.cannotInviteUnavailable', { targets: busyNames }),
             type: 'warning',
           },
         }),
@@ -637,7 +646,7 @@ export class GroupCallService {
         return false
       }
 
-      if (!session) throw new Error('SDK chưa tạo được nhánh gọi tới thành viên.')
+      if (!session) throw localizedError('logic.groups.participantSessionMissing')
       this.state.secondaryCallSessions.set(ext, session)
       this.startParticipantInviteTimeout(ext, session)
       this.callService.replayPendingCallEvents(session)
@@ -768,7 +777,7 @@ export class GroupCallService {
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {
-            message: `⏱️ Máy lẻ [${targetExt}] không trả lời sau 30 giây.`,
+            message: t('logic.groups.extensionTimedOut', { extension: targetExt }),
             type: 'warning',
           },
         }),
@@ -794,7 +803,7 @@ export class GroupCallService {
         window.dispatchEvent(
           new CustomEvent('app-toast', {
             detail: {
-              message: '👥 Tất cả thành viên đều không trả lời cuộc gọi nhóm.',
+              message: t('logic.groups.noParticipantAnswered'),
               type: 'warning',
             },
           }),
@@ -887,7 +896,10 @@ export class GroupCallService {
     // Phát thông báo UI cục bộ và phát thẻ NOTICE cho cả nhóm
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { message: `⏱️ Máy lẻ [${targetExt}] không trả lời sau 30 giây.`, type: 'warning' },
+        detail: {
+          message: t('logic.groups.extensionTimedOut', { extension: targetExt }),
+          type: 'warning',
+        },
       }),
     )
     this.broadcastNoticeToGroup(`Máy lẻ ${targetExt} không trả lời sau 30 giây`)
@@ -910,7 +922,7 @@ export class GroupCallService {
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {
-            message: '👥 Tất cả thành viên đều không trả lời cuộc gọi nhóm.',
+            message: t('logic.groups.noParticipantAnswered'),
             type: 'warning',
           },
         }),
@@ -939,7 +951,11 @@ export class GroupCallService {
         toInviteNow.push(ext)
       } else {
         const contact = this.contactService.findContactByExtension(ext)
-        dropped.push(contact?.name ? `${contact.name} (${ext})` : `Máy lẻ ${ext}`)
+        dropped.push(
+          contact?.name
+            ? `${contact.name} (${ext})`
+            : t('logic.common.extension', { extension: ext }),
+        )
       }
     }
 
@@ -947,7 +963,7 @@ export class GroupCallService {
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {
-            message: `⚠️ [${dropped.join(', ')}] hiện đang bận hoặc không khả dụng, không thể gửi yêu cầu mời vào nhóm!`,
+            message: t('logic.groups.cannotRequestUnavailable', { targets: dropped.join(', ') }),
             type: 'warning',
           },
         }),
@@ -967,11 +983,11 @@ export class GroupCallService {
       callState.activeCall?.callId !== callId
     )
       return
-    if (!sent) throw new Error('Không gửi được yêu cầu thêm người tới chủ phòng. Vui lòng thử lại.')
+    if (!sent) throw localizedError('logic.groups.hostInviteRequestFailed')
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: `📤 Đã gửi yêu cầu thêm người tới Chủ phòng (${hostExt})`,
+          message: t('logic.groups.hostInviteRequestSent', { extension: hostExt }),
           type: 'info',
         },
       }),
@@ -1230,7 +1246,7 @@ export class GroupCallService {
       )
       window.dispatchEvent(
         new CustomEvent('app-toast', {
-          detail: { message: '👥 Chủ phòng đã kết thúc cuộc gọi nhóm.', type: 'info' },
+          detail: { message: t('logic.groups.hostEndedCall'), type: 'info' },
         }),
       )
       this.callService.hangupCurrentCall()
@@ -1250,7 +1266,10 @@ export class GroupCallService {
 
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { message: `👋 Máy lẻ ${leftExt} đã rời cuộc gọi nhóm.`, type: 'info' },
+        detail: {
+          message: t('logic.groups.participantLeft', { extension: leftExt }),
+          type: 'info',
+        },
       }),
     )
   }
@@ -1387,8 +1406,7 @@ export class GroupCallService {
           new CustomEvent('app-toast', {
             detail: {
               type: 'warning',
-              message:
-                'Chưa xác nhận được thao tác kết thúc cuộc gọi với tổng đài. Vui lòng kiểm tra kết nối.',
+              message: t('logic.groups.hangupUnconfirmed'),
             },
           }),
         )

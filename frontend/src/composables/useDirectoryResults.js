@@ -1,4 +1,5 @@
-import { ref, shallowRef, watch, onScopeDispose } from 'vue'
+import { computed, ref, shallowRef, watch, onScopeDispose } from 'vue'
+import { translateError } from '@/i18n/index.js'
 
 /** Chuẩn hóa khóa truy vấn để phân biệt giữ nguyên kết quả KeepAlive với truy vấn mới. */
 function serializeQueryKey(value) {
@@ -13,8 +14,23 @@ export function useDirectoryResults(
 ) {
   const contacts = shallowRef([])
   const loading = ref(false)
-  const error = ref('')
-  const notice = ref('')
+  const requestFailure = shallowRef(null)
+  const noticeSource = shallowRef(null)
+
+  /** Dịch lỗi của truy vấn hiện tại khi giao diện đọc hoặc người dùng đổi ngôn ngữ. */
+  function readError() {
+    return requestFailure.value
+      ? translateError(requestFailure.value, 'logic.directory.loadFailed')
+      : ''
+  }
+
+  /** Đọc cảnh báo từ kết quả gốc để cập nhật bản dịch mà không gửi lại truy vấn. */
+  function readNotice() {
+    return noticeSource.value?.notice || ''
+  }
+
+  const error = computed(readError)
+  const notice = computed(readNotice)
   let controller
   let timer
   let query
@@ -38,7 +54,7 @@ export function useDirectoryResults(
     const request = new AbortController()
     controller = request
     loading.value = true
-    error.value = ''
+    requestFailure.value = null
     try {
       const result = await requestResults({
         ...targetQuery,
@@ -47,7 +63,7 @@ export function useDirectoryResults(
       })
       if (controller !== request || request.signal.aborted) return
       contacts.value = result.contacts
-      notice.value = result.notice || ''
+      noticeSource.value = result
       loaded = true
       loadedQueryKey = targetKey
     } catch (failure) {
@@ -55,11 +71,11 @@ export function useDirectoryResults(
       // Khi quyền không còn, gỡ dữ liệu của lần đọc trước khỏi giao diện.
       if (failure.status === 401 || failure.status === 403) {
         contacts.value = []
-        notice.value = ''
+        noticeSource.value = null
         loaded = false
         loadedQueryKey = ''
       }
-      error.value = failure.message || 'Chưa tải được danh bạ.'
+      requestFailure.value = failure
     } finally {
       if (controller === request) loading.value = false
     }
@@ -76,7 +92,7 @@ export function useDirectoryResults(
       cancel()
       if (!query) {
         contacts.value = []
-        notice.value = ''
+        noticeSource.value = null
         loaded = false
         loadedQueryKey = ''
       }
@@ -86,8 +102,8 @@ export function useDirectoryResults(
     if (!query) {
       cancel()
       contacts.value = []
-      error.value = ''
-      notice.value = ''
+      requestFailure.value = null
+      noticeSource.value = null
       loaded = false
       loadedQueryKey = ''
       return
@@ -99,11 +115,11 @@ export function useDirectoryResults(
     }
 
     cancel()
-    error.value = ''
+    requestFailure.value = null
 
     if (peeked?.contacts) {
       contacts.value = peeked.contacts
-      notice.value = peeked.notice || ''
+      noticeSource.value = peeked
       loaded = true
       loadedQueryKey = nextKey
       if (peeked.fresh) return
@@ -113,7 +129,7 @@ export function useDirectoryResults(
 
     if (!sameQuery) {
       contacts.value = []
-      notice.value = ''
+      noticeSource.value = null
       loaded = false
       loadedQueryKey = ''
     }

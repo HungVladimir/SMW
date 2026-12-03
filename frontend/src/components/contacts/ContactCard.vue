@@ -31,8 +31,8 @@
       type="button"
       class="btn-star"
       :class="{ active: contact.isFavorite }"
-      :title="contact.isFavorite ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'"
-      :aria-label="contact.isFavorite ? 'Bỏ khỏi yêu thích' : 'Thêm vào yêu thích'"
+      :title="contact.isFavorite ? t('contactUi.removeFavorite') : t('contactUi.addFavorite')"
+      :aria-label="contact.isFavorite ? t('contactUi.removeFavorite') : t('contactUi.addFavorite')"
       @click.stop="emit('favorite', contact)"
     >
       <UiIcon :name="contact.isFavorite ? 'favorite' : 'favorite-outline'" />
@@ -40,7 +40,7 @@
 
     <!-- Ảnh đại diện thật theo idKnox hoặc chữ cái mặc định. -->
     <div class="avatar-wrap">
-      <UserAvatar class="contact-avatar" :name="contact.name" :email="contact.email" size="org" />
+      <UserAvatar class="contact-avatar" :name="displayName" :email="contact.email" size="org" />
     </div>
 
     <!-- Chấm màu hiển thị trạng thái ngay trước tên nhân viên. -->
@@ -48,9 +48,9 @@
       <div class="meta-row-top">
         <div class="name-status-group">
           <ContactPresenceDot :status="contact.status" />
-          <strong class="contact-name" :title="contact.name">
-            {{ contact.name }}
-            <span v-if="isSelf" class="self-badge">(Bạn)</span>
+          <strong class="contact-name" :title="displayName">
+            {{ displayName }}
+            <span v-if="isSelf" class="self-badge">({{ t('callUi.you') }})</span>
             <span
               v-if="
                 contact.isMobileApp &&
@@ -58,7 +58,7 @@
                 contact.status !== 'unavailable'
               "
               class="mobile-phone-badge"
-              title="Đang trực tuyến bằng ứng dụng di động"
+              :title="t('contactUi.mobileOnline')"
             >
               <UiIcon name="mobile" class="phone-svg-icon" width="13" height="13" />
             </span>
@@ -69,7 +69,9 @@
         </span>
       </div>
       <div class="meta-row-sub">
-        <span class="ext-badge">Máy lẻ {{ contact.number || '---' }}</span>
+        <span class="ext-badge">{{
+          t('callUi.extension', { extension: contact.number || '---' })
+        }}</span>
         <span v-if="contact.dept" class="dept-text" :title="contact.dept"
           >• {{ contact.dept }}</span
         >
@@ -79,14 +81,16 @@
           {{ contact.email }}
         </span>
         <span v-if="contact.employeeId" class="contact-detail-item employee-id-tag">
-          Mã NV: {{ contact.employeeId }}
+          {{ t('contactUi.employeeId', { id: contact.employeeId }) }}
         </span>
       </div>
     </div>
 
     <!-- Khi chọn thành viên, ưu tiên hiển thị trạng thái lựa chọn. -->
     <div v-if="groupSelectionMode && selected" class="group-select-indicator">
-      <span class="badge-group-selected"> <UiIcon name="check-text" /> Đã chọn </span>
+      <span class="badge-group-selected">
+        <UiIcon name="check-text" /> {{ t('contactUi.selected') }}
+      </span>
     </div>
 
     <!-- Gọi trực tiếp từ thẻ liên hệ (ẩn ở chế độ chỉ đọc quản trị). -->
@@ -96,12 +100,12 @@
         class="btn-action-icon call"
         :title="
           !contact.number || !contact.number.trim()
-            ? 'Chưa có số máy lẻ'
+            ? t('contactUi.noExtension')
             : busy
-              ? 'Đang bận cuộc gọi'
-              : `Gọi máy lẻ ${contact.number}`
+              ? t('contactUi.callInProgress')
+              : t('contactUi.callExtension', { extension: contact.number })
         "
-        :aria-label="`Gọi cho ${contact.name}`"
+        :aria-label="t('contactUi.callName', { name: displayName })"
         :disabled="busy || !contact.number || !contact.number.trim()"
         @click.stop="emit('call', contact)"
       >
@@ -112,10 +116,12 @@
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import { computed } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import ContactPresenceDot from './ContactPresenceDot.vue'
+import { directoryContactName } from '@/utils/contactMapper.js'
 
 /** Một liên hệ: chỉ hiển thị và phát hành động, không sở hữu danh sách hoặc gọi API. */
 const props = defineProps({
@@ -130,6 +136,9 @@ const props = defineProps({
 const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
 
 const onlineStates = new Set(['online', 'busy', 'ringing', 'dnd', 'away'])
+
+/** Giữ tên do danh bạ cung cấp và dịch nhãn dự phòng khi bản ghi không có tên. */
+const displayName = computed(() => directoryContactName(props.contact))
 
 /** Bật chế độ tra cứu chỉ đọc khi thẻ được hiển thị trong màn hình quản trị. */
 const isReadonly = computed(function getReadonlyState() {
@@ -147,12 +156,10 @@ const statusClass = computed(function getStatusClass() {
 
 /** Lấy nhãn chữ cho trạng thái hiện diện ở chế độ tra cứu chỉ đọc. */
 const statusText = computed(function getStatusText() {
-  if (props.contact?.statusLabel) return props.contact.statusLabel
-  if (onlineStates.has(props.contact?.status)) return 'Trực tuyến'
-  if (props.contact?.status === 'offline' || props.contact?.status === 'unavailable') {
-    return 'Ngoại tuyến'
-  }
-  return 'Chưa rõ'
+  const status = props.contact.status
+  if (onlineStates.has(status)) return t(`logic.presence.${status}`)
+  if (status === 'offline' || status === 'unavailable') return t('logic.presence.offline')
+  return t('logic.presence.unknown')
 })
 
 /** Chặn sự kiện ghi gần đây hoặc chọn nhóm khi thẻ đang ở chế độ chỉ đọc quản trị. */

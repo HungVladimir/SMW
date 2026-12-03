@@ -1,3 +1,4 @@
+import { localizedError, t } from '@/i18n/index.js'
 import { fetchPublicSites, requestSingleId, requestSiteChange } from './singleIdApi.js'
 import { getSdkAuthenticationGate } from './sdkAuthenticationGate.js'
 import { extractProfileEmail, mapUserProfile } from '../../utils/userProfile.js'
@@ -405,7 +406,7 @@ export class AuthService {
   async completeAuthenticatedSession(authenticatedSession, username, context) {
     assertSessionContext(context)
     // Bảo vệ ranh giới xác thực: không lưu credential hoặc khởi chạy WebSocket/SIP khi không có token.
-    if (!authenticatedSession?.token) throw new Error('Máy chủ chưa trả về phiên xác thực hợp lệ.')
+    if (!authenticatedSession?.token) throw localizedError('logic.auth.invalidServerSession')
     this.session = authenticatedSession
 
     localStorage.setItem(SESSION_STORAGE_KEYS.token, this.session.token)
@@ -549,7 +550,7 @@ export class AuthService {
       assertSessionContext(context)
       // Chỉ tiếp tục xác minh SDK khi backend cấp đủ token, user_uuid và host HTTPS hợp lệ.
       if (!data.token || !data.user_uuid || !String(data.host || '').startsWith('https://'))
-        throw new Error('Backend chưa trả phiên Wazo hợp lệ.')
+        throw localizedError('logic.auth.invalidWazoSession')
       this.singleIdProfile = data.profile || profile
       this.host = data.host
       const session = await this.validateSdkSession(data.token, data.refresh_token, context)
@@ -557,18 +558,16 @@ export class AuthService {
       if (!session) {
         const tlsReachable = await this.probeWazoCertificate()
         if (!tlsReachable) {
-          throw Object.assign(
-            new Error('Trình duyệt chưa tin cậy chứng chỉ bảo mật của máy chủ tổng đài Wazo.'),
-            { code: 'WAZO_CERTIFICATE_UNTRUSTED' },
-          )
+          throw Object.assign(localizedError('logic.auth.certificateUntrusted'), {
+            code: 'WAZO_CERTIFICATE_UNTRUSTED',
+          })
         }
-        throw Object.assign(new Error('Không xác minh được phiên với máy chủ tổng đài Wazo.'), {
+        throw Object.assign(localizedError('logic.auth.wazoSessionUnverified'), {
           code: 'WAZO_SDK_SESSION_INVALID',
         })
       }
       // Không chấp nhận session SDK nếu UUID trả về lệch với user được Single ID liên kết.
-      if (session.uuid !== data.user_uuid)
-        throw new Error('Danh tính phiên SDK không khớp tài khoản Wazo được liên kết.')
+      if (session.uuid !== data.user_uuid) throw localizedError('logic.auth.identityMismatch')
       localStorage.setItem(SESSION_STORAGE_KEYS.host, data.host)
       if (data.site) {
         this._persistSiteMetadata(data.site)
@@ -638,7 +637,7 @@ export class AuthService {
           const connectedContext = captureSessionContext()
           // Không tiếp tục cập nhật presence nếu người dùng đã đăng xuất/đổi phiên trong lúc chờ SIP.
           if (connectedContext.epoch !== restoreContext.epoch)
-            throw new Error('Phiên khôi phục đã kết thúc.')
+            throw localizedError('logic.auth.recoveryEnded')
           await this._activateSessionPresence(connectedContext, { reuseExistingSessionId: true })
           return true
         }
@@ -1223,7 +1222,7 @@ export class AuthService {
     } catch {
       /* Dự phòng nếu getter hồ sơ SDK chưa sẵn sàng. */
     }
-    return localStorage.getItem(SESSION_STORAGE_KEYS.username) || 'Người dùng'
+    return localStorage.getItem(SESSION_STORAGE_KEYS.username) || t('logic.auth.userFallback')
   }
 
   /** Gửi presence theo contract Wazo, giữ metadata nhận diện client Web. */

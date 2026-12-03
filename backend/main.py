@@ -4,12 +4,15 @@ import logging
 import secrets
 import ssl
 import time
+from urllib.parse import urlencode
 from uuid import UUID
 import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
 from config import Settings
@@ -249,9 +252,36 @@ async def protect_response(request: Request, call_next):
     return response
 
 
+# Chuyển lỗi bắt đầu hoặc hoàn tất Single ID sang màn Vue để dịch theo ngôn ngữ đã chọn.
+def redirect_browser_sign_in_error(request: Request, code: str):
+    accept = request.headers.get("accept", "")
+    # Client API vẫn cần mã HTTP và JSON hiện tại. Chỉ đổi cách hiển thị khi trình duyệt yêu cầu HTML.
+    if request.url.path not in ("/api/auth/login", "/api/auth/callback") or "text/html" not in accept.lower():
+        return None
+    settings = request.app.state.settings
+    query = urlencode({
+        "error": code,
+        "request_id": getattr(request.state, "oidc_request_id", ""),
+    })
+    response = RedirectResponse(settings.public_origin + "/callback?" + query, status_code=303)
+    # Chỉ dọn cookie khi xử lý callback lỗi để giữ giao dịch trước nếu bước khởi tạo mới thất bại.
+    if request.url.path == "/api/auth/callback":
+        response.delete_cookie("smartcall_oidc_state", path="/api/auth")
+    return response
+
+
+# Giữ hợp đồng HTTP của API và đưa lỗi điều hướng HTML về màn đăng nhập.
+async def handle_http_failure(request: Request, error: StarletteHTTPException):
+    detail = error.detail
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return redirect_browser_sign_in_error(request, code or "SIGN_IN_FAILED") or await http_exception_handler(
+        request, error,
+    )
+
+
 # Không phản chiếu URL/token upstream trong lỗi gửi về trình duyệt.
 async def upstream_failure(request: Request, error: httpx.HTTPError):
-    return JSONResponse(
+    return redirect_browser_sign_in_error(request, "UPSTREAM_UNAVAILABLE") or JSONResponse(
         {
             "detail": {
                 "code": "UPSTREAM_UNAVAILABLE",
@@ -264,7 +294,7 @@ async def upstream_failure(request: Request, error: httpx.HTTPError):
 
 # Mất Redis thì từ chối phiên, không dùng dữ liệu phiên cũ hoặc bỏ qua xác thực.
 async def redis_failure(request: Request, error: RedisError):
-    return JSONResponse(
+    return redirect_browser_sign_in_error(request, "SESSION_STORE_UNAVAILABLE") or JSONResponse(
         {
             "detail": {
                 "code": "SESSION_STORE_UNAVAILABLE",
@@ -869,6 +899,7 @@ async def admin_directory_contacts(
         "offset": result_offset,
         "limited": limited,
         "notice": snapshot.notice,
+        "notice_code": getattr(snapshot, "notice_code", ""),
         "fetched_at": snapshot.fetched_at,
         "refresh_state": refresh_state,
     }
@@ -893,6 +924,7 @@ async def admin_directory_departments(
         "items": sorted(labels.values(), key=normalize),
         "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
         "notice": snapshot.notice,
+        "notice_code": getattr(snapshot, "notice_code", ""),
         "fetched_at": snapshot.fetched_at,
         "refresh_state": refresh_state,
     }
@@ -947,6 +979,7 @@ async def directory_contacts(
                 allowed_email_domains=request.app.state.settings.allowed_email_domains,
             ),
             notice=snapshot.notice,
+            notice_code=getattr(snapshot, "notice_code", ""),
             fetched_at=snapshot.fetched_at,
             refresh_state=refresh_state,
         )
@@ -954,6 +987,7 @@ async def directory_contacts(
     return dict(
         search_page(snapshot.rows, term, department, presence, states, offset, limit, owner),
         notice=snapshot.notice,
+        notice_code=getattr(snapshot, "notice_code", ""),
         fetched_at=snapshot.fetched_at,
         refresh_state=refresh_state,
     )
@@ -1005,6 +1039,7 @@ async def directory_departments(
     return {
         "items": sorted(labels.values(), key=normalize),
         "notice": snapshot.notice,
+        "notice_code": getattr(snapshot, "notice_code", ""),
         "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
         "fetched_at": snapshot.fetched_at,
         "refresh_state": refresh_state,
@@ -1032,6 +1067,7 @@ async def app_department_users(
     return dict(
         search_contacts(snapshot.rows, "department", "", department, owner),
         notice=snapshot.notice,
+        notice_code=getattr(snapshot, "notice_code", ""),
         fetched_at=snapshot.fetched_at,
         refresh_state=refresh_state,
     )
@@ -1107,6 +1143,7 @@ def create_app(settings=None):
     app = FastAPI(title="SmartCall Backend", lifespan=lifespan)
     app.state.settings = settings or Settings()
     app.middleware("http")(protect_response)
+    app.add_exception_handler(StarletteHTTPException, handle_http_failure)
     app.add_exception_handler(httpx.HTTPError, upstream_failure)
     app.add_exception_handler(RedisError, redis_failure)
     app.add_exception_handler(StorageConflictError, identity_conflict)

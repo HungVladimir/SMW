@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 const WAZO_USER_UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 
 /** Kiểm tra chuỗi có đúng định dạng UUID người dùng Wazo để gửi tới backend /members. */
@@ -40,13 +41,12 @@ function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
   const firstName = (item.firstname || item.firstName || '').trim()
   const lastName = (item.lastname || item.lastName || '').trim()
   // Ghép Họ trước Tên để đồng bộ thứ tự hiển thị tiếng Việt trong danh bạ nội bộ.
-  const name =
+  const recordedName =
     [lastName, firstName].filter(Boolean).join(' ') ||
     item.name ||
     item.display_name ||
     item.displayName ||
-    item.username ||
-    'Ẩn danh'
+    item.username
   const firstNumber = item.numbers?.[0]
   const number = String(
     item.exten ||
@@ -76,7 +76,8 @@ function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
     uuid,
     sourceEntryId,
     directorySourceUuid: item.directory_source_uuid || '',
-    name,
+    name: recordedName || t('logic.common.anonymous'),
+    nameIsFallback: !recordedName,
     number,
     source: item.source || item.backend || defaultSource,
     email: item.email || item.emails?.[0]?.email || item.emails?.[0]?.address || '',
@@ -88,7 +89,7 @@ function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
         ? ''
         : description || item.department || item.society || item.title || '',
     status: 'offline',
-    statusLabel: 'Ngoại tuyến',
+    statusLabel: t('logic.presence.offline'),
     isMobileApp: false,
     isFavorite: Boolean(item.favorited) || [id, uuid, rawId, number].some(matchesFavoriteId),
   }
@@ -117,4 +118,9 @@ export function mapDirectoryContacts(data, { favoriteIds = [], defaultSource = '
     return mapDirectoryContactItem(item, index, { favoriteIds, defaultSource })
   }
   return items.map(toContact)
+}
+
+/** Đọc tên liên hệ hoặc dịch tên thay thế nếu dữ liệu danh bạ chưa có tên. */
+export function directoryContactName(contact) {
+  return contact?.nameIsFallback ? t('logic.common.anonymous') : contact?.name || ''
 }

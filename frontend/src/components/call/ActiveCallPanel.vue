@@ -26,7 +26,7 @@
 
         <div class="caller-details">
           <div v-if="isGroupCall" class="group-call-badge-tag">
-            <UiIcon name="users-text" /> Cuộc gọi nhóm Ad-hoc
+            <UiIcon name="users-text" /> {{ t('callUi.adHoc') }}
           </div>
           <h2 class="caller-title">{{ activeCallTitle }}</h2>
           <div v-if="activeCallDept" class="caller-dept-badge">{{ activeCallDept }}</div>
@@ -34,16 +34,16 @@
             {{ durationText }}
           </p>
           <div v-if="isGroupCall && groupMembersSummary" class="group-members-summary-text">
-            Thành viên: {{ groupMembersSummary }}
+            {{ t('callUi.members', { members: groupMembersSummary }) }}
           </div>
           <div
             v-if="isGroupCall && pendingRingingMembers.length > 0"
             class="group-pending-summary-text"
           >
-            <UiIcon name="hourglass" class="connecting-pulse-dot" /> Đang kết nối
-            {{ pendingRingingMembers.join(', ') }}...
+            <UiIcon name="hourglass" class="connecting-pulse-dot" />
+            {{ t('callUi.connectingMembers', { members: pendingRingingMembers.join(', ') }) }}
           </div>
-          <p v-if="dtmfLog" class="dtmf-display">Phím số: {{ dtmfLog }}</p>
+          <p v-if="dtmfLog" class="dtmf-display">{{ t('callUi.dtmf', { digits: dtmfLog }) }}</p>
         </div>
 
         <!-- Hàng nút điều khiển cuộc gọi (chỉ hiển thị khi đang có cuộc gọi hoạt động) -->
@@ -53,7 +53,7 @@
             class="control-btn"
             :class="{ active: isMuted, muted: isMuted }"
             :disabled="!isCalling"
-            :title="isMuted ? 'Bật lại Micro' : 'Tắt Micro (Mute)'"
+            :title="isMuted ? t('callUi.unmute') : t('callUi.mute')"
             @click="$emit('mute')"
           >
             <UiIcon name="microphone" v-if="!isMuted" class="ctrl-svg-icon" />
@@ -64,7 +64,7 @@
           <button
             class="control-btn btn-add-member"
             :disabled="!canAddParticipant"
-            title="Mời thêm thành viên vào cuộc gọi"
+            :title="t('callUi.inviteMember')"
             @click="$emit('add-participant')"
           >
             <UiIcon name="user-plus" class="ctrl-svg-icon" />
@@ -74,7 +74,7 @@
           <button
             class="control-btn btn-hangup"
             :disabled="!isCalling"
-            title="Ngắt kết nối / Cúp máy"
+            :title="t('callUi.hangup')"
             @click="$emit('hangup')"
           >
             <UiIcon name="hangup" class="ctrl-svg-icon hangup-svg" />
@@ -86,6 +86,7 @@
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed } from 'vue'
@@ -128,12 +129,17 @@ const activeCallContact = computed(resolveActiveCallContact)
 /** Xác định cuộc gọi hiện tại là gọi nhóm từ state cuộc gọi và state hội nghị. */
 const isGroupCall = computed(() => Boolean(props.call?.isGroupCall || props.group.isGroupCall))
 
-/** Đổi một số máy lẻ trong nhóm sang nhãn hiển thị có tên người dùng hoặc "Bạn". */
-function formatGroupMemberLabel(ext) {
-  const myExt = props.myExtension || ''
-  if (ext === myExt) return 'Bạn'
-  const c = findContact(ext)
-  return c?.name ? `${c.name} (${ext})` : `Máy lẻ ${ext}`
+/** Ghép tên thật và máy lẻ của thành viên, nếu thiếu tên thì chỉ hiện máy lẻ. */
+function formatGroupExtension(extension) {
+  const contact = findContact(extension)
+  if (contact?.name && !contact.nameIsFallback) return `${contact.name} (${extension})`
+  return t('callUi.extension', { extension })
+}
+
+/** Đánh dấu máy lẻ của phiên hiện tại bằng nhãn "Bạn" trong danh sách đã kết nối. */
+function formatGroupMemberLabel(extension) {
+  if (extension === props.myExtension) return t('callUi.you')
+  return formatGroupExtension(extension)
 }
 
 /** Ghép tên/máy lẻ thành viên thành mô tả nhóm, đánh dấu người dùng hiện tại là Bạn. */
@@ -148,13 +154,8 @@ const groupMembersSummary = computed(buildGroupMembersSummary)
 
 /** Liệt kê các nhánh phụ chưa nghe máy; bỏ nhánh answered để không báo đang kết nối sai. */
 function buildPendingRingingMembers() {
-  const list = []
   const pending = props.call?.groupPendingExtensions || props.group.groupPendingExtensions || []
-  for (const secExt of pending) {
-    const contact = findContact(secExt)
-    list.push(contact?.name ? contact.name + ' (' + secExt + ')' : 'Máy lẻ ' + secExt)
-  }
-  return list
+  return pending.map(formatGroupExtension)
 }
 
 /** Danh sách thành viên đang đổ chuông chờ nhận cuộc gọi nhóm. */
@@ -169,13 +170,15 @@ function buildActiveCallTitle() {
       props.group.groupConnectedExtensions ||
       []
     ).length
-    return `${props.call.savedGroupName || 'Cuộc gọi nhóm'} (${count} người)`
+    return t('callUi.groupTitle', {
+      name: props.call.savedGroupName || t('callUi.groupCall'),
+      count,
+    })
   }
   const ext = props.call.number || ''
-  if (props.call.status === 'ringing') {
-    return `Đang đổ chuông: ${props.call.name || activeCallContact.value?.name || `Máy lẻ ${ext}`}`
-  }
-  return props.call.name || activeCallContact.value?.name || `Máy lẻ ${ext}`
+  const name = activeCallPersonName.value || t('callUi.extension', { extension: ext })
+  if (props.call.status === 'ringing') return t('callUi.ringingTarget', { name })
+  return name
 }
 
 /** Tiêu đề hiển thị ở phần trung tâm bảng trạng thái cuộc gọi. */
@@ -187,7 +190,7 @@ const activeCallDept = computed(() => props.call?.dept || activeCallContact.valu
 /** Chọn ký hiệu nhóm hoặc chữ viết tắt của người đang gọi cho avatar. */
 function buildActiveCallAvatarText() {
   if (isGroupCall.value) return ''
-  const name = props.call?.name || activeCallContact.value?.name
+  const name = activeCallPersonName.value
   if (name) return getInitials(name)
   if (props.call?.number) return props.call.number.slice(-2)
   return ''
@@ -199,13 +202,17 @@ const activeCallAvatarText = computed(buildActiveCallAvatarText)
 /** Chọn màu avatar theo nhóm/tên để nhận diện người đang gọi một cách ổn định. */
 function buildActiveCallAvatarBg() {
   if (isGroupCall.value) return '#059669'
-  const name = props.call?.name || activeCallContact.value?.name
+  const name = activeCallPersonName.value
   if (name) return getAvatarColor(name)
   return '#2563eb'
 }
 
-/** Tên người đang gọi 1-1 để hiển thị nhãn alt và fallback màu/chữ cái. */
-const activeCallPersonName = computed(() => props.call?.name || activeCallContact.value?.name || '')
+/** Lấy tên thật của người đang gọi để hiển thị và tạo màu/chữ cái cho avatar. */
+const activeCallPersonName = computed(function resolveActiveCallPersonName() {
+  if (props.call?.name) return props.call.name
+  const contact = activeCallContact.value
+  return contact?.nameIsFallback ? '' : contact?.name || ''
+})
 
 /** Email người đang gọi 1-1 để tải ảnh đại diện khi không phải cuộc gọi nhóm. */
 const activeCallEmail = computed(() =>

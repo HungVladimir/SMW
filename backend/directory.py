@@ -31,6 +31,21 @@ class DirectorySnapshot:
     notice: str = ""
     source: str = ""
 
+    # Cung cấp mã ổn định để Web dịch cảnh báo, vẫn giữ notice cũ cho các client hiện tại.
+    @property
+    def notice_code(self):
+        return DIRECTORY_NOTICE_CODES.get(self.notice, "")
+
+
+DEPARTMENTS_PARTIAL_ACCESS = "Tài khoản chưa có quyền đọc đầy đủ bộ phận từ Wazo."
+DEPARTMENTS_UPDATE_INCOMPLETE = "Chưa cập nhật được một phần bộ phận từ Wazo."
+DEPARTMENTS_DATA_INCOMPLETE = "Wazo chưa trả đủ dữ liệu bộ phận."
+DIRECTORY_NOTICE_CODES = {
+    DEPARTMENTS_PARTIAL_ACCESS: "DIRECTORY_DEPARTMENTS_PARTIAL_ACCESS",
+    DEPARTMENTS_UPDATE_INCOMPLETE: "DIRECTORY_DEPARTMENTS_UPDATE_INCOMPLETE",
+    DEPARTMENTS_DATA_INCOMPLETE: "DIRECTORY_DEPARTMENTS_DATA_INCOMPLETE",
+}
+
 
 # Chia UUID theo cả số lượng và độ dài truy vấn đã mã hóa để qua được proxy.
 def uuid_batches(ids, parameter, limit=60):
@@ -951,8 +966,8 @@ class Directory:
                         await self.actor(verify_user_token, fresh=True, site=resolved_site)
                     # Chỉ thiếu phần bổ sung khi token người dùng còn hiệu lực nhưng Confd từ chối.
                     if error.status_code in (401, 403):
-                        return "Tài khoản chưa có quyền đọc đầy đủ bộ phận từ Wazo."
-                notice = "Chưa cập nhật được một phần bộ phận từ Wazo."
+                        return DEPARTMENTS_PARTIAL_ACCESS
+                notice = DEPARTMENTS_UPDATE_INCOMPLETE
                 continue
             for item in data["items"]:
                 uuid = item.get("uuid")
@@ -962,7 +977,7 @@ class Directory:
                 missing[uuid]["description"] = description
                 missing[uuid]["department_state"] = "confirmed" if description else "empty"
         if not notice and any(row["department_state"] == "unknown" for row in missing.values()):
-            return "Wazo chưa trả đủ dữ liệu bộ phận."
+            return DEPARTMENTS_DATA_INCOMPLETE
         return notice
 
     # Phân biệt description rỗng được Confd xác nhận với thiếu quyền; ưu tiên admin token trên đúng site.
@@ -988,7 +1003,7 @@ class Directory:
                         admin_token, missing, verify_user_token=None, site=resolved_site,
                     )
             except (HTTPException, httpx.HTTPError):
-                return "Chưa cập nhật được một phần bộ phận từ Wazo."
+                return DEPARTMENTS_UPDATE_INCOMPLETE
         return await self._read_descriptions(token, missing, verify_user_token=token, site=resolved_site)
 
     # Chỉ lấy trạng thái của UUID thuộc snapshot đã cấp quyền cho chính token và tenant của site này.

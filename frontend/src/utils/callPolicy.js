@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 /** Chuẩn hóa máy lẻ trước khi so sánh hoặc gửi sang SDK. */
 export function normalizeExtension(value) {
   return String(value || '')
@@ -11,12 +12,35 @@ export function normalizeExtension(value) {
  */
 export function getContactCallRestriction(contact) {
   const state = contact?.status
-  const label = contact?.name || contact?.number || 'Người nhận'
+  const label = contact?.name || contact?.number || t('logic.calls.recipient')
   if (['busy', 'talking', 'holding'].includes(state))
-    return { reason: 'TARGET_BUSY', message: label + ' đang trong cuộc gọi khác.' }
+    return { reason: 'TARGET_BUSY', message: t('logic.calls.targetBusy', { name: label }) }
   if (['ringing', 'progressing'].includes(state))
-    return { reason: 'TARGET_RINGING', message: label + ' đang nhận cuộc gọi khác.' }
+    return { reason: 'TARGET_RINGING', message: t('logic.calls.targetRinging', { name: label }) }
   if (['offline', 'unavailable'].includes(state))
-    return { reason: 'TARGET_OFFLINE', message: label + ' đang ngoại tuyến. Vui lòng gọi lại sau.' }
+    return { reason: 'TARGET_OFFLINE', message: t('logic.calls.targetOffline', { name: label }) }
   return null
+}
+
+const GROUP_NOTICE_PATTERNS = [
+  [/^Máy lẻ ([0-9*#+]+(?:, [0-9*#+]+)*) đang bận$/, 'logic.groups.extensionsBusyNotice'],
+  [/^Không thể kết nối máy lẻ ([0-9*#+]+)$/, 'logic.groups.extensionConnectionFailedNotice'],
+  [/^Máy lẻ ([0-9*#+]+) không trả lời sau 30 giây$/, 'logic.groups.extensionTimedOutNotice'],
+  [
+    /^Nhánh máy lẻ ([0-9*#+]+) không thể kết nối hoặc đã rời nhóm$/,
+    'logic.groups.secondaryDisconnectedNotice',
+  ],
+  [
+    /^Nhánh máy lẻ ([0-9*#+]+) không thể kết nối hoặc đã kết thúc$/,
+    'logic.groups.primaryDisconnectedNotice',
+  ],
+]
+
+/** Dịch cảnh báo nhóm theo ngôn ngữ người nhận, giữ định dạng presence tương thích máy khách cũ. */
+export function localizeGroupNotice(message) {
+  for (const [pattern, key] of GROUP_NOTICE_PATTERNS) {
+    const match = pattern.exec(message)
+    if (match) return t(key, { extension: match[1] })
+  }
+  return message
 }

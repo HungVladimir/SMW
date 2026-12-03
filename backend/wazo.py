@@ -2049,12 +2049,16 @@ class WazoClient:
                         await self.store.upsert_pending_approval(
                             target_site.tenant_uuid, clean_email, profile, identity,
                         )
-                        contact_text = str(settings.approval_contact_text or "").strip() or "quản trị viên hệ thống"
-                        fail(
-                            "WAZO_APPROVAL_REQUIRED",
-                            f"Tài khoản chưa được phê duyệt sử dụng. Vui lòng liên hệ {contact_text} để được phê duyệt.",
-                            403,
-                        )
+                        default_contact = "quản trị viên hệ thống"
+                        contact_text = str(settings.approval_contact_text or "").strip() or default_contact
+                        detail = {
+                            "code": "WAZO_APPROVAL_REQUIRED",
+                            "message": f"Tài khoản chưa được phê duyệt sử dụng. Vui lòng liên hệ {contact_text} để được phê duyệt.",
+                        }
+                        # Web dịch vai trò mặc định, còn dữ liệu liên hệ do công ty cung cấp được giữ nguyên.
+                        if contact_text != default_contact:
+                            detail["contact"] = contact_text
+                        raise HTTPException(403, detail=detail)
 
                 auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
                 can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)

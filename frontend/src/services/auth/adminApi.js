@@ -1,20 +1,13 @@
+import { localizedError, t, translateError } from '@/i18n/index.js'
 import { mapDirectoryContacts } from '../../utils/contactMapper.js'
+import {
+  formatDirectorySearchNotice,
+  localizeDepartmentResult,
+} from '../../utils/directorySearch.js'
 
 let adminCsrfToken = ''
 
-const ADMIN_PRESENCE_LABELS = {
-  online: { status: 'online', statusLabel: 'Trực tuyến' },
-  offline: { status: 'offline', statusLabel: 'Ngoại tuyến' },
-  unknown: { status: 'unknown', statusLabel: 'Chưa rõ' },
-}
-
-/** Trích thông điệp lỗi dễ hiểu từ payload phản hồi JSON của FastAPI. */
-function extractAdminErrorMessage(data, fallback) {
-  const detail = data?.detail
-  if (typeof detail === 'string' && detail.trim()) return detail
-  if (typeof detail?.message === 'string' && detail.message.trim()) return detail.message
-  return fallback
-}
+const ADMIN_PRESENCE_STATES = new Set(['online', 'offline', 'unknown'])
 
 /** Đọc JSON an toàn từ response quản trị; giữ nguyên mã HTTP nếu proxy trả body rỗng/HTML. */
 async function readAdminJson(response) {
@@ -23,7 +16,11 @@ async function readAdminJson(response) {
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
     throw Object.assign(
-      new Error(`Phản hồi từ máy chủ quản trị không hợp lệ (HTTP ${response.status}).`),
+      localizedError(
+        'logic.admin.backendResponseInvalid',
+        { status: response.status },
+        { cause: error },
+      ),
       { status: response.status },
     )
   }
@@ -54,10 +51,11 @@ async function requestAdmin(
   if (!response.ok) {
     // Khi máy chủ báo chưa xác thực, xóa ngay CSRF token trong RAM để buộc đăng nhập lại.
     if (response.status === 401) adminCsrfToken = ''
-    const error = new Error(extractAdminErrorMessage(data, 'Yêu cầu quản trị thất bại.'))
+    const error = localizedError('logic.admin.requestFailed')
     error.status = response.status
     error.code = data?.detail?.code
     error.details = data?.detail
+    error.message = translateError(error)
     throw error
   }
   return data
@@ -67,8 +65,9 @@ async function requestAdmin(
 function applyAdminContactPresence(contact, rawItem, stateMap) {
   const rawStatus =
     rawItem?.presence || rawItem?.status || (contact.uuid ? stateMap?.[contact.uuid] : '')
-  const mapped = rawStatus ? ADMIN_PRESENCE_LABELS[rawStatus] : null
-  return mapped ? { ...contact, ...mapped } : contact
+  return ADMIN_PRESENCE_STATES.has(rawStatus)
+    ? { ...contact, status: rawStatus, statusLabel: t('logic.presence.' + rawStatus) }
+    : contact
 }
 
 /** Chuẩn hóa tham số tải bộ phận quản trị để hỗ trợ cả dạng object mới và dạng tham số vị trí cũ. */
@@ -249,7 +248,7 @@ export async function fetchAdminDirectoryContacts(query = {}) {
     signal: query.signal,
   })
   const mapped = mapDirectoryContacts(data)
-  if (!mapped) throw new Error('Backend trả danh bạ quản trị không hợp lệ.')
+  if (!mapped) throw localizedError('logic.admin.invalidDirectory')
 
   const rawItems = Array.isArray(data?.items) ? data.items : []
   const stateMap = data?.states && typeof data.states === 'object' ? data.states : null
@@ -260,16 +259,13 @@ export async function fetchAdminDirectoryContacts(query = {}) {
   }
 
   const contacts = mapped.map(attachPresence)
-  const notice = [
-    data.limited || (Number.isInteger(data.total) && data.total > contacts.length)
-      ? `Đang hiện ${contacts.length} kết quả đầu. Hãy nhập cụ thể hơn để thu hẹp.`
-      : '',
-    data.notice,
-  ]
-    .filter(Boolean)
-    .join(' ')
-
-  return { contacts, notice }
+  return {
+    contacts,
+    /** Dịch cảnh báo khi giao diện đọc, kể cả sau khi người dùng đổi ngôn ngữ. */
+    get notice() {
+      return formatDirectorySearchNotice(data, contacts.length)
+    },
+  }
 }
 
 /** Bí danh tương thích ngược cho fetchAdminDirectoryContacts. */
@@ -293,7 +289,7 @@ export async function fetchAdminDirectoryDepartments(
   if (site) params.set('site', site)
   const queryString = params.toString()
   const path = queryString ? '/directory/departments?' + queryString : '/directory/departments'
-  return requestAdmin(path, { signal })
+  return localizeDepartmentResult(await requestAdmin(path, { signal }))
 }
 
 /** Bí danh tương thích ngược cho fetchAdminDirectoryDepartments. */

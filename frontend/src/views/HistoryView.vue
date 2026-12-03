@@ -3,10 +3,8 @@
     <!-- Header Toolbar -->
     <div class="history-header">
       <div class="header-left">
-        <h1>Lịch sử cuộc gọi</h1>
-        <span class="sub-title"
-          >Nhật ký cuộc gọi thoại nội bộ (CDR) · Hỗ trợ xem và tìm kiếm trong 1 tháng gần nhất</span
-        >
+        <h1>{{ t('navigationUi.history') }}</h1>
+        <span class="sub-title">{{ t('historyUi.subtitle') }}</span>
       </div>
 
       <div class="header-filters">
@@ -16,13 +14,13 @@
           <input
             v-model="searchQuery"
             type="text"
-            placeholder="Tìm theo tên, máy lẻ hoặc phòng ban..."
+            :placeholder="t('historyUi.search')"
             class="search-input"
           />
           <button
             v-if="searchQuery"
             class="btn-clear-search"
-            aria-label="Xóa nội dung tìm kiếm"
+            :aria-label="t('historyUi.clearSearch')"
             @click="clearSearchQuery"
           >
             <UiIcon name="close-heavy" />
@@ -31,7 +29,7 @@
 
         <!-- Lọc theo ngày trong phạm vi 1 tháng gần nhất -->
         <div class="date-filter-box">
-          <label for="history-filter-date">Lọc ngày (1 tháng):</label>
+          <label for="history-filter-date">{{ t('historyUi.dateFilter') }}</label>
           <input
             id="history-filter-date"
             v-model="filterDate"
@@ -39,12 +37,12 @@
             class="date-input"
             :min="historyDateRange.minDate"
             :max="historyDateRange.maxDate"
-            :title="`Chỉ hỗ trợ lọc từ ${historyDateRange.minDate} đến ${historyDateRange.maxDate}`"
+            :title="t('historyUi.dateRange', displayDateRange)"
           />
           <button
             v-if="filterDate"
             class="btn-clear-date"
-            title="Bỏ lọc ngày"
+            :title="t('historyUi.clearDate')"
             @click="clearFilterDate"
           >
             <UiIcon name="close-heavy" />
@@ -52,8 +50,8 @@
         </div>
 
         <!-- Nút làm mới -->
-        <button class="btn-refresh" title="Làm mới danh sách" @click="retryFetchHistory">
-          <UiIcon name="refresh" /> Làm mới
+        <button class="btn-refresh" :title="t('historyUi.refreshTitle')" @click="retryFetchHistory">
+          <UiIcon name="refresh" /> {{ t('historyUi.refresh') }}
         </button>
       </div>
     </div>
@@ -62,28 +60,28 @@
     <div class="tabs-toolbar">
       <div class="tabs-group">
         <button :class="['tab-btn', { active: currentTab === 'all' }]" @click="currentTab = 'all'">
-          ALL <span class="tab-badge">{{ counts.all }}</span>
+          {{ t('common.all') }} <span class="tab-badge">{{ counts.all }}</span>
         </button>
 
         <button
           :class="['tab-btn', { active: currentTab === 'incomings' }]"
           @click="currentTab = 'incomings'"
         >
-          INCOMINGS <span class="tab-badge">{{ counts.incomings }}</span>
+          {{ t('historyUi.inboundTab') }} <span class="tab-badge">{{ counts.incomings }}</span>
         </button>
 
         <button
           :class="['tab-btn', { active: currentTab === 'outgoings' }]"
           @click="currentTab = 'outgoings'"
         >
-          OUTGOINGS <span class="tab-badge">{{ counts.outgoings }}</span>
+          {{ t('historyUi.outboundTab') }} <span class="tab-badge">{{ counts.outgoings }}</span>
         </button>
 
         <button
           :class="['tab-btn', { active: currentTab === 'missed' }]"
           @click="currentTab = 'missed'"
         >
-          MISSED <span class="tab-badge danger">{{ counts.missed }}</span>
+          {{ t('historyUi.missedTab') }} <span class="tab-badge danger">{{ counts.missed }}</span>
         </button>
       </div>
     </div>
@@ -91,34 +89,35 @@
     <!-- Trạng thái Loading -->
     <div v-if="loading" class="state-message">
       <div class="spinner"></div>
-      <p>Đang tải nhật ký cuộc gọi...</p>
+      <p>{{ t('historyUi.loading') }}</p>
     </div>
 
     <!-- Trạng thái Lỗi tải dữ liệu khi chưa có bản ghi nào để hiển thị -->
     <div v-else-if="loadError && calls.length === 0" class="state-message error" role="alert">
       <div class="empty-icon"><UiIcon name="warning" /></div>
-      <p class="error-title">Không thể tải lịch sử cuộc gọi</p>
-      <p class="error-desc">{{ loadError }}</p>
+      <p class="error-title">{{ t('historyUi.errorTitle') }}</p>
+      <p class="error-desc">{{ translateError(loadError, 'historyUi.loadFailed') }}</p>
       <button class="btn-retry" @click="retryFetchHistory">
-        <UiIcon name="refresh" /> Thử lại
+        <UiIcon name="refresh" /> {{ t('common.retry') }}
       </button>
     </div>
 
     <template v-else>
       <!-- Cảnh báo lỗi làm mới nếu vẫn còn dữ liệu tạm trong RAM -->
       <div v-if="loadError" class="inline-error-banner" role="alert">
-        <span>{{ loadError }}</span>
-        <button class="btn-retry-inline" @click="retryFetchHistory">Thử lại</button>
+        <span>{{ translateError(loadError, 'historyUi.loadFailed') }}</span>
+        <button class="btn-retry-inline" @click="retryFetchHistory">
+          {{ t('common.retry') }}
+        </button>
       </div>
 
       <!-- Trạng thái Không có dữ liệu -->
       <div v-if="filteredCalls.length === 0" class="state-message empty">
         <div class="empty-icon"><UiIcon name="history" /></div>
         <p v-if="isFilterDateOutOfRange">
-          Chỉ hỗ trợ tìm kiếm và lọc lịch sử cuộc gọi trong 1 tháng gần nhất (từ
-          {{ historyDateRange.minDate }} đến {{ historyDateRange.maxDate }}).
+          {{ t('historyUi.outOfRange', displayDateRange) }}
         </p>
-        <p v-else>Không có bản ghi cuộc gọi nào phù hợp với bộ lọc.</p>
+        <p v-else>{{ t('historyUi.empty') }}</p>
       </div>
 
       <!-- Danh sách cuộc gọi -->
@@ -136,7 +135,7 @@
             <div class="avatar-box" :class="call.direction">
               <UserAvatar
                 class="history-avatar-media"
-                :name="call.name"
+                :name="historyName(call)"
                 :email="historyAvatarEmail(call)"
                 size="org"
                 transparent-fallback
@@ -152,34 +151,40 @@
             <!-- Khối Thông tin chi tiết cuộc gọi -->
             <div class="history-meta">
               <div class="meta-line">
-                <span class="meta-label">Date:</span>
-                <strong class="meta-value date-val">{{ call.date }}</strong>
+                <span class="meta-label">{{ t('historyUi.date') }}</span>
+                <strong class="meta-value date-val">{{ formatHistoryDate(call.date) }}</strong>
               </div>
               <div class="meta-line">
-                <span class="meta-label">Duration:</span>
+                <span class="meta-label">{{ t('historyUi.duration') }}</span>
                 <span class="meta-value duration-val">{{ formatDuration(call.duration) }}</span>
               </div>
               <div class="meta-line">
-                <span class="meta-label">Direction:</span>
+                <span class="meta-label">{{ t('historyUi.direction') }}</span>
                 <span :class="['direction-tag', call.direction]">
                   {{
-                    call.directionLabel || (call.direction === 'inbound' ? 'Incoming' : 'Outgoing')
+                    t(
+                      call.direction === 'inbound'
+                        ? 'logic.history.inbound'
+                        : 'logic.history.outbound',
+                    )
                   }}
                 </span>
               </div>
               <div class="meta-line">
-                <span class="meta-label">Status:</span>
+                <span class="meta-label">{{ t('historyUi.status') }}</span>
                 <span :class="['status-tag', call.status]">
-                  {{ call.statusLabel || (call.answered ? 'Success' : 'Missed') }}
+                  {{ historyStatus(call) }}
                 </span>
               </div>
             </div>
 
             <!-- Khối Tên nhân viên & Máy lẻ nội bộ -->
             <div class="contact-info">
-              <div class="contact-name">{{ call.name || 'Số ngoài mạng' }}</div>
+              <div class="contact-name">{{ historyName(call) }}</div>
               <div class="contact-ext">
-                <span class="ext-badge">Máy lẻ {{ call.extension || '---' }}</span>
+                <span class="ext-badge">{{
+                  t('callUi.extension', { extension: call.extension || '---' })
+                }}</span>
               </div>
               <div v-if="historyDepartment(call)" class="contact-dept">
                 {{ historyDepartment(call) }}
@@ -191,11 +196,11 @@
               <!-- Nút gọi lại nhanh -->
               <button
                 class="btn-action btn-callback"
-                title="Gọi lại ngay"
+                :title="t('historyUi.callBackTitle')"
                 @click="handleCallback(call)"
               >
                 <UiIcon name="phone-text" class="action-icon" />
-                <span class="action-text">Gọi lại</span>
+                <span class="action-text">{{ t('historyUi.callBack') }}</span>
               </button>
             </div>
           </div>
@@ -206,6 +211,7 @@
 </template>
 
 <script setup>
+import { t, translateError, languageTag } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
@@ -219,13 +225,54 @@ import UserAvatar from '@/components/common/UserAvatar.vue'
 const router = useRouter()
 
 const loading = ref(false)
-const loadError = ref('')
+const loadError = ref(null)
 const currentTab = ref('all') // 'all' | 'incomings' | 'outgoings' | 'missed'
 const searchQuery = ref('')
 const filterDate = ref('')
 const historyDateRange = ref(getRecentHistoryRange())
 
 const calls = ref([])
+
+/** Định dạng ngày lọc theo ngôn ngữ hiện tại, giữ nguyên giá trị ISO dùng cho bộ lọc. */
+const dateFormatter = computed(
+  () => new Intl.DateTimeFormat(languageTag.value, { dateStyle: 'short' }),
+)
+
+/** Hiển thị thời điểm gọi theo ngày giờ địa phương và ngôn ngữ hiện tại. */
+const timestampFormatter = computed(
+  () => new Intl.DateTimeFormat(languageTag.value, { dateStyle: 'short', timeStyle: 'medium' }),
+)
+
+/** Định dạng chuỗi ngày hoặc thời điểm cục bộ; giữ giá trị gốc nếu bản ghi không phân tích được. */
+function formatHistoryDate(value) {
+  if (!value) return ''
+  const hasTime = value.length > 10
+  const date = new Date(hasTime ? value.replace(' ', 'T') : value + 'T00:00:00')
+  if (Number.isNaN(date.getTime())) return value
+  return (hasTime ? timestampFormatter : dateFormatter).value.format(date)
+}
+
+/** Cung cấp hai mốc ngày hiển thị trong hướng dẫn lọc lịch sử. */
+const displayDateRange = computed(() => ({
+  start: formatHistoryDate(historyDateRange.value.minDate),
+  end: formatHistoryDate(historyDateRange.value.maxDate),
+}))
+
+/** Dịch tên dự phòng khi không có tên người gọi, còn tên thật lấy nguyên từ bản ghi. */
+function historyName(call) {
+  if (call.name && !call.nameIsFallback) return call.name
+  if (call.extension) return t('callUi.extension', { extension: call.extension })
+  return t('logic.history.externalNumber')
+}
+
+/** Dịch trạng thái theo mã CDR, dùng cờ nghe máy cho bản ghi cũ chưa có mã. */
+function historyStatus(call) {
+  if (call.status === 'declined') return t('logic.history.declined')
+  if (call.status === 'missed') return t('logic.history.missed')
+  return t(
+    call.status === 'success' || call.answered ? 'logic.history.success' : 'logic.history.missed',
+  )
+}
 
 /** Chỉ ghép bộ phận theo UUID của đối phương để tránh nhầm khi máy lẻ vừa đổi chủ. */
 function historyDepartment(call) {
@@ -269,7 +316,7 @@ const fetchHistory = async (force = false) => {
   const request = ++historyRequest
   const context = captureSessionContext()
   historyDateRange.value = getRecentHistoryRange()
-  loadError.value = ''
+  loadError.value = null
 
   // Optimistic rendering: nạp ngay dữ liệu trong RAM thuộc phạm vi 1 tháng nếu danh sách trống.
   if (calls.value.length === 0) {
@@ -289,7 +336,7 @@ const fetchHistory = async (force = false) => {
     // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
     // muộn sau hủy/đổi phiên.
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
-    loadError.value = ''
+    loadError.value = null
     calls.value = [...list]
     void hydrateHistoryContacts(list, request, context)
   } catch (err) {
@@ -300,7 +347,7 @@ const fetchHistory = async (force = false) => {
     if (force) {
       calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
     }
-    loadError.value = err?.message || 'Không thể tải nhật ký cuộc gọi từ máy chủ.'
+    loadError.value = err
   } finally {
     // Chỉ tắt spinner khi đây vẫn là lượt tải mới nhất; tránh request cũ đến muộn tắt spinner của
     // lượt làm mới đang chạy.
@@ -404,7 +451,7 @@ function computeDateFilteredCalls() {
     /** Khớp từ khóa với tên liên hệ, số máy lẻ hoặc bộ phận đã chuẩn hóa. */
     function matchesHistorySearch(call) {
       return (
-        Boolean(call.name && call.name.toLowerCase().includes(q)) ||
+        historyName(call).toLowerCase().includes(q) ||
         Boolean(call.extension && call.extension.includes(q)) ||
         historyDepartment(call).toLowerCase().includes(q)
       )
@@ -453,7 +500,7 @@ const handleCallback = (call) => {
   if (!call.extension) {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { type: 'warning', message: 'Không tìm thấy số máy lẻ để gọi lại!' },
+        detail: { type: 'warning', message: t('historyUi.noCallbackNumber') },
       }),
     )
     return

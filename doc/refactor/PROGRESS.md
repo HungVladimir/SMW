@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Ngôn ngữ giao diện
+
+03/12/2026. Thêm bộ từ điển Vue I18n dùng chung cho tiếng Việt, Anh và Hàn, lưu lựa chọn theo trình duyệt. Web dịch lỗi theo mã FastAPI và định dạng ngày giờ theo ngôn ngữ đã chọn. Hai bước bắt đầu và hoàn tất Single ID đưa lỗi điều hướng HTML về màn Vue, còn client API vẫn nhận JSON theo hợp đồng hiện tại. `npm run check:i18n` kiểm tra nội dung ba từ điển, cú pháp và chuỗi viết trực tiếp trong template. [Cách cập nhật bản dịch](../HUONG_DAN_FRONTEND_CHO_NGUOI_MOI.md#thêm-hoặc-sửa-chữ-hiển-thị)
+
 ## Hỗ trợ đa khu vực (V1 / V3, 5 chữ số) và chuyển site
 
 03/12/2026. Triển khai toàn bộ kiến trúc đa site cho Web, Admin, Backend và mở rộng tối giản cho App. Chi tiết luồng, hướng dẫn `.env` và hợp đồng API xem [Hướng dẫn đa site V1 / V3](../HUONG_DAN_DA_SITE_V1_V3.md).

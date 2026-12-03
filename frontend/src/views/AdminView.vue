@@ -4,7 +4,7 @@
     <div v-if="checkingSession" class="admin-login-shell">
       <div class="admin-loading-card" role="status">
         <span class="admin-spinner" aria-hidden="true"></span>
-        <span>Đang kiểm tra phiên quản trị…</span>
+        <span>{{ t('admin.sessionChecking') }}</span>
       </div>
     </div>
 
@@ -14,27 +14,28 @@
         <div class="admin-brand">
           <img src="/app-icon.webp" alt="SmartCall" class="admin-brand-logo" />
           <span class="admin-brand-title">SmartCall</span>
-          <span class="admin-badge">Quản trị</span>
+          <span class="admin-badge">{{ t('admin.badge') }}</span>
         </div>
+        <LanguageSelector compact />
       </header>
 
       <main class="admin-login-wrapper">
         <div class="admin-login-card">
           <div class="admin-card-header">
-            <h1>Đăng nhập Quản trị SmartCall</h1>
-            <p>Phê duyệt yêu cầu đăng nhập Single ID, chuyển site và tra cứu danh bạ nội bộ.</p>
+            <h1>{{ t('admin.loginTitle') }}</h1>
+            <p>{{ t('admin.loginDescription') }}</p>
           </div>
 
           <form class="admin-login-form" @submit.prevent="handleLogin">
             <div class="admin-form-group">
-              <label for="admin-username">Tài khoản quản trị</label>
+              <label for="admin-username">{{ t('admin.username') }}</label>
               <div class="admin-input-box">
                 <UiIcon name="user" class="admin-input-icon" />
                 <input
                   id="admin-username"
                   v-model="username"
                   type="text"
-                  placeholder="Nhập tài khoản quản trị"
+                  :placeholder="t('admin.usernamePlaceholder')"
                   autocomplete="username"
                   required
                   :disabled="loggingIn"
@@ -43,14 +44,14 @@
             </div>
 
             <div class="admin-form-group">
-              <label for="admin-password">Mật khẩu</label>
+              <label for="admin-password">{{ t('admin.password') }}</label>
               <div class="admin-input-box">
                 <UiIcon name="lock" class="admin-input-icon" />
                 <input
                   id="admin-password"
                   v-model="password"
                   :type="showPassword ? 'text' : 'password'"
-                  placeholder="Nhập mật khẩu quản trị"
+                  :placeholder="t('admin.passwordPlaceholder')"
                   autocomplete="current-password"
                   required
                   :disabled="loggingIn"
@@ -58,8 +59,8 @@
                 <button
                   type="button"
                   class="admin-toggle-eye"
-                  :title="showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'"
-                  :aria-label="showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'"
+                  :title="t(showPassword ? 'admin.hidePassword' : 'admin.showPassword')"
+                  :aria-label="t(showPassword ? 'admin.hidePassword' : 'admin.showPassword')"
                   @click="togglePasswordVisibility"
                 >
                   <UiIcon :name="showPassword ? 'eye' : 'eye-off'" />
@@ -69,7 +70,7 @@
 
             <div v-if="loginError" class="admin-alert is-error" role="alert">
               <UiIcon name="warning-outline" class="admin-alert-icon" />
-              <span>{{ loginError }}</span>
+              <span>{{ renderAdminMessage(loginError) }}</span>
             </div>
 
             <button
@@ -77,7 +78,7 @@
               class="admin-btn-primary admin-login-submit"
               :disabled="loggingIn || !username.trim() || !password"
             >
-              {{ loggingIn ? 'Đang xác thực…' : 'ĐĂNG NHẬP QUẢN TRỊ' }}
+              {{ t(loggingIn ? 'admin.loginPending' : 'admin.loginSubmit') }}
             </button>
           </form>
         </div>
@@ -90,10 +91,11 @@
         <div class="admin-brand">
           <img src="/app-icon.webp" alt="SmartCall" class="admin-brand-logo" />
           <span class="admin-brand-title">SmartCall</span>
-          <span class="admin-badge">Quản trị</span>
+          <span class="admin-badge">{{ t('admin.badge') }}</span>
         </div>
 
         <div class="admin-header-actions">
+          <LanguageSelector compact />
           <span class="admin-user-pill">
             <UiIcon name="user" class="admin-pill-icon" />
             <span>{{ adminUser.username }}</span>
@@ -105,7 +107,7 @@
             @click="handleLogout"
           >
             <UiIcon name="logout-outline" class="admin-btn-icon" />
-            <span>{{ loggingOut ? 'Đang thoát…' : 'Đăng xuất' }}</span>
+            <span>{{ t(loggingOut ? 'admin.logoutPending' : 'common.signOut') }}</span>
           </button>
         </div>
       </header>
@@ -113,11 +115,11 @@
       <main class="admin-main">
         <div v-if="consoleError" class="admin-alert is-error" role="alert">
           <UiIcon name="warning-outline" class="admin-alert-icon" />
-          <span>{{ consoleError }}</span>
+          <span>{{ renderAdminMessage(consoleError) }}</span>
         </div>
 
         <!-- 3 tab chính của cổng Quản trị -->
-        <div class="admin-main-tabs" role="tablist" aria-label="Chức năng quản trị">
+        <div class="admin-main-tabs" role="tablist" :aria-label="t('admin.functions')">
           <button
             id="admin-tab-search"
             type="button"
@@ -128,7 +130,7 @@
             @click="selectMainTab('search')"
           >
             <UiIcon name="search-outline" class="admin-tab-icon" />
-            <span>Tìm kiếm</span>
+            <span>{{ t('admin.search') }}</span>
           </button>
           <button
             id="admin-tab-approvals"
@@ -140,7 +142,7 @@
             @click="selectMainTab('approvals')"
           >
             <UiIcon name="people" class="admin-tab-icon" />
-            <span>Phê duyệt</span>
+            <span>{{ t('admin.approvalsTab') }}</span>
             <span class="admin-tab-count" :class="{ 'has-pending': pendingApprovals.length > 0 }">
               {{ pendingApprovals.length }}
             </span>
@@ -155,7 +157,7 @@
             @click="selectMainTab('site-changes')"
           >
             <UiIcon name="office" class="admin-tab-icon" />
-            <span>Chuyển site</span>
+            <span>{{ t('admin.siteChangesTab') }}</span>
             <span class="admin-tab-count" :class="{ 'has-pending': pendingSiteChanges.length > 0 }">
               {{ pendingSiteChanges.length }}
             </span>
@@ -170,17 +172,17 @@
         >
           <div class="admin-section-header admin-section-header-row">
             <div>
-              <h2>Tra cứu danh bạ nhân viên</h2>
-              <p>Chỉ xem thông tin máy lẻ, bộ phận, email và mã nhân viên theo từng site.</p>
+              <h2>{{ t('admin.directoryTitle') }}</h2>
+              <p>{{ t('admin.directoryDescription') }}</p>
             </div>
 
             <div
               v-if="adminSites.length"
               class="admin-site-selector"
               role="group"
-              aria-label="Chọn site tra cứu danh bạ"
+              :aria-label="t('admin.directorySiteSelector')"
             >
-              <span class="admin-site-selector-label">Site</span>
+              <span class="admin-site-selector-label">{{ t('admin.site') }}</span>
               <div class="admin-site-pills">
                 <button
                   v-for="site in adminSites"
@@ -194,7 +196,7 @@
                 >
                   <span>{{ site.label || site.key }}</span>
                   <span v-if="site.extension_digits" class="admin-site-digits">
-                    ({{ site.extension_digits }} số)
+                    {{ t('admin.siteExtensionDigits', { count: site.extension_digits }) }}
                   </span>
                 </button>
               </div>
@@ -220,15 +222,14 @@
           aria-labelledby="admin-tab-approvals"
         >
           <div class="admin-section-header">
-            <h2>Phê duyệt tài khoản Single ID</h2>
+            <h2>{{ t('admin.approvalsTitle') }}</h2>
             <p>
-              Người dùng mới đăng nhập Single ID nhưng chưa có trên Wazo sẽ xuất hiện ở mục Chờ phê
-              duyệt.
+              {{ t('admin.approvalsDescription') }}
             </p>
           </div>
 
           <div class="admin-approval-toolbar">
-            <div class="admin-sub-tabs" role="tablist" aria-label="Trạng thái phê duyệt">
+            <div class="admin-sub-tabs" role="tablist" :aria-label="t('admin.approvalStatus')">
               <button
                 type="button"
                 role="tab"
@@ -237,7 +238,7 @@
                 :aria-selected="approvalSubTab === 'pending'"
                 @click="selectApprovalSubTab('pending')"
               >
-                <span>Chờ phê duyệt</span>
+                <span>{{ t('admin.approvalPending') }}</span>
                 <span class="admin-sub-badge">{{ pendingApprovals.length }}</span>
               </button>
               <button
@@ -248,7 +249,7 @@
                 :aria-selected="approvalSubTab === 'approved'"
                 @click="selectApprovalSubTab('approved')"
               >
-                <span>Đã phê duyệt</span>
+                <span>{{ t('admin.approvalApproved') }}</span>
                 <span class="admin-sub-badge is-approved">{{ approvedApprovals.length }}</span>
               </button>
             </div>
@@ -258,7 +259,7 @@
                 v-if="adminSites.length"
                 class="admin-site-filter"
                 role="group"
-                aria-label="Lọc yêu cầu phê duyệt theo site"
+                :aria-label="t('admin.approvalSiteFilter')"
               >
                 <button
                   type="button"
@@ -267,7 +268,7 @@
                   :aria-pressed="selectedApprovalSite === ''"
                   @click="selectApprovalSite('')"
                 >
-                  Tất cả
+                  {{ t('admin.allSites') }}
                 </button>
                 <button
                   v-for="site in adminSites"
@@ -286,8 +287,8 @@
               <button
                 type="button"
                 class="admin-approval-refresh"
-                aria-label="Làm mới danh sách phê duyệt"
-                title="Làm mới danh sách phê duyệt"
+                :aria-label="t('admin.refreshApprovals')"
+                :title="t('admin.refreshApprovals')"
                 :disabled="loadingApprovals || loggingOut"
                 @click="refreshApprovals()"
               >
@@ -298,23 +299,25 @@
 
           <div v-if="approvalError" class="admin-alert is-error" role="alert">
             <UiIcon name="warning-outline" class="admin-alert-icon" />
-            <span>{{ approvalError }}</span>
+            <span>{{ renderAdminMessage(approvalError) }}</span>
           </div>
 
           <div v-if="approvalNotice" class="admin-alert is-success" role="status">
             <UiIcon name="info-outline" class="admin-alert-icon" />
-            <span>{{ approvalNotice }}</span>
+            <span>{{ renderAdminMessage(approvalNotice) }}</span>
           </div>
 
           <div v-if="loadingApprovals && !approvals.length" class="admin-empty-box" role="status">
-            Đang tải danh sách phê duyệt…
+            {{ t('admin.approvalsLoading') }}
           </div>
 
           <div v-else-if="!visibleApprovals.length" class="admin-empty-box">
             {{
-              approvalSubTab === 'pending'
-                ? 'Không có yêu cầu nào đang chờ phê duyệt.'
-                : 'Chưa có tài khoản nào được phê duyệt.'
+              t(
+                approvalSubTab === 'pending'
+                  ? 'admin.noPendingApprovals'
+                  : 'admin.noApprovedAccounts',
+              )
             }}
           </div>
 
@@ -334,7 +337,7 @@
                     class="approval-status-badge"
                     :class="item.approved ? 'is-approved' : 'is-pending'"
                   >
-                    {{ item.approved ? 'Đã phê duyệt' : 'Chờ phê duyệt' }}
+                    {{ t(item.approved ? 'admin.approvalApproved' : 'admin.approvalPending') }}
                   </span>
                 </div>
 
@@ -345,7 +348,7 @@
                     :disabled="isApprovalSubmitting(item)"
                     @click="handleApprove(item)"
                   >
-                    {{ isApprovalSubmitting(item) ? 'Đang xử lý…' : 'Phê duyệt' }}
+                    {{ t(isApprovalSubmitting(item) ? 'admin.working' : 'admin.approveAction') }}
                   </button>
 
                   <template v-if="confirmingRejectKey !== getApprovalKey(item)">
@@ -355,18 +358,18 @@
                       :disabled="isApprovalSubmitting(item)"
                       @click="requestRejectConfirm(item)"
                     >
-                      Từ chối / Xóa
+                      {{ t('admin.rejectOrDelete') }}
                     </button>
                   </template>
                   <div v-else class="reject-confirm-group">
-                    <span class="reject-confirm-label">Xác nhận xóa?</span>
+                    <span class="reject-confirm-label">{{ t('admin.confirmDeleteQuestion') }}</span>
                     <button
                       type="button"
                       class="admin-btn-reject-confirm"
                       :disabled="isApprovalSubmitting(item)"
                       @click="handleReject(item)"
                     >
-                      Xác nhận xóa
+                      {{ t('admin.confirmDelete') }}
                     </button>
                     <button
                       type="button"
@@ -374,7 +377,7 @@
                       :disabled="isApprovalSubmitting(item)"
                       @click="cancelRejectConfirm"
                     >
-                      Hủy
+                      {{ t('common.cancel') }}
                     </button>
                   </div>
                 </div>
@@ -382,31 +385,31 @@
 
               <dl class="approval-meta">
                 <div class="approval-meta-item">
-                  <dt>Email</dt>
+                  <dt>{{ t('common.email') }}</dt>
                   <dd>{{ item.email }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Bộ phận</dt>
-                  <dd>{{ item.department || 'Chưa có' }}</dd>
+                  <dt>{{ t('admin.department') }}</dt>
+                  <dd>{{ item.department || t('admin.noData') }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Mã nhân viên</dt>
-                  <dd>{{ item.employee_id || 'Chưa có' }}</dd>
+                  <dt>{{ t('admin.employeeId') }}</dt>
+                  <dd>{{ item.employee_id || t('admin.noData') }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Thời gian tạo</dt>
+                  <dt>{{ t('admin.createdAt') }}</dt>
                   <dd>{{ formatTimestamp(item.created_at) }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Cập nhật gần nhất</dt>
+                  <dt>{{ t('admin.updatedAt') }}</dt>
                   <dd>{{ formatTimestamp(item.updated_at) }}</dd>
                 </div>
                 <div v-if="item.approved" class="approval-meta-item">
-                  <dt>Người duyệt</dt>
+                  <dt>{{ t('admin.approvedBy') }}</dt>
                   <dd>{{ item.approved_by || '---' }}</dd>
                 </div>
                 <div v-if="item.approved" class="approval-meta-item">
-                  <dt>Thời gian duyệt</dt>
+                  <dt>{{ t('admin.approvedAt') }}</dt>
                   <dd>{{ formatTimestamp(item.approved_at) }}</dd>
                 </div>
               </dl>
@@ -421,15 +424,14 @@
           aria-labelledby="admin-tab-site-changes"
         >
           <div class="admin-section-header">
-            <h2>Quản lý yêu cầu chuyển site</h2>
+            <h2>{{ t('admin.siteChangesTitle') }}</h2>
             <p>
-              Khi phê duyệt chuyển site, tài khoản Wazo ở site cũ sẽ bị xóa và hệ thống tạo lại tài
-              khoản mới trên site đích.
+              {{ t('admin.siteChangesDescription') }}
             </p>
           </div>
 
           <div class="admin-approval-toolbar">
-            <div class="admin-sub-tabs" role="tablist" aria-label="Trạng thái chuyển site">
+            <div class="admin-sub-tabs" role="tablist" :aria-label="t('admin.siteChangeStatus')">
               <button
                 type="button"
                 role="tab"
@@ -438,7 +440,7 @@
                 :aria-selected="siteChangeSubTab === 'pending'"
                 @click="selectSiteChangeSubTab('pending')"
               >
-                <span>Chờ chuyển</span>
+                <span>{{ t('admin.siteChangesPendingTab') }}</span>
                 <span class="admin-sub-badge">{{ pendingSiteChanges.length }}</span>
               </button>
               <button
@@ -449,7 +451,7 @@
                 :aria-selected="siteChangeSubTab === 'processed'"
                 @click="selectSiteChangeSubTab('processed')"
               >
-                <span>Đã xử lý</span>
+                <span>{{ t('admin.siteChangesProcessedTab') }}</span>
                 <span class="admin-sub-badge is-approved">{{ processedSiteChanges.length }}</span>
               </button>
             </div>
@@ -458,8 +460,8 @@
               <button
                 type="button"
                 class="admin-approval-refresh"
-                aria-label="Làm mới danh sách chuyển site"
-                title="Làm mới danh sách chuyển site"
+                :aria-label="t('admin.refreshSiteChanges')"
+                :title="t('admin.refreshSiteChanges')"
                 :disabled="loadingSiteChanges || loggingOut"
                 @click="refreshSiteChanges()"
               >
@@ -470,12 +472,12 @@
 
           <div v-if="siteChangeError" class="admin-alert is-error" role="alert">
             <UiIcon name="warning-outline" class="admin-alert-icon" />
-            <span>{{ siteChangeError }}</span>
+            <span>{{ renderAdminMessage(siteChangeError) }}</span>
           </div>
 
           <div v-if="siteChangeNotice" class="admin-alert is-success" role="status">
             <UiIcon name="info-outline" class="admin-alert-icon" />
-            <span>{{ siteChangeNotice }}</span>
+            <span>{{ renderAdminMessage(siteChangeNotice) }}</span>
           </div>
 
           <div
@@ -483,14 +485,16 @@
             class="admin-empty-box"
             role="status"
           >
-            Đang tải danh sách chuyển site…
+            {{ t('admin.siteChangesLoading') }}
           </div>
 
           <div v-else-if="!visibleSiteChanges.length" class="admin-empty-box">
             {{
-              siteChangeSubTab === 'pending'
-                ? 'Không có yêu cầu chuyển site nào đang chờ xử lý.'
-                : 'Chưa có yêu cầu chuyển site nào đã xử lý.'
+              t(
+                siteChangeSubTab === 'pending'
+                  ? 'admin.noPendingSiteChanges'
+                  : 'admin.noProcessedSiteChanges',
+              )
             }}
           </div>
 
@@ -520,7 +524,7 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="requestSiteChangeConfirm(item.id, 'approve')"
                       >
-                        Phê duyệt chuyển
+                        {{ t('admin.approveSiteChange') }}
                       </button>
                       <button
                         type="button"
@@ -528,7 +532,7 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="requestSiteChangeConfirm(item.id, 'reject')"
                       >
-                        Từ chối
+                        {{ t('admin.rejectSiteChange') }}
                       </button>
                     </template>
 
@@ -537,8 +541,12 @@
                       class="site-change-confirm-group"
                     >
                       <span class="site-change-confirm-note">
-                        Sẽ xóa tài khoản Wazo ở {{ getFromSiteLabel(item) }} và tạo tài khoản mới
-                        tại {{ getToSiteLabel(item) }}.
+                        {{
+                          t('admin.siteChangeWarning', {
+                            fromSite: getFromSiteLabel(item),
+                            toSite: getToSiteLabel(item),
+                          })
+                        }}
                       </span>
                       <button
                         type="button"
@@ -546,7 +554,13 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="handleApproveSiteChange(item)"
                       >
-                        {{ isSiteChangeSubmitting(item.id) ? 'Đang chuyển…' : 'Xác nhận chuyển' }}
+                        {{
+                          t(
+                            isSiteChangeSubmitting(item.id)
+                              ? 'admin.siteChangeSubmitting'
+                              : 'admin.confirmSiteChange',
+                          )
+                        }}
                       </button>
                       <button
                         type="button"
@@ -554,7 +568,7 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="cancelSiteChangeConfirm"
                       >
-                        Hủy
+                        {{ t('common.cancel') }}
                       </button>
                     </div>
 
@@ -564,8 +578,8 @@
                         type="text"
                         class="admin-inline-reason-input"
                         maxlength="500"
-                        placeholder="Lý do từ chối (tùy chọn)"
-                        aria-label="Lý do từ chối chuyển site"
+                        :placeholder="t('admin.rejectReasonPlaceholder')"
+                        :aria-label="t('admin.rejectReasonLabel')"
                         :disabled="isSiteChangeSubmitting(item.id)"
                       />
                       <button
@@ -574,7 +588,13 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="handleRejectSiteChange(item)"
                       >
-                        {{ isSiteChangeSubmitting(item.id) ? 'Đang xử lý…' : 'Xác nhận từ chối' }}
+                        {{
+                          t(
+                            isSiteChangeSubmitting(item.id)
+                              ? 'admin.working'
+                              : 'admin.confirmReject',
+                          )
+                        }}
                       </button>
                       <button
                         type="button"
@@ -582,7 +602,7 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="cancelSiteChangeConfirm"
                       >
-                        Hủy
+                        {{ t('common.cancel') }}
                       </button>
                     </div>
                   </template>
@@ -595,9 +615,11 @@
                     @click="handleApproveSiteChange(item)"
                   >
                     {{
-                      isSiteChangeSubmitting(item.id)
-                        ? 'Đang thử lại…'
-                        : 'Thử lại tạo tài khoản đích'
+                      t(
+                        isSiteChangeSubmitting(item.id)
+                          ? 'admin.retrySiteChangePending'
+                          : 'admin.retrySiteChange',
+                      )
                     }}
                   </button>
                 </div>
@@ -610,36 +632,33 @@
               >
                 <UiIcon name="warning-outline" class="admin-alert-icon" />
                 <span>
-                  {{
-                    item.error_detail ||
-                    'Tài khoản site cũ đã được xóa nhưng bước tạo tài khoản tại site đích chưa hoàn tất.'
-                  }}
+                  {{ formatSiteChangeFailure(item.error_detail) }}
                 </span>
               </div>
 
               <dl class="approval-meta">
                 <div class="approval-meta-item">
-                  <dt>Email</dt>
+                  <dt>{{ t('common.email') }}</dt>
                   <dd>{{ item.email }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Bộ phận</dt>
-                  <dd>{{ item.department || 'Chưa có' }}</dd>
+                  <dt>{{ t('admin.department') }}</dt>
+                  <dd>{{ item.department || t('admin.noData') }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Mã nhân viên</dt>
-                  <dd>{{ item.employee_id || 'Chưa có' }}</dd>
+                  <dt>{{ t('admin.employeeId') }}</dt>
+                  <dd>{{ item.employee_id || t('admin.noData') }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Tuyến chuyển</dt>
+                  <dt>{{ t('admin.siteChangeRoute') }}</dt>
                   <dd>{{ formatSiteRoute(item) }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Lý do</dt>
-                  <dd>{{ item.reason || 'Không ghi lý do' }}</dd>
+                  <dt>{{ t('admin.reason') }}</dt>
+                  <dd>{{ item.reason || t('admin.noReason') }}</dd>
                 </div>
                 <div class="approval-meta-item">
-                  <dt>Thời gian gửi</dt>
+                  <dt>{{ t('admin.sentAt') }}</dt>
                   <dd>{{ formatTimestamp(item.created_at) }}</dd>
                 </div>
                 <div
@@ -651,7 +670,7 @@
                   "
                   class="approval-meta-item"
                 >
-                  <dt>Người xử lý</dt>
+                  <dt>{{ t('admin.reviewedBy') }}</dt>
                   <dd>{{ item.reviewed_by || '---' }}</dd>
                 </div>
                 <div
@@ -660,14 +679,14 @@
                   "
                   class="approval-meta-item"
                 >
-                  <dt>Thời gian xử lý</dt>
+                  <dt>{{ t('admin.reviewedAt') }}</dt>
                   <dd>{{ formatTimestamp(item.reviewed_at || item.updated_at) }}</dd>
                 </div>
                 <div
                   v-if="item.status === 'rejected' && item.error_detail"
                   class="approval-meta-item"
                 >
-                  <dt>Ghi chú từ chối</dt>
+                  <dt>{{ t('admin.rejectNote') }}</dt>
                   <dd>{{ item.error_detail }}</dd>
                 </div>
               </dl>
@@ -681,8 +700,10 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
+import { languageTag, t, translateError } from '@/i18n/index.js'
 import {
   approveAdminRegistration,
   approveAdminSiteChange,
@@ -698,11 +719,11 @@ import {
   rejectAdminSiteChange,
 } from '@/services/auth/adminApi.js'
 
-const SITE_CHANGE_STATUS_LABELS = {
-  pending: 'Chờ duyệt',
-  migration_partial: 'Chưa hoàn tất bước đích',
-  approved: 'Đã chuyển',
-  rejected: 'Từ chối',
+const SITE_CHANGE_STATUS_KEYS = {
+  pending: 'admin.siteChangeStatusPending',
+  migration_partial: 'admin.siteChangeStatusPartial',
+  approved: 'admin.siteChangeStatusApproved',
+  rejected: 'admin.rejectSiteChange',
 }
 
 const SITE_CHANGE_STATUS_CLASSES = {
@@ -719,8 +740,8 @@ const password = ref('')
 const showPassword = ref(false)
 const loggingIn = ref(false)
 const loggingOut = ref(false)
-const loginError = ref('')
-const consoleError = ref('')
+const loginError = ref(null)
+const consoleError = ref(null)
 
 const activeMainTab = ref('search')
 const adminSites = ref([])
@@ -731,16 +752,16 @@ const approvalSubTab = ref('pending')
 const selectedApprovalSite = ref('')
 const approvals = ref([])
 const loadingApprovals = ref(false)
-const approvalError = ref('')
-const approvalNotice = ref('')
+const approvalError = ref(null)
+const approvalNotice = ref(null)
 const pendingApprovalKeys = ref({})
 const confirmingRejectKey = ref('')
 
 const siteChangeSubTab = ref('pending')
 const siteChanges = ref([])
 const loadingSiteChanges = ref(false)
-const siteChangeError = ref('')
-const siteChangeNotice = ref('')
+const siteChangeError = ref(null)
+const siteChangeNotice = ref(null)
 const pendingSiteChangeIds = ref({})
 const confirmingSiteChangeAction = ref(null)
 const siteChangeRejectReason = ref('')
@@ -838,9 +859,12 @@ function isProcessedSiteChange(item) {
   return item?.status === 'approved' || item?.status === 'rejected'
 }
 
-/** Chuyển mã trạng thái yêu cầu chuyển site sang nhãn tiếng Việt rõ nghĩa. */
+/** Dịch mã trạng thái yêu cầu chuyển site sang nhãn theo ngôn ngữ giao diện. */
 function getSiteChangeStatusLabel(status) {
-  return SITE_CHANGE_STATUS_LABELS[status] || String(status || 'Chưa rõ')
+  const translationKey = Object.hasOwn(SITE_CHANGE_STATUS_KEYS, status)
+    ? SITE_CHANGE_STATUS_KEYS[status]
+    : 'admin.siteChangeStatusUnknown'
+  return t(translationKey)
 }
 
 /** Chuyển mã trạng thái yêu cầu chuyển site sang lớp CSS huy hiệu tương ứng. */
@@ -908,13 +932,25 @@ function togglePasswordVisibility() {
   showPassword.value = !showPassword.value
 }
 
-/** Chuyển lỗi đăng nhập quản trị sang thông điệp tiếng Việt rõ ràng. */
+/** Dịch lỗi hoặc thông báo lúc hiển thị để nội dung đang mở cập nhật theo ngôn ngữ. */
+function renderAdminMessage({ key, params, error }) {
+  return error ? translateError(error, key) : t(key, params)
+}
+
+/** Xác định loại lỗi đăng nhập để thông báo phân biệt lỗi kết nối và sai thông tin xác thực. */
 function formatAdminLoginError(error) {
   const message = String(error?.message || '')
   if (error?.name === 'TypeError' || /failed to fetch|network/i.test(message)) {
-    return 'Không kết nối được máy chủ quản trị. Vui lòng kiểm tra mạng và thử lại.'
+    return { key: 'admin.networkFailed' }
   }
-  return message || 'Đăng nhập quản trị thất bại. Vui lòng thử lại.'
+  const key = error?.status === 401 ? 'admin.invalidCredentials' : 'admin.loginFailed'
+  return { error, key }
+}
+
+/** Dịch mã lỗi đã lưu trong thẻ chuyển site; bản ghi cũ thiếu mã dùng thông báo bước đích. */
+function formatSiteChangeFailure(detail) {
+  const code = String(detail || '').match(/^([A-Z][A-Z0-9_]+):/)?.[1]
+  return translateError({ code }, 'admin.siteChangePartialFailure')
 }
 
 /** Xóa toàn bộ dữ liệu nhạy cảm và trạng thái tạm thời của bảng điều khiển quản trị. */
@@ -934,24 +970,24 @@ function resetAdminConsoleState() {
   selectedDirectorySite.value = ''
   selectedApprovalSite.value = ''
   approvals.value = []
-  approvalError.value = ''
-  approvalNotice.value = ''
+  approvalError.value = null
+  approvalNotice.value = null
   confirmingRejectKey.value = ''
   pendingApprovalKeys.value = {}
   siteChanges.value = []
-  siteChangeError.value = ''
-  siteChangeNotice.value = ''
+  siteChangeError.value = null
+  siteChangeNotice.value = null
   confirmingSiteChangeAction.value = null
   siteChangeRejectReason.value = ''
   pendingSiteChangeIds.value = {}
-  consoleError.value = ''
+  consoleError.value = null
 }
 
 /** Chuyển giao diện về màn hình đăng nhập khi cookie quản trị hết hạn hoặc trả 401. */
 function handleAdminUnauthorized(error) {
   if (error?.status !== 401) return false
   resetAdminConsoleState()
-  loginError.value = error.message || 'Phiên quản trị đã hết hạn. Vui lòng đăng nhập lại.'
+  loginError.value = { error, key: 'admin.sessionExpired' }
   return true
 }
 
@@ -961,7 +997,7 @@ function formatTimestamp(value) {
   if (!raw) return '---'
   const parsed = Date.parse(raw)
   if (Number.isNaN(parsed)) return raw
-  return new Intl.DateTimeFormat('vi-VN', {
+  return new Intl.DateTimeFormat(languageTag.value, {
     dateStyle: 'short',
     timeStyle: 'medium',
   }).format(new Date(parsed))
@@ -1037,7 +1073,7 @@ async function loadAdminSites(sessionEpoch = adminSessionEpoch) {
   } catch (error) {
     if (!active || sessionEpoch !== adminSessionEpoch) return
     if (handleAdminUnauthorized(error)) return
-    consoleError.value = error.message || 'Không tải được danh sách site.'
+    consoleError.value = { error, key: 'admin.sitesLoadFailed' }
   }
 }
 
@@ -1048,7 +1084,7 @@ async function refreshApprovals(force = false) {
   const requestToken = ++approvalRequestToken
   const requestedSite = selectedApprovalSite.value
   loadingApprovals.value = true
-  approvalError.value = ''
+  approvalError.value = null
   try {
     const data = await fetchAdminApprovals(requestedSite)
     // Kiểm tra thế hệ phiên, mã lượt gọi và bộ lọc site để không ghi đè dữ liệu từ request cũ hơn.
@@ -1066,7 +1102,7 @@ async function refreshApprovals(force = false) {
       return
     }
     if (handleAdminUnauthorized(error)) return
-    approvalError.value = error.message || 'Không tải được danh sách phê duyệt.'
+    approvalError.value = { error, key: 'admin.approvalsLoadFailed' }
   } finally {
     if (active && sessionEpoch === adminSessionEpoch && requestToken === approvalRequestToken) {
       loadingApprovals.value = false
@@ -1080,7 +1116,7 @@ async function refreshSiteChanges(force = false) {
   const sessionEpoch = adminSessionEpoch
   const requestToken = ++siteChangeRequestToken
   loadingSiteChanges.value = true
-  siteChangeError.value = ''
+  siteChangeError.value = null
   try {
     const data = await fetchAdminSiteChanges()
     if (!active || sessionEpoch !== adminSessionEpoch || requestToken !== siteChangeRequestToken) {
@@ -1092,7 +1128,7 @@ async function refreshSiteChanges(force = false) {
       return
     }
     if (handleAdminUnauthorized(error)) return
-    siteChangeError.value = error.message || 'Không tải được danh sách chuyển site.'
+    siteChangeError.value = { error, key: 'admin.siteChangesLoadFailed' }
   } finally {
     if (active && sessionEpoch === adminSessionEpoch && requestToken === siteChangeRequestToken) {
       loadingSiteChanges.value = false
@@ -1109,7 +1145,7 @@ async function loadInitialConsoleData() {
 /** Khôi phục phiên quản trị nếu trình duyệt còn cookie hợp lệ khi mở trang /admin. */
 async function initializeAdminSession() {
   checkingSession.value = true
-  loginError.value = ''
+  loginError.value = null
   try {
     const session = await getAdminSession()
     if (!active) return
@@ -1135,8 +1171,8 @@ async function handleLogin() {
   const trimmedUsername = username.value.trim()
   if (loggingIn.value || !trimmedUsername || !password.value) return
   loggingIn.value = true
-  loginError.value = ''
-  consoleError.value = ''
+  loginError.value = null
+  consoleError.value = null
   try {
     const data = await loginAdmin(trimmedUsername, password.value)
     if (!active) return
@@ -1160,7 +1196,7 @@ async function handleLogin() {
 async function handleLogout() {
   if (loggingOut.value) return
   loggingOut.value = true
-  consoleError.value = ''
+  consoleError.value = null
   try {
     await logoutAdmin()
     if (!active) return
@@ -1173,7 +1209,7 @@ async function handleLogout() {
   } catch (error) {
     if (!active) return
     if (!handleAdminUnauthorized(error)) {
-      consoleError.value = error.message || 'Không đăng xuất được phiên quản trị.'
+      consoleError.value = { error, key: 'admin.logoutFailed' }
     }
   } finally {
     if (active) loggingOut.value = false
@@ -1183,7 +1219,7 @@ async function handleLogout() {
 /** Chuyển tab chính giữa Tìm kiếm, Phê duyệt và Chuyển site; đồng bộ dữ liệu tương ứng. */
 function selectMainTab(tab) {
   activeMainTab.value = tab
-  consoleError.value = ''
+  consoleError.value = null
   if (tab === 'search' && pendingDirectorySwitchWhileInactive) {
     pendingDirectorySwitchWhileInactive = false
     void triggerDirectorySiteReload()
@@ -1239,8 +1275,8 @@ async function handleApprove(item) {
   const targetKey = getApprovalKey(item)
   const sessionEpoch = adminSessionEpoch
   setApprovalSubmitting(item, true)
-  approvalError.value = ''
-  approvalNotice.value = ''
+  approvalError.value = null
+  approvalNotice.value = null
   if (confirmingRejectKey.value === targetKey) confirmingRejectKey.value = ''
   try {
     const result = await approveAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
@@ -1254,11 +1290,13 @@ async function handleApprove(item) {
     } else {
       await refreshApprovals()
     }
-    approvalNotice.value = `Đã phê duyệt tài khoản ${email}.`
+    // Lần làm mới có thể kết thúc sau khi phiên đã đổi; không hiện thông báo của phiên cũ.
+    if (!active || sessionEpoch !== adminSessionEpoch) return
+    approvalNotice.value = { key: 'admin.approveSuccess', params: { email } }
   } catch (error) {
     if (!active || sessionEpoch !== adminSessionEpoch) return
     if (handleAdminUnauthorized(error)) return
-    approvalError.value = error.message || 'Không thể phê duyệt tài khoản này.'
+    approvalError.value = { error, key: 'admin.approveFailed' }
   } finally {
     if (active && sessionEpoch === adminSessionEpoch) setApprovalSubmitting(item, false)
   }
@@ -1267,7 +1305,7 @@ async function handleApprove(item) {
 /** Mở bước xác nhận xóa/từ chối ngay trên thẻ để tránh bấm nhầm thao tác xóa. */
 function requestRejectConfirm(item) {
   confirmingRejectKey.value = getApprovalKey(item)
-  approvalError.value = ''
+  approvalError.value = null
 }
 
 /** Đóng bước xác nhận xóa/từ chối khi quản trị viên đổi ý. */
@@ -1282,8 +1320,8 @@ async function handleReject(item) {
   const targetKey = getApprovalKey(item)
   const sessionEpoch = adminSessionEpoch
   setApprovalSubmitting(item, true)
-  approvalError.value = ''
-  approvalNotice.value = ''
+  approvalError.value = null
+  approvalNotice.value = null
   try {
     await rejectAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
     if (!active || sessionEpoch !== adminSessionEpoch) return
@@ -1293,11 +1331,11 @@ async function handleReject(item) {
       return getApprovalKey(entry) !== targetKey
     }
     approvals.value = approvals.value.filter(keepOtherApprovals)
-    approvalNotice.value = `Đã từ chối và xóa yêu cầu của ${email}.`
+    approvalNotice.value = { key: 'admin.rejectSuccess', params: { email } }
   } catch (error) {
     if (!active || sessionEpoch !== adminSessionEpoch) return
     if (handleAdminUnauthorized(error)) return
-    approvalError.value = error.message || 'Không thể từ chối hoặc xóa yêu cầu này.'
+    approvalError.value = { error, key: 'admin.rejectFailed' }
   } finally {
     if (active && sessionEpoch === adminSessionEpoch) setApprovalSubmitting(item, false)
   }
@@ -1307,7 +1345,7 @@ async function handleReject(item) {
 function requestSiteChangeConfirm(requestId, action) {
   confirmingSiteChangeAction.value = { id: requestId, action }
   siteChangeRejectReason.value = ''
-  siteChangeError.value = ''
+  siteChangeError.value = null
 }
 
 /** Đóng hộp xác nhận thao tác chuyển site khi quản trị viên hủy bỏ. */
@@ -1322,8 +1360,8 @@ async function handleApproveSiteChange(item) {
   if (!requestId || isSiteChangeSubmitting(requestId)) return
   const sessionEpoch = adminSessionEpoch
   setSiteChangeSubmitting(requestId, true)
-  siteChangeError.value = ''
-  siteChangeNotice.value = ''
+  siteChangeError.value = null
+  siteChangeNotice.value = null
   try {
     const result = await approveAdminSiteChange(requestId, getAdminCsrfToken())
     if (!active || sessionEpoch !== adminSessionEpoch) return
@@ -1337,12 +1375,17 @@ async function handleApproveSiteChange(item) {
     } else {
       await refreshSiteChanges()
     }
-    siteChangeNotice.value = `Đã hoàn tất chuyển site cho ${item.email} (${formatSiteRoute(item)}).`
+    // Không gắn xác nhận thao tác này vào phiên quản trị khác sau khi làm mới danh sách.
+    if (!active || sessionEpoch !== adminSessionEpoch) return
+    siteChangeNotice.value = {
+      key: 'admin.siteChangeSuccess',
+      params: { email: item.email, route: formatSiteRoute(item) },
+    }
   } catch (error) {
     if (!active || sessionEpoch !== adminSessionEpoch) return
     if (handleAdminUnauthorized(error)) return
     confirmingSiteChangeAction.value = null
-    siteChangeError.value = error.message || 'Không thể thực hiện chuyển site.'
+    siteChangeError.value = { error, key: 'admin.siteChangeFailed' }
     // Làm mới lại danh sách để hiển thị ngay trạng thái migration_partial và nút thử lại nếu bước đích vừa lỗi.
     await refreshSiteChanges(true)
   } finally {
@@ -1357,8 +1400,8 @@ async function handleRejectSiteChange(item) {
   const sessionEpoch = adminSessionEpoch
   const reason = siteChangeRejectReason.value.trim()
   setSiteChangeSubmitting(requestId, true)
-  siteChangeError.value = ''
-  siteChangeNotice.value = ''
+  siteChangeError.value = null
+  siteChangeNotice.value = null
   try {
     const result = await rejectAdminSiteChange(requestId, getAdminCsrfToken(), reason)
     if (!active || sessionEpoch !== adminSessionEpoch) return
@@ -1373,11 +1416,13 @@ async function handleRejectSiteChange(item) {
     } else {
       await refreshSiteChanges()
     }
-    siteChangeNotice.value = `Đã từ chối yêu cầu chuyển site của ${item.email}.`
+    // Lần làm mới có thể kết thúc sau khi phiên hết hạn; lúc đó màn hình đã trở về đăng nhập.
+    if (!active || sessionEpoch !== adminSessionEpoch) return
+    siteChangeNotice.value = { key: 'admin.siteChangeRejectSuccess', params: { email: item.email } }
   } catch (error) {
     if (!active || sessionEpoch !== adminSessionEpoch) return
     if (handleAdminUnauthorized(error)) return
-    siteChangeError.value = error.message || 'Không thể từ chối yêu cầu chuyển site này.'
+    siteChangeError.value = { error, key: 'admin.siteChangeRejectFailed' }
   } finally {
     if (active && sessionEpoch === adminSessionEpoch) setSiteChangeSubmitting(requestId, false)
   }
@@ -2220,6 +2265,8 @@ onUnmounted(cleanupAdminView)
 
   .admin-header-actions {
     flex-wrap: wrap;
+    flex-shrink: 1;
+    min-width: 0;
   }
 
   .admin-main {

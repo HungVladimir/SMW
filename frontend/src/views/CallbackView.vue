@@ -1,46 +1,52 @@
 <template>
   <main class="callback-panel">
-    <h1>Đăng nhập Single ID</h1>
-    <p role="status">{{ status }}</p>
+    <div class="callback-header">
+      <h1>{{ t('callback.title') }}</h1>
+      <LanguageSelector compact />
+    </div>
+    <p role="status">{{ t(statusKey) }}</p>
     <dl v-if="profile">
-      <dt>Họ tên</dt>
+      <dt>{{ t('callback.fullName') }}</dt>
       <dd>{{ profile.name }}</dd>
-      <dt>Email</dt>
+      <dt>{{ t('common.email') }}</dt>
       <dd>{{ profile.email }}</dd>
-      <dt>Mã nhân viên</dt>
-      <dd>{{ profile.employee_id || 'Chưa được IdP cung cấp' }}</dd>
-      <dt>Bộ phận</dt>
-      <dd>{{ profile.department || 'Chưa được IdP cung cấp' }}</dd>
+      <dt>{{ t('callback.employeeId') }}</dt>
+      <dd>{{ profile.employee_id || t('callback.profileFieldUnavailable') }}</dd>
+      <dt>{{ t('callback.department') }}</dt>
+      <dd>{{ profile.department || t('callback.profileFieldUnavailable') }}</dd>
     </dl>
     <div v-if="approvalPending && errorMessage" class="approval-notice" role="status">
-      <strong class="approval-notice-title">Tài khoản đang chờ phê duyệt</strong>
+      <strong class="approval-notice-title">{{ t('callback.approvalPendingTitle') }}</strong>
       <p v-if="approvalSiteLabel" class="approval-site-label">
-        Site đăng ký: <strong>{{ approvalSiteLabel }}</strong>
+        {{ t('callback.approvalSite', { site: approvalSiteLabel }) }}
       </p>
       <p class="approval-notice-text">{{ errorMessage }}</p>
     </div>
     <div v-else-if="siteChangeInfo" class="site-change-notice" role="status">
-      <strong class="site-change-title">Tài khoản đang thuộc tổng đài khác</strong>
+      <strong class="site-change-title">{{ t('callback.siteChangeTitle') }}</strong>
       <p class="site-change-desc">
-        Tài khoản hiện đang thuộc site <strong>{{ currentSiteLabel }}</strong
-        >, khác với site bạn vừa chọn <strong>{{ requestedSiteLabel }}</strong
-        >.
+        {{
+          t('callback.siteChangeDescription', {
+            currentSite: currentSiteLabel,
+            requestedSite: requestedSiteLabel,
+          })
+        }}
       </p>
       <div v-if="siteChangeInfo.pending_request" class="site-change-pending-box">
         <p class="site-change-pending-text">{{ pendingSiteChangeStatusText }}</p>
         <p v-if="siteChangeInfo.pending_request.reason" class="site-change-pending-reason">
-          Lý do: {{ siteChangeInfo.pending_request.reason }}
+          {{ t('callback.siteChangeReason', { reason: siteChangeInfo.pending_request.reason }) }}
         </p>
       </div>
-      <p v-if="siteChangeNotice" class="site-change-confirm" role="status">
-        {{ siteChangeNotice }}
+      <p v-if="siteChangeRequested" class="site-change-confirm" role="status">
+        {{ t('callback.siteChangeRequested') }}
       </p>
       <p v-if="siteChangeError" class="site-change-error" role="alert">
         {{ siteChangeError }}
       </p>
       <div v-if="!siteChangeInfo.pending_request" class="site-change-form">
         <label for="site-change-reason" class="site-change-label">
-          Lý do chuyển site (không bắt buộc)
+          {{ t('callback.siteChangeReasonLabel') }}
         </label>
         <textarea
           id="site-change-reason"
@@ -48,7 +54,7 @@
           rows="2"
           maxlength="500"
           class="site-change-input"
-          placeholder="Nhập lý do để quản trị viên xem xét phê duyệt…"
+          :placeholder="t('callback.siteChangeReasonPlaceholder')"
           :disabled="working || submittingSiteChange"
         />
         <button
@@ -59,8 +65,8 @@
         >
           {{
             submittingSiteChange
-              ? 'Đang gửi yêu cầu…'
-              : `Gửi yêu cầu chuyển sang ${requestedSiteLabel}`
+              ? t('callback.sendingSiteChange')
+              : t('callback.requestSiteChange', { site: requestedSiteLabel })
           }}
         </button>
       </div>
@@ -80,13 +86,13 @@
       class="cert-notice"
       role="status"
     >
-      <strong class="cert-notice-title">Cần xác nhận chứng chỉ bảo mật tổng đài</strong>
+      <strong class="cert-notice-title">{{ t('site.certificateTitle') }}</strong>
       <p class="cert-notice-text">{{ errorMessage }}</p>
       <p
         v-if="certificateTrust.popupBlocked.value && certificateTrust.certificateUrl.value"
         class="cert-fallback-text"
       >
-        Trình duyệt đã chặn cửa sổ bật lên. Vui lòng mở
+        {{ t('site.certificatePopupBlocked') }}
         <a
           :href="certificateTrust.certificateUrl.value"
           target="_blank"
@@ -95,10 +101,13 @@
           @click="certificateTrust.startCertificateWatcher"
           >{{ certificateTrust.certificateUrl.value }}</a
         >
-        để xác nhận tin cậy rồi quay lại trang này để hệ thống tự động kết nối tiếp.
+        {{ t('site.certificateResume') }}
       </p>
     </div>
     <p v-else-if="errorMessage" role="alert">{{ errorMessage }}</p>
+    <p v-if="route.query.request_id" class="callback-request-id">
+      {{ t('callback.requestId', { id: route.query.request_id }) }}
+    </p>
     <div
       v-if="
         (certificateTrust.certificateUntrusted.value && certificateTrust.certificateUrl.value) ||
@@ -113,7 +122,7 @@
         :disabled="working"
         @click="certificateTrust.openCertificateTrustPopup"
       >
-        Xác nhận chứng chỉ tổng đài
+        {{ t('site.verifyCertificate') }}
       </button>
       <button
         v-else-if="!profile && !approvalPending && !siteChangeInfo && errorMessage"
@@ -121,7 +130,7 @@
         :disabled="working"
         @click="restartLogin"
       >
-        Đăng nhập lại Single ID
+        {{ t('callback.restartLogin') }}
       </button>
     </div>
   </main>
@@ -130,20 +139,22 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { authService } from '@/services/index.js'
 import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
+import { t, translateError } from '@/i18n/index.js'
 
 const router = useRouter()
 const route = useRoute()
 const profile = ref(null)
-const status = ref('Đang kiểm tra phiên Single ID…')
-const errorMessage = ref('')
+const statusKey = ref('callback.checkingSession')
+const loginIssue = ref(null)
 const approvalPending = ref(false)
 const approvalSiteLabel = ref('')
 const siteChangeInfo = ref(null)
 const siteChangeReason = ref('')
-const siteChangeNotice = ref('')
-const siteChangeError = ref('')
+const siteChangeRequested = ref(false)
+const siteChangeIssue = ref(null)
 const submittingSiteChange = ref(false)
 const working = ref(false)
 const selectedSiteKey = ref('')
@@ -152,6 +163,19 @@ const selectedSiteInfo = ref(null)
 let active = true
 let completed = false
 let csrfToken = ''
+
+/** Dịch lỗi đăng nhập theo ngôn ngữ đang chọn, kể cả sau khi lỗi đã xuất hiện. */
+const errorMessage = computed(function resolveLoginErrorMessage() {
+  if (!loginIssue.value) return ''
+  const { error, key } = loginIssue.value
+  return error ? translateError(error, key) : t(key)
+})
+
+/** Dịch lỗi gửi yêu cầu chuyển site khi khung báo lỗi được hiển thị. */
+const siteChangeError = computed(function resolveSiteChangeErrorMessage() {
+  if (!siteChangeIssue.value) return ''
+  return translateError(siteChangeIssue.value, 'callback.siteChangeFailed')
+})
 
 /** Đọc site đã chọn trước khi điều hướng IdP để giữ đúng tổng đài nếu backend chưa trả kèm. */
 function readStoredSelectedSite() {
@@ -188,7 +212,7 @@ const currentSiteKey = computed(resolveCurrentSiteKey)
 /** Trích nhãn hiển thị của site hiện hành mà tài khoản đang trực thuộc. */
 function resolveCurrentSiteLabel() {
   const site = siteChangeInfo.value?.current_site
-  return String(site?.label || site?.key || 'hiện tại').trim()
+  return String(site?.label || site?.key || '').trim() || t('callback.currentSite')
 }
 const currentSiteLabel = computed(resolveCurrentSiteLabel)
 
@@ -201,7 +225,8 @@ const requestedSiteKey = computed(resolveRequestedSiteKey)
 /** Trích nhãn hiển thị của site đích mà người dùng vừa yêu cầu truy cập. */
 function resolveRequestedSiteLabel() {
   const site = siteChangeInfo.value?.requested_site
-  return String(site?.label || site?.key || selectedSiteInfo.value?.label || 'đã chọn').trim()
+  const label = site?.label || site?.key || selectedSiteInfo.value?.label
+  return String(label || '').trim() || t('callback.requestedSite')
 }
 const requestedSiteLabel = computed(resolveRequestedSiteLabel)
 
@@ -214,24 +239,25 @@ function formatPendingSiteChangeStatus() {
       ? requestedSiteLabel.value
       : String(pending.to_site || '').toUpperCase()
   if (pending.status === 'migration_partial') {
-    return `Yêu cầu chuyển sang ${targetLabel} đang chờ quản trị viên hoàn tất bước tạo tài khoản đích.`
+    return t('callback.siteChangeProvisioningPending', { site: targetLabel })
   }
-  return `Bạn đang có yêu cầu chuyển sang ${targetLabel} chờ quản trị viên phê duyệt.`
+  return t('callback.siteChangeApprovalPending', { site: targetLabel })
 }
 const pendingSiteChangeStatusText = computed(formatPendingSiteChangeStatus)
 
 /** Chọn nhãn nút vào lại site cũ phù hợp trước và sau khi người dùng gửi yêu cầu chuyển site. */
 function formatCurrentSiteEnterLabel() {
-  const prefix = siteChangeInfo.value?.pending_request ? 'Vào dùng' : 'Vào lại'
-  return `${prefix} ${currentSiteLabel.value}`
+  const key = siteChangeInfo.value?.pending_request
+    ? 'callback.useCurrentSite'
+    : 'callback.returnToCurrentSite'
+  return t(key, { site: currentSiteLabel.value })
 }
 const currentSiteEnterButtonLabel = computed(formatCurrentSiteEnterLabel)
 
 /** Cập nhật thông điệp hướng dẫn khi kết nối TLS tới tổng đài chưa được trình duyệt tin cậy. */
-function applyUntrustedCertificateMessages() {
-  status.value = 'Trình duyệt cần xác nhận chứng chỉ máy chủ tổng đài trước khi kết nối.'
-  errorMessage.value =
-    'Bấm "Xác nhận chứng chỉ tổng đài", chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng cửa sổ vừa mở.'
+function applyUntrustedCertificateMessages(messageKey = 'callback.certificateRequired') {
+  statusKey.value = messageKey
+  loginIssue.value = { key: 'site.certificateInstructions' }
 }
 
 /** Kiểm tra kết nối TLS tới tổng đài trước khi gọi phiên Wazo để tránh lỗi giả lệch danh tính. */
@@ -250,9 +276,9 @@ async function connectWazo(siteKeyOverride = '') {
   approvalPending.value = false
   approvalSiteLabel.value = ''
   siteChangeInfo.value = null
-  siteChangeError.value = ''
-  errorMessage.value = ''
-  status.value = 'Đã xác thực Single ID. Đang tìm hoặc cấp tài khoản Wazo…'
+  siteChangeIssue.value = null
+  loginIssue.value = null
+  statusKey.value = 'callback.connectingWazo'
   const targetSiteKey = String(siteKeyOverride || selectedSiteKey.value || '').trim()
   try {
     if (targetSiteKey) {
@@ -277,33 +303,30 @@ async function connectWazo(siteKeyOverride = '') {
           targetSiteKey ||
           '',
       ).trim()
-      status.value = 'Tài khoản Single ID đã xác thực nhưng đang chờ quản trị viên phê duyệt.'
-      errorMessage.value = error.message
+      statusKey.value = 'callback.approvalPendingStatus'
+      loginIssue.value = { error, key: 'callback.approvalPendingMessage' }
       return
     }
     if (error?.code === 'SITE_CHANGE_REQUIRED') {
       siteChangeInfo.value = {
-        message: error.message,
         current_site: error?.details?.current_site || {},
         requested_site: error?.details?.requested_site || {},
         pending_request: error?.details?.pending_request || null,
       }
       siteChangeReason.value = ''
-      siteChangeNotice.value = ''
-      siteChangeError.value = ''
-      status.value = 'Tài khoản đang được cấp trên một site khác.'
-      errorMessage.value = ''
+      siteChangeRequested.value = false
+      siteChangeIssue.value = null
+      statusKey.value = 'callback.accountAtAnotherSite'
+      loginIssue.value = null
       return
     }
     if (error?.code === 'WAZO_CERTIFICATE_UNTRUSTED') {
       certificateTrust.markCertificateUntrusted()
-      status.value = 'Trình duyệt chưa tin cậy chứng chỉ bảo mật máy chủ tổng đài.'
-      errorMessage.value =
-        'Bấm "Xác nhận chứng chỉ tổng đài", chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng cửa sổ vừa mở.'
+      applyUntrustedCertificateMessages('callback.certificateUntrusted')
       return
     }
-    status.value = 'Đã nhận hồ sơ Single ID; chưa hoàn tất kết nối Wazo.'
-    errorMessage.value = error.message
+    statusKey.value = 'callback.wazoConnectionIncomplete'
+    loginIssue.value = { error, key: 'callback.wazoConnectionFailed' }
   } finally {
     working.value = false
   }
@@ -320,8 +343,8 @@ async function enterCurrentSite() {
   selectedSiteKey.value = key
   selectedSiteInfo.value = currentSite
   siteChangeInfo.value = null
-  siteChangeNotice.value = ''
-  siteChangeError.value = ''
+  siteChangeRequested.value = false
+  siteChangeIssue.value = null
   if (await checkCertificateBeforeConnect()) {
     await connectWazo(key)
   }
@@ -332,8 +355,8 @@ async function submitSiteChangeRequest() {
   const targetKey = requestedSiteKey.value
   if (!targetKey || working.value || submittingSiteChange.value) return
   submittingSiteChange.value = true
-  siteChangeError.value = ''
-  siteChangeNotice.value = ''
+  siteChangeIssue.value = null
+  siteChangeRequested.value = false
   try {
     const result = await authService.requestSiteChange(
       targetKey,
@@ -352,12 +375,10 @@ async function submitSiteChangeRequest() {
         },
       }
     }
-    siteChangeNotice.value =
-      'Đã gửi yêu cầu chuyển site tới quản trị viên. Trong lúc chờ duyệt, bạn vẫn có thể vào dùng site hiện tại.'
+    siteChangeRequested.value = true
   } catch (error) {
     if (active) {
-      siteChangeError.value =
-        error?.message || 'Không gửi được yêu cầu chuyển site. Vui lòng thử lại.'
+      siteChangeIssue.value = error
     }
   } finally {
     if (active) submittingSiteChange.value = false
@@ -376,8 +397,11 @@ function restartLogin() {
 /** Khởi động kiểm tra hồ sơ Single ID, đối chiếu TLS và kết nối phiên Wazo ngay khi mở callback. */
 async function initializeCallbackView() {
   if (route.query.error) {
-    status.value = 'Single ID chưa hoàn tất đăng nhập.'
-    errorMessage.value = 'Yêu cầu đã bị từ chối hoặc hủy ở IdP. Vui lòng đăng nhập lại.'
+    statusKey.value = 'callback.loginIncomplete'
+    loginIssue.value =
+      route.query.error === 'idp_denied'
+        ? { key: 'callback.idpLoginCanceled' }
+        : { error: { code: route.query.error }, key: 'callback.idpLoginFailed' }
     return
   }
   try {
@@ -396,8 +420,8 @@ async function initializeCallbackView() {
     }
   } catch (error) {
     if (active) {
-      status.value = 'Không lấy được hồ sơ Single ID.'
-      errorMessage.value = error.message
+      statusKey.value = 'callback.profileUnavailable'
+      loginIssue.value = { error, key: 'callback.profileRequestFailed' }
     }
   }
 }
@@ -434,8 +458,16 @@ onUnmounted(cleanupCallbackView)
   background: white;
   color: #0f172a;
 }
-h1 {
+.callback-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 20px;
+}
+.callback-header h1 {
+  margin: 0;
 }
 p {
   margin: 14px 0;
@@ -456,6 +488,11 @@ dd {
 }
 [role='alert'] {
   color: #b91c1c;
+}
+.callback-request-id {
+  color: #475569;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
 }
 .approval-notice {
   margin: 18px 0;

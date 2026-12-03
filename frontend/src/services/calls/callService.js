@@ -1,3 +1,4 @@
+import { localizedError, t, translateError } from '@/i18n/index.js'
 import { normalizeExtension, getContactCallRestriction } from '../../utils/callPolicy.js'
 import { createPhoneEventHandlers } from './phoneEvents.js'
 import {
@@ -86,7 +87,7 @@ export class CallService {
   connect() {
     // Chặn mở WebRTC Phone khi phiên xác thực chưa sẵn sàng để tránh gửi đăng ký SIP vô hiệu.
     if (!this.authService.isAuthenticated())
-      return Promise.reject(new Error('Cần đăng nhập trước khi kết nối thoại.'))
+      return Promise.reject(localizedError('logic.calls.signInRequired'))
     if (callState.isRegistered) return Promise.resolve(true)
     // Dùng tác vụ đang chờ hoặc chặn thao tác trùng để tránh tạo nhiều request/SDK session song
     // song.
@@ -117,7 +118,8 @@ export class CallService {
       assertSessionContext(context)
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
       // đến muộn sau hủy/đổi phiên.
-      if (generation !== this.connectionGeneration) throw new Error('Kết nối thoại đã bị hủy.')
+      if (generation !== this.connectionGeneration)
+        throw localizedError('logic.calls.phoneConnectionCanceled')
       // SDK xóa listener trong connect(); gỡ thế hệ cũ rồi gắn sau khi SDK hoàn tất.
       this.detachPhoneListeners()
       const microphoneId = localStorage.getItem('smartcall_selected_mic')
@@ -134,7 +136,8 @@ export class CallService {
       assertSessionContext(context)
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
       // đến muộn sau hủy/đổi phiên.
-      if (generation !== this.connectionGeneration) throw new Error('Kết nối thoại đã bị hủy.')
+      if (generation !== this.connectionGeneration)
+        throw localizedError('logic.calls.phoneConnectionCanceled')
       this.attachPhoneListeners()
       // REGISTERED có thể phát sớm; đọc trạng thái thật thay vì suy từ token.
       if (this.sdk.Phone.phone?.isRegistered?.()) this._onRegisteredHandler()
@@ -142,7 +145,8 @@ export class CallService {
       assertSessionContext(context)
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
       // đến muộn sau hủy/đổi phiên.
-      if (generation !== this.connectionGeneration) throw new Error('Kết nối thoại đã bị hủy.')
+      if (generation !== this.connectionGeneration)
+        throw localizedError('logic.calls.phoneConnectionCanceled')
       this.phoneAdapter.disableSdkAutomaticHold()
 
       /** Đọc chính sách phát âm thanh hiện tại mỗi khi SDK chuẩn bị gắn media của một nhánh SIP. */
@@ -338,7 +342,7 @@ export class CallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: `⚠️ Nhánh máy lẻ ${endedSecExt} không thể kết nối hoặc đã rời nhóm`,
+          message: t('logic.calls.secondaryDisconnected', { extension: endedSecExt }),
           type: 'warning',
         },
       }),
@@ -490,7 +494,9 @@ export class CallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: `⚠️ Nhánh máy lẻ ${oldPrimaryExt || 'chính'} không thể kết nối hoặc đã kết thúc`,
+          message: t('logic.calls.primaryDisconnected', {
+            extension: oldPrimaryExt || t('logic.calls.primaryCallLeg'),
+          }),
           type: 'warning',
         },
       }),
@@ -592,11 +598,7 @@ export class CallService {
   _recordMissedIncomingHistory(incoming, warnMessage) {
     try {
       this.historyService.addRecord({
-        name:
-          incoming.name ||
-          (incoming.extension || incoming.number
-            ? `Máy lẻ ${incoming.extension || incoming.number}`
-            : 'Đồng nghiệp'),
+        name: incoming.name,
         extension: incoming.extension || incoming.number || '',
         peerUuid: incoming.peerUuid || '',
         dept: incoming.dept || '',
@@ -631,7 +633,7 @@ export class CallService {
 
       try {
         this.historyService.addRecord({
-          name: active.name || (active.number ? `Máy lẻ ${active.number}` : 'Đồng nghiệp'),
+          name: active.name,
           extension: active.number || '',
           peerUuid: active.peerUuid || '',
           dept: active.dept || '',
@@ -950,15 +952,15 @@ export class CallService {
         callState.activeCall?.callId !== callId
       ) {
         if (session) await this.sdk.Phone.hangup(session).catch(ignoreCallCleanupRejection)
-        throw new Error('Cuộc gọi đã được hủy.')
+        throw localizedError('logic.calls.canceled')
       }
-      if (!session) throw new Error('Kết nối thoại chưa sẵn sàng.')
+      if (!session) throw localizedError('logic.calls.phoneNotReady')
       this.currentCallSession = session
       this.replayPendingCallEvents(session)
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
       // muộn sau hủy/đổi phiên.
       if (callEpoch !== this.callGeneration || callState.activeCall?.callId !== callId)
-        throw new Error('Cuộc gọi đã kết thúc.')
+        throw localizedError('logic.calls.ended')
       logger.info(
         'CALL',
         `Đã tạo yêu cầu gọi tới ${extension}; đang chờ tổng đài phản hồi. Session ID: ${this.currentCallSession?.sipCallId || 'N/A'}`,
@@ -1019,10 +1021,10 @@ export class CallService {
   /** Gửi lệnh nghe máy tới SDK; chưa tự đánh dấu cuộc gọi đã connected. */
   async acceptSdkCall(callSession = null) {
     const session = callSession || this.currentCallSession || callState.incomingCall?.session
-    if (!session) throw new Error('Cuộc gọi đến không còn khả dụng.')
+    if (!session) throw localizedError('logic.calls.incomingUnavailable')
     this.callToneService.stopAllTones()
     const result = await this.sdk.Phone.accept(session, false)
-    if (result == null) throw new Error('Tổng đài chưa chấp nhận thao tác nghe máy.')
+    if (result == null) throw localizedError('logic.calls.answerNotAccepted')
     return result
   }
 
@@ -1082,7 +1084,12 @@ export class CallService {
         this.finalizeCallTermination('failed', session, true)
         window.dispatchEvent(
           new CustomEvent('app-toast', {
-            detail: { type: 'error', message: `Không thể nghe máy: ${err.message}` },
+            detail: {
+              type: 'error',
+              message: err.messageKey
+                ? t('logic.calls.answerFailed', { reason: translateError(err) })
+                : t('logic.calls.answerUnknown'),
+            },
           }),
         )
       }
@@ -1148,18 +1155,14 @@ export class CallService {
 
     // Dùng tác vụ đang chờ hoặc chặn thao tác trùng để tránh tạo nhiều request/SDK session song
     // song.
-    if (this.isDialing) return rejectDial('THROTTLED', 'Yêu cầu gọi trước đang được xử lý.')
+    if (this.isDialing) return rejectDial('THROTTLED', t('logic.calls.dialPending'))
     if (!callState.isRegistered)
-      return rejectDial(
-        'SIP_NOT_READY',
-        'Thoại chưa kết nối với tổng đài. Vui lòng chờ đăng ký SIP thành công.',
-      )
-    if (this.hasActiveCall())
-      return rejectDial('BUSY_LOCAL', 'Vui lòng kết thúc cuộc gọi hiện tại trước.')
+      return rejectDial('SIP_NOT_READY', t('logic.calls.sipNotRegistered'))
+    if (this.hasActiveCall()) return rejectDial('BUSY_LOCAL', t('logic.calls.finishCurrentFirst'))
     const targetExtension = normalizeExtension(extension)
     if (!targetExtension) return rejectDial('EMPTY_EXTENSION')
     if (targetExtension === normalizeExtension(this.authService.getCurrentExtension()))
-      return rejectDial('SELF_CALL', 'Không thể gọi tới chính máy lẻ của bạn.')
+      return rejectDial('SELF_CALL', t('logic.calls.selfCall'))
     const attempt = ++this.dialingAttempt,
       startedAt = Date.now()
     this.isDialing = true
@@ -1175,15 +1178,11 @@ export class CallService {
       // muộn sau hủy/đổi phiên.
       if (!isSessionContextCurrent(context) || generation !== this.callGeneration)
         return rejectDial('CANCELED')
-      if (this.hasActiveCall())
-        return rejectDial('BUSY_LOCAL', 'Đã có cuộc gọi khác đang hoạt động.')
+      if (this.hasActiveCall()) return rejectDial('BUSY_LOCAL', t('logic.calls.anotherActiveCall'))
       if (!target && !meta.allowUnknown)
-        return rejectDial('TARGET_NOT_FOUND', 'Không tìm thấy máy lẻ trong danh bạ hệ thống.')
+        return rejectDial('TARGET_NOT_FOUND', t('logic.calls.targetNotFound'))
       if (meta.expectedUuid && target?.uuid !== meta.expectedUuid)
-        return rejectDial(
-          'TARGET_CHANGED',
-          'Máy lẻ đã đổi người sử dụng. Vui lòng tìm và chọn lại.',
-        )
+        return rejectDial('TARGET_CHANGED', t('logic.calls.targetChanged'))
       let targetForPolicy = target
       if (target) {
         const status = await this.contactService.confirmCallTargetPresence(target)
@@ -1191,10 +1190,7 @@ export class CallService {
         if (!isSessionContextCurrent(context) || generation !== this.callGeneration)
           return rejectDial('CANCELED')
         if (status === 'unknown')
-          return rejectDial(
-            'TARGET_STATUS_UNKNOWN',
-            'Chưa xác minh được trạng thái người nhận. Vui lòng thử lại.',
-          )
+          return rejectDial('TARGET_STATUS_UNKNOWN', t('logic.calls.targetPresenceUnknown'))
         targetForPolicy = { ...target, status }
       }
       const restriction = getContactCallRestriction(targetForPolicy)
@@ -1202,16 +1198,15 @@ export class CallService {
       if (navigator.mediaDevices?.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices()
         if (!devices.some(isAudioInputDevice))
-          return rejectDial('NO_MIC', 'Không tìm thấy microphone. Vui lòng cắm mic hoặc tai nghe.')
+          return rejectDial('NO_MIC', t('logic.calls.microphoneMissing'))
       }
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
       // muộn sau hủy/đổi phiên.
       if (!isSessionContextCurrent(context) || generation !== this.callGeneration)
         return rejectDial('CANCELED')
-      if (this.hasActiveCall())
-        return rejectDial('BUSY_LOCAL', 'Đã có cuộc gọi khác đang hoạt động.')
+      if (this.hasActiveCall()) return rejectDial('BUSY_LOCAL', t('logic.calls.anotherActiveCall'))
       if (!callState.isRegistered)
-        return rejectDial('SIP_NOT_READY', 'Kết nối thoại vừa bị ngắt. Vui lòng thử lại sau.')
+        return rejectDial('SIP_NOT_READY', t('logic.calls.connectionInterrupted'))
       const localCallId = 'call-' + crypto.randomUUID()
       callState.activeCall = {
         session: null,
@@ -1219,7 +1214,7 @@ export class CallService {
         number: targetExtension,
         peerUuid: target?.uuid || '',
         peerEmail: target?.email || '',
-        name: meta.name || target?.name || 'Máy lẻ ' + targetExtension,
+        name: meta.name || (target?.nameIsFallback ? '' : target?.name || ''),
         dept: meta.dept || target?.dept || '',
         direction: 'outbound',
         status: 'ringing',
@@ -1247,7 +1242,12 @@ export class CallService {
           this.finalizeCallTermination('failed', null, true)
           window.dispatchEvent(
             new CustomEvent('app-toast', {
-              detail: { type: 'error', message: 'Không thể bắt đầu cuộc gọi: ' + error.message },
+              detail: {
+                type: 'error',
+                message: error.messageKey
+                  ? t('logic.calls.startFailed', { reason: translateError(error) })
+                  : t('logic.calls.startUnknown'),
+              },
             }),
           )
         }
@@ -1260,7 +1260,8 @@ export class CallService {
     } catch (error) {
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
       // muộn sau hủy/đổi phiên.
-      if (isSessionContextCurrent(context)) return rejectDial('LOOKUP_ERROR', error.message)
+      if (isSessionContextCurrent(context))
+        return rejectDial('LOOKUP_ERROR', translateError(error, 'logic.calls.targetLookupFailed'))
       return rejectDial('CANCELED')
     } finally {
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
@@ -1315,8 +1316,8 @@ export class CallService {
       new CustomEvent('app-toast', {
         detail: {
           message: callState.activeCall.isMuted
-            ? '🔇 Đã tắt Microphone (Mute).'
-            : '🎙️ Đã bật lại Microphone (Unmute).',
+            ? t('logic.audio.microphoneMuted')
+            : t('logic.audio.microphoneUnmuted'),
           type: 'info',
         },
       }),

@@ -1,3 +1,4 @@
+import { localizedError, t, translateError } from '@/i18n/index.js'
 import { reactive } from 'vue'
 import { mapCallHistoryRecord } from '../../utils/callHistoryMapper.js'
 import { userSessionState } from '../../state/sessionState.js'
@@ -93,19 +94,20 @@ function resolveFilterRange(fromParameter, withinOneMonth) {
   return null
 }
 
-/** Chuyển lỗi mạng hoặc mã HTTP từ Wazo Call-Logd thành thông báo tiếng Việt rõ ràng cho người dùng. */
-export function formatHistoryLoadError(error) {
-  if (!error) return 'Không thể tải nhật ký cuộc gọi từ máy chủ.'
-  if (error.status === 401 || error.status === 403) {
-    return 'Tài khoản không đủ quyền hoặc phiên đăng nhập đã hết hạn để xem lịch sử cuộc gọi.'
-  }
-  if (error.status) {
-    return `Không thể tải nhật ký cuộc gọi từ máy chủ (HTTP ${error.status}).`
-  }
+/** Xác định khóa và tham số hiển thị từ lỗi mạng hoặc mã HTTP của Wazo Call-Logd. */
+function resolveHistoryLoadMessage(error) {
+  if (!error) return ['logic.history.loadFailed']
+  if (error.status === 401 || error.status === 403) return ['logic.history.accessDenied']
+  if (error.status) return ['logic.history.httpError', { status: error.status }]
   if (error.name === 'TimeoutError' || error.name === 'AbortError') {
-    return 'Hết thời gian chờ phản hồi từ máy chủ nhật ký cuộc gọi.'
+    return ['logic.history.loadTimedOut']
   }
-  return 'Không thể kết nối tới máy chủ nhật ký cuộc gọi. Vui lòng thử lại.'
+  return ['logic.history.connectionFailed']
+}
+
+/** Chuyển lỗi Wazo Call-Logd thành thông báo theo ngôn ngữ giao diện hiện tại. */
+export function formatHistoryLoadError(error) {
+  return t(...resolveHistoryLoadMessage(error))
 }
 
 /** Kiểm tra bản ghi có phải cuộc gọi đến để lọc tab danh sách lịch sử. */
@@ -132,7 +134,7 @@ function compareRecordsByDateDesc(firstRecord, secondRecord) {
 export class HistoryService {
   /** Đọc thông báo lỗi tải CDR gần nhất của phiên hiện tại. */
   get loadError() {
-    return this.state.loadError
+    return this.state.loadFailure ? translateError(this.state.loadFailure) : ''
   }
 
   /** Giữ dependency và cache CDR theo thế hệ request để response cũ không ghi đè lần tải mới. */
@@ -142,7 +144,7 @@ export class HistoryService {
     this._fetchingHistoryPromise = null
     this._fetchingFrom = ''
     this.historyGeneration = 0
-    this.state = reactive({ loadError: '' })
+    this.state = reactive({ loadFailure: null })
   }
 
   /** Cung cấp khoảng ngày 1 tháng gần nhất dùng chung giữa service và màn hình Lịch sử. */
@@ -161,7 +163,7 @@ export class HistoryService {
     try {
       return await this.getHistory({ limit: DEFAULT_HISTORY_LIMIT, forceRefresh: true })
     } catch {
-      // reload() được AuthService gọi nền không await; lỗi đã được ghi nhận trong state.loadError.
+      // reload() được AuthService gọi nền không await; lỗi đã được ghi nhận trong state.loadFailure.
       return this.localHistory || []
     }
   }
@@ -171,7 +173,7 @@ export class HistoryService {
    * sử nghiệp vụ vào storage.
    */
   addRecord({
-    name = 'Ẩn danh',
+    name = '',
     extension = '',
     peerUuid = '',
     dept = '',
@@ -184,18 +186,24 @@ export class HistoryService {
       this.localHistory = []
     }
     const dateStr = formatLocalTimestamp(new Date())
-    const directionLabel = direction === 'inbound' ? 'Incoming' : 'Outgoing'
-    let statusLabel = 'Success'
-    if (status === 'missed') {
-      statusLabel = 'Missed'
-    } else if (status === 'declined') {
-      statusLabel = 'Declined'
-    }
+    const directionLabel = t(
+      direction === 'inbound' ? 'logic.history.inbound' : 'logic.history.outbound',
+    )
+    const statusLabel = t(
+      status === 'missed'
+        ? 'logic.history.missed'
+        : status === 'declined'
+          ? 'logic.history.declined'
+          : 'logic.history.success',
+    )
 
     const newCdr = {
       id: `cdr-${Date.now()}`,
       date: dateStr,
-      name,
+      name:
+        name ||
+        (extension ? t('logic.common.extension', { extension }) : t('logic.common.anonymous')),
+      nameIsFallback: !name,
       extension: String(extension || ''),
       peerUuid: String(peerUuid || '').trim(),
       dept,
@@ -287,14 +295,14 @@ export class HistoryService {
   }) {
     try {
       if (isSessionContextCurrent(sessionContext) && requestGeneration === this.historyGeneration) {
-        this.state.loadError = ''
+        this.state.loadFailure = null
       }
 
       const token = this.authService.getToken()
       // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc
       // tự tạo token thay thế.
       if (!token) {
-        throw Object.assign(new Error('Phiên đăng nhập không còn hiệu lực.'), { status: 401 })
+        throw Object.assign(localizedError('logic.auth.sessionInvalid'), { status: 401 })
       }
 
       const host = this.authService.getHostUrl()
@@ -336,7 +344,7 @@ export class HistoryService {
       const myExtension = this.authService.getCurrentExtension() || userSessionState.extension || ''
       const mapped = this._mapServerCdrItems(data.items, myExtension)
       const merged = this._mergeWithLocalHistory(mapped)
-      this.state.loadError = ''
+      this.state.loadFailure = null
       this.localHistory = merged
       return merged
     } catch (error) {
@@ -353,10 +361,10 @@ export class HistoryService {
       if (forceRefresh) {
         this.localHistory = []
       }
-      const message = formatHistoryLoadError(error)
-      this.state.loadError = message
-      const propagatedError = new Error(message)
+      const [key, params] = resolveHistoryLoadMessage(error)
+      const propagatedError = localizedError(key, params, { cause: error })
       if (error?.status) propagatedError.status = error.status
+      this.state.loadFailure = propagatedError
       throw propagatedError
     } finally {
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dọn trạng thái request đang
@@ -427,7 +435,7 @@ export class HistoryService {
     this.localHistory = []
     this._fetchingHistoryPromise = null
     this._fetchingFrom = ''
-    this.state.loadError = ''
+    this.state.loadFailure = null
     window.dispatchEvent(new CustomEvent('smartcall-cdr-updated'))
   }
 }

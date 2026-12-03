@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { watchEffect } from 'vue'
+import { t } from '@/i18n/index.js'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -8,7 +10,7 @@ const router = createRouter({
       path: '/callback',
       name: 'SingleIdCallback',
       component: () => import('../views/CallbackView.vue'),
-      meta: { title: 'Đăng nhập Single ID' },
+      meta: { titleKey: 'route.singleId' },
     },
     { path: '/login', redirect: '/calls' },
     { path: '/', redirect: '/calls' },
@@ -16,26 +18,26 @@ const router = createRouter({
       path: '/calls',
       name: 'Calls',
       component: () => import('../views/CallsView.vue'),
-      meta: { title: 'Gọi điện & Danh bạ' },
+      meta: { titleKey: 'route.calls' },
     },
     { path: '/messages', redirect: '/calls' },
     {
       path: '/call-groups',
       name: 'CallGroups',
       component: () => import('../views/CallGroupsView.vue'),
-      meta: { title: 'Gọi nhóm' },
+      meta: { titleKey: 'route.groups' },
     },
     {
       path: '/history',
       name: 'History',
       component: () => import('../views/HistoryView.vue'),
-      meta: { title: 'Lịch sử gọi' },
+      meta: { titleKey: 'route.history' },
     },
     {
       path: '/admin',
       name: 'Admin',
       component: () => import('../views/AdminView.vue'),
-      meta: { title: 'Quản trị SmartCall' },
+      meta: { titleKey: 'route.admin' },
     },
     {
       path: '/:pathMatch(.*)*',
@@ -44,13 +46,12 @@ const router = createRouter({
   ],
 })
 
-/** Cập nhật tiêu đề tab theo route; App.vue đảm nhiệm khóa layout riêng tư và khởi chạy Single ID. */
-function guardRouteNavigation(to) {
-  if (to.meta.title) {
-    document.title = `${to.meta.title} - SmartCall Web`
-  }
+/** Cập nhật tiêu đề tab khi route hoặc ngôn ngữ giao diện đổi. */
+function updatePageTitle() {
+  const titleKey = router.currentRoute.value.meta.titleKey
+  document.title = titleKey ? `${t(titleKey)} - SmartCall Web` : 'SmartCall Web'
 }
 
-router.beforeEach(guardRouteNavigation)
+watchEffect(updatePageTitle)
 
 export default router

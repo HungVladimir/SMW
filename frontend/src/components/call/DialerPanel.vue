@@ -6,8 +6,8 @@
           :value="modelValue"
           @input="emit('update:modelValue', $event.target.value)"
           type="tel"
-          placeholder="Nhập số máy lẻ..."
-          aria-label="Nhập số máy lẻ cần gọi"
+          :placeholder="t('dialerUi.enterExtension')"
+          :aria-label="t('dialerUi.enterExtensionLabel')"
           maxlength="8"
           @keyup.enter="emit('dial')"
         />
@@ -24,18 +24,20 @@
         <template v-if="modelValue && contact">
           <UserAvatar
             class="preview-avatar"
-            :name="contact.name"
+            :name="directoryContactName(contact)"
             :email="contact.email"
             size="org"
           />
           <div class="preview-info">
             <div class="preview-header-line">
-              <span class="preview-name">{{ contact.name }}</span>
+              <span class="preview-name">{{ directoryContactName(contact) }}</span>
               <span v-if="contact.dept" class="preview-dept-badge">{{ contact.dept }}</span>
             </div>
             <div class="preview-meta-line">
               <ContactPresenceDot :status="contact.status" />
-              <span class="preview-ext-number">Máy lẻ: {{ modelValue }}</span>
+              <span class="preview-ext-number">{{
+                t('dialerUi.extensionLabel', { extension: modelValue })
+              }}</span>
             </div>
           </div>
         </template>
@@ -45,7 +47,9 @@
           </div>
           <div class="preview-info">
             <div class="preview-header-line">
-              <span class="preview-name">Máy lẻ {{ modelValue }}</span>
+              <span class="preview-name">{{
+                t('callUi.extension', { extension: modelValue })
+              }}</span>
             </div>
             <div class="preview-meta-line">
               <span v-if="previewMessage" class="preview-unknown-note">{{ previewMessage }}</span>
@@ -64,7 +68,7 @@
       <div class="dial-actions">
         <button
           class="btn-dial"
-          title="Bắt đầu gọi"
+          :title="t('dialerUi.dial')"
           :disabled="isCalling || isDialing"
           @click="emit('dial')"
         >
@@ -73,8 +77,8 @@
         <button
           class="btn-clear"
           :class="{ visible: Boolean(modelValue) }"
-          title="Xóa một số"
-          aria-label="Xóa ký tự cuối"
+          :title="t('dialerUi.deleteDigit')"
+          :aria-label="t('dialerUi.deleteLastCharacter')"
           :disabled="!modelValue"
           @click="emit('erase')"
         >
@@ -85,9 +89,11 @@
   </section>
 </template>
 <script setup>
+import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
+import { directoryContactName } from '@/utils/contactMapper.js'
 
 /** Panel nhập số: chỉ phát ý định người dùng, không tự gọi SDK hay giữ state cuộc gọi. */
 defineProps({

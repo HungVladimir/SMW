@@ -1,7 +1,8 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import App from './App.vue'
 import router from './router/index.js'
 import { logger } from '@/services/common/loggerService.js'
+import { i18n, languageTag } from '@/i18n/index.js'
 
 const app = createApp(App)
 
@@ -23,6 +24,13 @@ window.addEventListener('unhandledrejection', (event) => {
 })
 
 app.use(router)
+app.use(i18n)
+
+/** Đồng bộ ngôn ngữ tài liệu để trình duyệt và trình đọc màn hình phát âm đúng. */
+function updateDocumentLanguage(tag) {
+  document.documentElement.lang = tag
+}
+watch(languageTag, updateDocumentLanguage, { immediate: true })
 
 // Chờ router nạp callback trước khi App kiểm tra phiên.
 router.isReady().then(() => app.mount('#app'))

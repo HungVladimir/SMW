@@ -50,9 +50,10 @@
         :default-site="defaultSiteKey"
       />
       <div v-else-if="!showKickedModal" class="sso-redirect-card" role="status">
+        <LanguageSelector compact />
         <img src="/app-icon.webp" alt="SmartCall" class="sso-redirect-logo" />
-        <p class="sso-redirect-title">Đang chuyển hướng tới Single ID…</p>
-        <p class="sso-redirect-desc">Vui lòng đợi trong giây lát để xác thực phiên làm việc.</p>
+        <p class="sso-redirect-title">{{ t('app.redirecting') }}</p>
+        <p class="sso-redirect-desc">{{ t('app.redirectHelp') }}</p>
       </div>
     </div>
 
@@ -67,12 +68,14 @@
     <div v-if="showKickedModal && !isPublicAuthPage && !isAdminPage" class="kicked-modal-overlay">
       <div class="kicked-modal-card">
         <div class="kicked-modal-icon"><UiIcon name="warning" /></div>
-        <h3 class="kicked-modal-title">Tài Khoản Đã Đăng Nhập Nơi Khác</h3>
-        <p class="kicked-modal-desc">
-          Phiên làm việc của bạn đã kết thúc vì tài khoản vừa được đăng nhập trên một thiết bị khác
-          (ứng dụng di động hoặc trình duyệt khác).
-        </p>
-        <button class="btn-relogin-submit" @click="handleRelogin">Đăng nhập lại</button>
+        <h3 class="kicked-modal-title">{{ t('app.sessionKickedTitle') }}</h3>
+        <p class="kicked-modal-desc">{{ t('app.sessionKickedHelp') }}</p>
+        <div class="kicked-modal-actions">
+          <LanguageSelector compact />
+          <button class="btn-relogin-submit" @click="handleRelogin">
+            {{ t('app.signInAgain') }}
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -90,6 +93,8 @@ import AppSidebar from '@/components/layout/AppSidebar.vue'
 import SettingsModal from '@/components/common/SettingsModal.vue'
 import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
+import LanguageSelector from '@/components/common/LanguageSelector.vue'
+import { t } from '@/i18n/index.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -299,7 +304,7 @@ const handleLoginSuccess = () => {
 const onAcceptIncomingCall = async (callData) => {
   const ext = callData?.extension || callData?.number || ''
   if (!(await callService.acceptIncomingCall(callData))) return
-  showToast(`Đã nhận cuộc gọi từ ${callData?.name || ext}!`, 'success')
+  showToast(t('app.callAccepted', { name: callData?.name || ext }), 'success')
 
   // Chuyển sang màn hình CallsView đang đàm thoại
   router.push({
@@ -314,14 +319,14 @@ const onAcceptIncomingCall = async (callData) => {
 /** Chuyển yêu cầu từ chối từ modal tới CallService để dọn đúng nhánh incoming. */
 const onRejectIncomingCall = (callData) => {
   callService.rejectIncomingCall(callData)
-  showToast('Đã từ chối cuộc gọi.', 'info')
+  showToast(t('app.callRejected'), 'info')
 }
 
 /** Chuyển sự kiện hết thời gian chờ thành missed call và hiển thị thông báo tương ứng. */
 const onMissedIncomingCall = (callData) => {
-  const name = callData?.name || callState.incomingCall?.name || 'Đồng nghiệp'
+  const name = callData?.name || callState.incomingCall?.name || t('app.colleague')
   callService.missIncomingCall(callData)
-  showToast(`Cuộc gọi nhỡ từ ${name}`, 'warning')
+  showToast(t('app.callMissed', { name }), 'warning')
 }
 
 /** Nhận thông báo toàn cục và chuyển nội dung/cấp độ sang toast của App. */
@@ -543,6 +548,14 @@ body {
   color: #475569;
   line-height: 1.5;
   margin: 0 0 24px 0;
+}
+
+.kicked-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
 }
 
 .btn-relogin-submit {

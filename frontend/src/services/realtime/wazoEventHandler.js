@@ -1,6 +1,6 @@
 import { logger } from '../common/loggerService.js'
 import { callState } from '../../state/callState.js'
-import { normalizeExtension } from '../../utils/callPolicy.js'
+import { localizeGroupNotice, normalizeExtension } from '../../utils/callPolicy.js'
 import { captureSessionContext, isSessionContextCurrent } from '../auth/sessionScope.js'
 
 /** Xử lý envelope theo protocol Wazo; transport không chứa quy tắc cuộc gọi hoặc nhóm. */
@@ -322,7 +322,7 @@ function handleGroupPresenceSignal(context, data, lookupAttempted = false) {
     group._processedNoticeIds.add(key)
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { message: '🔔 ' + message.join(':'), type: 'warning' },
+        detail: { message: '🔔 ' + localizeGroupNotice(message.join(':')), type: 'warning' },
       }),
     )
   }

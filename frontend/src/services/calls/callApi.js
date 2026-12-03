@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 import {
   captureSessionContext,
   createSessionFetch,
@@ -258,7 +259,7 @@ export class CallControlApi {
           new CustomEvent('app-toast', {
             detail: {
               type: 'warning',
-              message: 'Chưa xác nhận kết thúc hội nghị ở thiết bị cũ. Vui lòng kiểm tra tổng đài.',
+              message: t('logic.calls.otherDeviceCleanupUnconfirmed'),
             },
           }),
         )

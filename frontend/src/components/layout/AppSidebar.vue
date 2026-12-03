@@ -4,34 +4,35 @@
       <li>
         <router-link to="/calls" class="nav-btn" active-class="active">
           <UiIcon name="phone-text" class="icon" />
-          <span>Gọi điện & Danh bạ</span>
+          <span>{{ t('navigationUi.calls') }}</span>
         </router-link>
       </li>
 
       <li>
         <router-link to="/call-groups" class="nav-btn" active-class="active">
           <UiIcon name="users-text" class="icon" />
-          <span>Gọi nhóm</span>
+          <span>{{ t('navigationUi.groups') }}</span>
         </router-link>
       </li>
 
       <li>
         <router-link to="/history" class="nav-btn" active-class="active">
           <UiIcon name="history" class="icon" />
-          <span>Lịch sử cuộc gọi</span>
+          <span>{{ t('navigationUi.history') }}</span>
         </router-link>
       </li>
     </ul>
 
     <div class="sidebar-footer">
       <div class="dev-credits">
-        <div class="dept-line">AI Transformation Part</div>
+        <div class="dept-line">{{ t('navigationUi.credits') }}</div>
       </div>
     </div>
   </aside>
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 </script>
 

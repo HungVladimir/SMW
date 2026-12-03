@@ -18,7 +18,7 @@
       v-if="loaded && canRenderImage"
       type="button"
       class="user-avatar-preview-trigger"
-      :aria-label="name ? 'Xem ảnh đại diện của ' + name : 'Xem ảnh đại diện'"
+      :aria-label="name ? t('avatarUi.openFor', { name }) : t('avatarUi.open')"
       aria-haspopup="dialog"
       @click.stop="openPreview"
     />
@@ -26,18 +26,18 @@
       <dialog
         ref="previewDialog"
         class="user-avatar-preview"
-        aria-label="Ảnh đại diện"
+        :aria-label="t('avatarUi.title')"
         @click.self="closePreview"
         @cancel.prevent="closePreview"
         @close="clearPreview"
       >
         <div class="user-avatar-preview-content">
           <header class="user-avatar-preview-header">
-            <h2>{{ preview.name || 'Ảnh đại diện' }}</h2>
+            <h2>{{ preview.name || t('avatarUi.title') }}</h2>
             <button
               type="button"
               class="user-avatar-preview-close"
-              aria-label="Đóng ảnh đại diện"
+              :aria-label="t('avatarUi.close')"
               autofocus
               @click="closePreview"
             >
@@ -49,13 +49,15 @@
               v-if="previewUrl"
               :key="previewUrl"
               :src="previewUrl"
-              :alt="preview.name ? 'Ảnh đại diện của ' + preview.name : 'Ảnh đại diện'"
+              :alt="
+                preview.name ? t('avatarUi.titleFor', { name: preview.name }) : t('avatarUi.title')
+              "
               decoding="async"
               @load="markPreviewLoaded"
               @error="tryNextPreviewSize"
             />
             <p v-if="!preview.loaded" role="status">
-              {{ previewUrl ? 'Đang tải ảnh…' : 'Chưa tải được ảnh đại diện.' }}
+              {{ previewUrl ? t('avatarUi.loading') : t('avatarUi.loadFailed') }}
             </p>
           </div>
         </div>
@@ -65,6 +67,7 @@
 </template>
 
 <script setup>
+import { t } from '@/i18n/index.js'
 import { computed, nextTick, ref, watch } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { buildAvatarUrl, getAvatarColor, getAvatarInitials } from '@/utils/avatar.js'

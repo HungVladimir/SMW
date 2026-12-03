@@ -1,3 +1,4 @@
+import { t } from '@/i18n/index.js'
 /** Chuyển thời điểm CDR sang giờ cục bộ của trình duyệt để hiển thị. */
 function formatCdrDate(value) {
   if (!value) return ''
@@ -16,22 +17,24 @@ export function mapCallHistoryRecord(cdr, { myExtension = '', index = 0 } = {}) 
       String(cdr.source_extension || '').trim() === String(myExtension).trim())
   const answered = Boolean(cdr.answered)
   const extension = (outbound ? cdr.destination_extension : cdr.source_extension) || ''
+  const recordedName = outbound ? cdr.destination_name : cdr.source_name
   const name =
-    (outbound ? cdr.destination_name : cdr.source_name) ||
-    (extension ? `Máy lẻ ${extension}` : 'Số ngoài')
+    recordedName ||
+    (extension ? t('logic.common.extension', { extension }) : t('logic.history.externalNumber'))
   const status = answered ? 'success' : outbound ? 'declined' : 'missed'
   return {
     id: cdr.id || `cdr-${index}`,
     date: formatCdrDate(cdr.start),
     name,
+    nameIsFallback: !recordedName,
     extension,
     peerUuid: (outbound ? cdr.destination_user_uuid : cdr.source_user_uuid) || '',
     dept: '',
     duration: cdr.duration || 0,
     direction: outbound ? 'outbound' : 'inbound',
-    directionLabel: outbound ? 'Outgoing' : 'Incoming',
+    directionLabel: t(outbound ? 'logic.history.outbound' : 'logic.history.inbound'),
     status,
-    statusLabel: answered ? 'Success' : outbound ? 'Declined' : 'Missed',
+    statusLabel: t('logic.history.' + status),
     answered,
   }
 }

@@ -1,3 +1,8 @@
+import { localizedError, t } from '@/i18n/index.js'
+import {
+  formatDirectorySearchNotice,
+  localizeDepartmentResult,
+} from '../../utils/directorySearch.js'
 import { isWazoUserUuid, mapDirectoryContacts } from '../../utils/contactMapper.js'
 import { normalizeExtension } from '../../utils/callPolicy.js'
 import {
@@ -115,7 +120,7 @@ function subscribeSharedRequest(entry, clearEntry, signal) {
     /** Từ chối riêng caller đã hủy trước khi giải phóng request nền nếu hết caller. */
     handleCallerAbort = function onCallerAbort() {
       detach(true)
-      reject(signal.reason || new DOMException('Thao tác đã được hủy.', 'AbortError'))
+      reject(signal.reason || new DOMException(t('logic.common.operationCanceled'), 'AbortError'))
     }
     signal.addEventListener('abort', handleCallerAbort, { once: true })
     entry.promise.then(
@@ -192,7 +197,7 @@ export class ContactService {
   async requestDirectory(path, params, context, signal) {
     const fetch = createSessionFetch(context)
     const token = this.authService.getToken()
-    if (!token) throw new Error('Phiên danh bạ không còn hiệu lực.')
+    if (!token) throw localizedError('logic.directory.sessionInvalid')
     const timeout = AbortSignal.timeout(5000)
     const query = new URLSearchParams(params)
     const response = await fetch(
@@ -204,11 +209,11 @@ export class ContactService {
       },
     )
     if (!response.ok) {
-      const message =
+      const error =
         response.status === 403
-          ? 'Tài khoản chưa có quyền đọc nguồn danh bạ Wazo.'
-          : `Chưa tải được danh bạ Wazo (HTTP ${response.status}).`
-      throw Object.assign(new Error(message), { status: response.status })
+          ? localizedError('logic.directory.sourceForbidden')
+          : localizedError('logic.directory.sourceHttpError', { status: response.status })
+      throw Object.assign(error, { status: response.status })
     }
     return response.json()
   }
@@ -238,7 +243,7 @@ export class ContactService {
         ? sources.find(matchesConfiguredSource)
         : sources.find((item) => item.name === 'wazo_user') ||
           (sources.length === 1 ? sources[0] : null)
-      if (!source) throw new Error('Chưa xác định được nguồn danh bạ nội bộ của profile Wazo.')
+      if (!source) throw localizedError('logic.directory.sourceMissing')
       assertSessionContext(context)
       service.directorySource = source
       return source
@@ -273,7 +278,7 @@ export class ContactService {
       defaultSource: source.name || 'wazo_user',
     })
     if (!contacts || contacts.length > Number(params.limit))
-      throw new Error('Nguồn Wazo trả trang danh bạ không hợp lệ.')
+      throw localizedError('logic.directory.invalidSourcePage')
     assertSessionContext(context)
     return { contacts, filtered: Number.isInteger(data.filtered) ? data.filtered : null }
   }
@@ -353,7 +358,7 @@ export class ContactService {
   async readPublishedMembers(ids, context, signal, entryIds = [], favoriteSource = null) {
     const token = this.authService.getToken()
     // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng.
-    if (!token) throw new Error('Phiên danh bạ không còn hiệu lực.')
+    if (!token) throw localizedError('logic.directory.sessionInvalid')
     // Yêu thích tra trong nguồn gốc của danh sách. Tra UUID thông thường để backend chọn mặc định.
     const resolvedSource =
       favoriteSource || (entryIds.length ? await this.getDirectorySource(context) : null)
@@ -371,7 +376,7 @@ export class ContactService {
       favoriteIds: this.favoriteIds,
       defaultSource,
     })
-    if (!mapped) throw new Error('Không đọc được các liên hệ từ danh bạ.')
+    if (!mapped) throw localizedError('logic.directory.contactsUnreadable')
     const requested = new Set(ids)
     const entries = new Set(entryIds)
 
@@ -386,9 +391,13 @@ export class ContactService {
   /** Đọc nhanh danh sách Yêu thích đang giữ trong phiên để đổi tab không chớp loading. */
   peekDirectoryContacts(query) {
     if (query?.tab !== 'favorites' || !this.favoritesCache) return null
+    const cache = this.favoritesCache
     return {
-      contacts: this.favoritesCache.contacts,
-      notice: this.favoritesCache.notice,
+      contacts: cache.contacts,
+      /** Đọc bản dịch hiện tại của cảnh báo trong cache Yêu thích. */
+      get notice() {
+        return cache.notice
+      },
       fresh: false,
     }
   }
@@ -402,28 +411,34 @@ export class ContactService {
     if (field) params.set('field', field)
     else params.set('limit', '50')
     if (refresh) params.set('refresh', 'true')
-    const data = await requestSmartCall(
-      'directory/contacts?' + params,
-      this.authService.getToken(),
-      {
+    let data
+    try {
+      data = await requestSmartCall('directory/contacts?' + params, this.authService.getToken(), {
         signal,
-      },
-    )
+      })
+    } catch (error) {
+      // Giữ mã lỗi backend nếu có. Phản hồi 403 cũ cần ngữ cảnh truy vấn theo bộ phận.
+      if (field !== 'department' || error.status !== 403 || error.code) throw error
+      const deniedError = localizedError(
+        'logic.directory.departmentAccessDenied',
+        {},
+        { cause: error },
+      )
+      throw Object.assign(deniedError, { status: error.status, details: error.details })
+    }
     assertSessionContext(context)
     signal?.throwIfAborted()
     const contacts = mapDirectoryContacts(data, {
       favoriteIds: this.favoriteIds,
     })
-    if (!contacts) throw new Error('Backend trả danh bạ không hợp lệ.')
-    const notice = [
-      data.limited || (Number.isInteger(data.total) && data.total > contacts.length)
-        ? `Đang hiện ${contacts.length} kết quả đầu. Hãy nhập cụ thể hơn để thu hẹp.`
-        : '',
-      data.notice,
-    ]
-      .filter(Boolean)
-      .join(' ')
-    return { contacts: this.rememberDirectoryContacts(contacts), notice }
+    if (!contacts) throw localizedError('logic.directory.invalidDirectory')
+    return {
+      contacts: this.rememberDirectoryContacts(contacts),
+      /** Dịch cảnh báo khi giao diện đọc, kể cả sau khi người dùng đổi ngôn ngữ. */
+      get notice() {
+        return formatDirectorySearchNotice(data, contacts.length)
+      },
+    }
   }
 
   /** Lấy bộ phận từ toàn nguồn đã cấp quyền; mỗi lượt dùng signal riêng để đổi tab nhanh không lỗi chéo. */
@@ -435,7 +450,7 @@ export class ContactService {
     const path = refresh ? 'directory/departments?' + params : 'directory/departments'
     const data = await requestSmartCall(path, this.authService.getToken(), { signal })
     assertSessionContext(context)
-    return data
+    return localizeDepartmentResult(data)
   }
 
   /** Đồng bộ các trường định danh vừa nạp vào cache Yêu thích đang hiển thị nếu cùng UUID. */
@@ -530,7 +545,7 @@ export class ContactService {
       contacts.length > LOOKUP_MAX_RESULTS ||
       Number(data.filtered) > contacts.length
     )
-      throw new Error('Chưa xác minh được máy lẻ từ danh bạ Wazo.')
+      throw localizedError('logic.directory.extensionUnverified')
     const match = this.findUniqueExtension(contacts, extension)
     if (match?.uuid) return match
 
@@ -544,7 +559,7 @@ export class ContactService {
       source.filtered > source.contacts.length ||
       (source.filtered === null && source.contacts.length === LOOKUP_MAX_RESULTS)
     )
-      throw new Error('Chưa xác minh được hết các liên hệ dùng máy lẻ này.')
+      throw localizedError('logic.directory.extensionMatchesUnverified')
     const directoryMatch = this.findUniqueExtension(source.contacts, extension)
     if (directoryMatch || !isWazoUserUuid(expectedUuid)) return directoryMatch
 
@@ -565,8 +580,7 @@ export class ContactService {
       if (normalizeExtension(contact.number) === extension)
         matches.set(contact.uuid || contact.rawId || contact.source, contact)
     }
-    if (matches.size > 1)
-      throw new Error('Máy lẻ này có nhiều liên hệ. Vui lòng xác minh người nhận.')
+    if (matches.size > 1) throw localizedError('logic.directory.ambiguousExtension')
     return matches.values().next().value || null
   }
 
@@ -579,7 +593,7 @@ export class ContactService {
       !hasPresenceState(presence) ||
       presence.state === 'invisible'
     )
-      return { status: 'unknown', statusLabel: 'Chưa rõ' }
+      return { status: 'unknown', statusLabel: t('logic.presence.unknown') }
     const status = this.statusOf(uuid)
     return { status: status.key, statusLabel: status.label }
   }
@@ -678,7 +692,7 @@ export class ContactService {
         const contacts = mapDirectoryContacts(Array.isArray(data) ? { items: data } : data, {
           defaultSource: '',
         })
-        if (!contacts) throw new Error('Wazo trả danh sách yêu thích không hợp lệ.')
+        if (!contacts) throw localizedError('logic.favorites.invalidList')
         await service.loadFavoriteNumbers(contacts, context, controller.signal)
         assertSessionContext(context)
         controller.signal.throwIfAborted()
@@ -725,14 +739,15 @@ export class ContactService {
         }
 
         const favorites = contacts.map(rememberFavorite)
-        const notice = favorites.some((contact) => !contact.number)
-          ? 'Chưa đọc được máy lẻ của một số liên hệ yêu thích.'
-          : ''
+        const hasMissingExtensions = favorites.some((contact) => !contact.number)
         service.favoritesCache = {
           contacts: favorites,
-          notice,
+          /** Dịch cảnh báo số máy lẻ thiếu mà không tải lại cache Yêu thích. */
+          get notice() {
+            return hasMissingExtensions ? t('logic.favorites.missingExtensions') : ''
+          },
         }
-        return { contacts: favorites, notice }
+        return service.favoritesCache
       } finally {
         entry.settled = true
         if (service.pendingFavoritesRead === entry) service.pendingFavoritesRead = null
@@ -794,6 +809,8 @@ export class ContactService {
         service.findContactByUuid(item.uuid) || {
           ...item,
           id: item.uuid,
+          name: item.name || t('logic.common.anonymous'),
+          nameIsFallback: !item.name,
           ...service.directoryContactStatus(item.uuid),
           isFavorite: service.isFavorite(item.uuid),
         }
@@ -824,13 +841,22 @@ export class ContactService {
     function serializeRecentContact({
       uuid,
       name,
+      nameIsFallback,
       number,
       dept,
       source,
       rawId,
       directorySourceUuid,
     }) {
-      return { uuid, name, number, dept, source, rawId, directorySourceUuid }
+      return {
+        uuid,
+        name: nameIsFallback ? '' : name,
+        number,
+        dept,
+        source,
+        rawId,
+        directorySourceUuid,
+      }
     }
 
     const remaining = this.getRecentContacts().filter(isOtherRecentContact)
@@ -874,9 +900,9 @@ export class ContactService {
    */
   async toggleFavorite(contactOrId) {
     const contact = this.findKnownContactById(contactOrId)
-    if (!contact) throw new Error('Không xác định được liên hệ để cập nhật yêu thích.')
+    if (!contact) throw localizedError('logic.favorites.contactMissing')
     const id = String(contact.uuid || contact.rawId || contact.id || '')
-    if (!id) throw new Error('Liên hệ chưa có ID trên máy chủ.')
+    if (!id) throw localizedError('logic.favorites.contactIdMissing')
     if (this.pendingFavorites.has(id)) return this.pendingFavorites.get(id)
     const context = captureSessionContext(),
       desired = !contact.isFavorite
@@ -904,8 +930,7 @@ export class ContactService {
       },
     )
     if (result.status === 404) return false
-    if (!result.ok)
-      throw new Error('Không lưu được yêu thích trên máy chủ (HTTP ' + result.status + ').')
+    if (!result.ok) throw localizedError('logic.favorites.writeFailed', { status: result.status })
     return true
   }
 
@@ -938,7 +963,7 @@ export class ContactService {
   /** Tra ID liên hệ theo UUID trong đúng nguồn công bố kết quả SQL trước khi gửi lệnh ghi. */
   async _resolveVerifiedDirdFavoriteEntry(contact, sourceUuid, context) {
     if (!isWazoUserUuid(contact.uuid) || !isWazoUserUuid(sourceUuid))
-      throw new Error('Liên hệ chưa có định danh nguồn Wazo hợp lệ.')
+      throw localizedError('logic.favorites.sourceIdInvalid')
 
     /** Giữ lại đúng bản ghi Dird khớp UUID và có định danh entry hợp lệ để thao tác yêu thích. */
     function isVerifiedEntry(member) {
@@ -953,7 +978,7 @@ export class ContactService {
     )
     const matches = page.contacts.filter(isVerifiedEntry)
     if (matches.length !== 1 || page.filtered > page.contacts.length)
-      throw new Error('Chưa xác minh được liên hệ trên nguồn Dird để cập nhật yêu thích.')
+      throw localizedError('logic.favorites.contactUnverified')
     return { id: matches[0].sourceEntryId, source: matches[0].source }
   }
 
@@ -962,7 +987,7 @@ export class ContactService {
     const token = this.authService.getToken()
     // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc tự
     // tạo token thay thế.
-    if (!token) throw new Error('Phiên đăng nhập đã kết thúc.')
+    if (!token) throw localizedError('logic.auth.sessionEnded')
     const fetch = createSessionFetch(context)
     const host = this.authService.getHostUrl()
     const id = String(contact.rawId || contact.id || contact.uuid)
@@ -986,8 +1011,7 @@ export class ContactService {
         contact.dirdFavoriteEntry = updated ? entry : null
       if (cached?.directorySourceUuid === sourceUuid)
         cached.dirdFavoriteEntry = updated ? entry : null
-      if (!updated)
-        throw new Error('Liên hệ không còn trong nguồn Dird. Vui lòng tải lại và thử lại.')
+      if (!updated) throw localizedError('logic.favorites.contactRemoved')
       this._commitFavoriteState(contact, enabled, entry.source, id, entry.id, context)
       return enabled
     }
@@ -1009,7 +1033,7 @@ export class ContactService {
       this._commitFavoriteState(contact, enabled, source, id, null, context)
       return enabled
     }
-    throw new Error('Không tìm được nguồn danh bạ hỗ trợ cập nhật yêu thích.')
+    throw localizedError('logic.favorites.noWritableSource')
   }
 
   /** Đồng bộ cache Yêu thích trong RAM ngay sau khi thêm hoặc bỏ dấu sao thành công. */
@@ -1052,13 +1076,13 @@ export class ContactService {
    */
   statusOf(uuid) {
     const p = uuid && this.presences[uuid]
-    if (!p) return { key: 'offline', label: 'Ngoại tuyến' }
+    if (!p) return { key: 'offline', label: t('logic.presence.offline') }
     const lines = extractLinePresenceStates(p)
     if (lines.some((s) => s === 'talking' || s === 'holding'))
-      return { key: 'busy', label: 'Đang gọi' }
+      return { key: 'busy', label: t('logic.presence.busy') }
     if (lines.some((s) => s === 'ringing' || s === 'progressing'))
-      return { key: 'ringing', label: 'Đang đổ chuông' }
-    if (p.do_not_disturb) return { key: 'dnd', label: 'Không làm phiền' }
+      return { key: 'ringing', label: t('logic.presence.ringing') }
+    if (p.do_not_disturb) return { key: 'dnd', label: t('logic.presence.dnd') }
     const online = lines.length
       ? lines.some((s) => s !== 'unavailable')
       : p.connected === true ||
@@ -1066,9 +1090,9 @@ export class ContactService {
         p.state === 'online' ||
         p.state === 'away'
     if (!online || p.state === 'unavailable' || p.state === 'offline')
-      return { key: 'offline', label: 'Ngoại tuyến' }
-    if (p.state === 'away') return { key: 'away', label: 'Vắng mặt' }
-    return { key: 'online', label: 'Trực tuyến' }
+      return { key: 'offline', label: t('logic.presence.offline') }
+    if (p.state === 'away') return { key: 'away', label: t('logic.presence.away') }
+    return { key: 'online', label: t('logic.presence.online') }
   }
 
   /** Kiểm tra liên hệ theo UUID/máy lẻ/object có đang đủ điều kiện nhận cuộc gọi hay không. */
@@ -1405,7 +1429,7 @@ export class ContactService {
   async prepareGroupTargets(targets) {
     const context = captureSessionContext()
     const candidates = new Map()
-    const rejected = []
+    const rejections = []
     for (const target of targets) {
       const extension = normalizeExtension(typeof target === 'object' ? target?.number : target)
       if (!extension || extension === this.authService.getCurrentExtension()) continue
@@ -1421,14 +1445,18 @@ export class ContactService {
             ? await this.getOrLookupContact(extension, { fresh: true, expectedUuid })
             : cached
         if (!contact || (expectedUuid && contact.uuid !== expectedUuid)) {
-          rejected.push(
-            extension + (expectedUuid && contact ? ' (đã đổi người dùng)' : ' (chưa tìm được)'),
-          )
+          rejections.push({
+            key:
+              expectedUuid && contact
+                ? 'logic.directory.extensionChanged'
+                : 'logic.directory.extensionMissing',
+            params: { extension },
+          })
           continue
         }
         resolved.push(contact)
       } catch {
-        rejected.push(extension + ' (chưa xác minh được)')
+        rejections.push({ key: 'logic.directory.extensionUnconfirmed', params: { extension } })
       }
     }
     assertSessionContext(context)
@@ -1446,11 +1474,29 @@ export class ContactService {
       if (this.isContactAvailableForCall(contact))
         extensions.push(normalizeExtension(contact.number))
       else {
-        const reason = contact.status === 'unknown' ? '' : contact.statusLabel
-        rejected.push(contact.name + ' (' + (reason || 'không khả dụng') + ')')
+        rejections.push({
+          key: 'logic.directory.contactRejected',
+          params: { name: contact.name },
+          reasonKey:
+            contact.status && contact.status !== 'unknown' && contact.statusLabel
+              ? 'logic.presence.' + contact.status
+              : 'logic.directory.contactUnavailable',
+        })
       }
     }
-    return { extensions, rejected }
+
+    /** Dịch lý do từ kết quả kiểm tra ban đầu mỗi lần giao diện đọc danh sách bị từ chối. */
+    function translateRejection({ key, params, reasonKey }) {
+      return t(key, reasonKey ? { ...params, reason: t(reasonKey) } : params)
+    }
+
+    return {
+      extensions,
+      /** Trả danh sách lý do bằng ngôn ngữ hiện tại mà không xác minh lại các máy lẻ. */
+      get rejected() {
+        return rejections.map(translateRejection)
+      },
+    }
   }
 
   /**

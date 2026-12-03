@@ -3,8 +3,8 @@
     <!-- Header -->
     <div class="view-header">
       <div class="header-titles">
-        <h1>Gọi điện & Danh bạ</h1>
-        <span class="sub-text">Quản trị đàm thoại WebRTC và tra cứu danh bạ máy lẻ nội bộ</span>
+        <h1>{{ t('navigationUi.calls') }}</h1>
+        <span class="sub-text">{{ t('callsUi.subtitle') }}</span>
       </div>
     </div>
 
@@ -15,14 +15,14 @@
         :class="{ active: mobileTab === 'dialer' }"
         @click="mobileTab = 'dialer'"
       >
-        <UiIcon name="phone-text" /> Bàn phím & Đàm thoại
+        <UiIcon name="phone-text" /> {{ t('callsUi.dialerTab') }}
       </button>
       <button
         class="seg-btn"
         :class="{ active: mobileTab === 'contacts' }"
         @click="mobileTab = 'contacts'"
       >
-        <UiIcon name="users-text" /> Danh bạ
+        <UiIcon name="users-text" /> {{ t('callsUi.directoryTab') }}
       </button>
     </div>
 
@@ -40,11 +40,13 @@
           class="btn-mini-control"
           :class="{ active: isMuted }"
           @click="toggleMute"
-          title="Mute"
+          :title="isMuted ? t('callUi.unmute') : t('callUi.mute')"
         >
           <UiIcon :name="isMuted ? 'muted-text' : 'microphone-text'" />
         </button>
-        <button class="btn-mini-hangup" @click="hangupCall" title="Cúp máy">Cúp máy</button>
+        <button class="btn-mini-hangup" @click="hangupCall" :title="t('callUi.hangup')">
+          {{ t('callUi.hangup') }}
+        </button>
       </div>
     </div>
 
@@ -121,6 +123,7 @@
 </template>
 
 <script setup>
+import { t, translateError } from '@/i18n/index.js'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -225,7 +228,7 @@ const confirmAddParticipants = async (extensions) => {
   } catch (error) {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { message: error.message || 'Không thể thêm người vào cuộc gọi.', type: 'warning' },
+        detail: { message: translateError(error, 'callsUi.inviteFailed'), type: 'warning' },
       }),
     )
   } finally {
@@ -260,17 +263,19 @@ const isMuted = computed(() => Boolean(callState.activeCall?.isMuted))
 const isDialing = computed(() => Boolean(callService.isDialing))
 
 const matchedDialContact = ref(null)
-const dialPreviewMessage = ref('')
+const dialPreviewKey = ref('')
+/** Dịch trạng thái tra cứu đang hiển thị khi máy lẻ hoặc ngôn ngữ thay đổi. */
+const dialPreviewMessage = computed(() => (dialPreviewKey.value ? t(dialPreviewKey.value) : ''))
 
 /** Tra đúng số đã nhập qua service, độc lập với kết quả và trang danh bạ đang mở. */
 function previewDialTarget([value, active], previous, onCleanup) {
   matchedDialContact.value = null
-  dialPreviewMessage.value = ''
+  dialPreviewKey.value = ''
   const number = value.trim()
   if (!active || !/^\d{3,}$/.test(number) || callState.activeCall) return
   const context = captureSessionContext()
   let canceled = false
-  dialPreviewMessage.value = 'Đang tra cứu máy lẻ…'
+  dialPreviewKey.value = 'callsUi.previewLoading'
   /** Bỏ phản hồi của số cũ, màn đã đóng hoặc phiên đã hết trước khi hiển thị. */
   function isPreviewCurrent() {
     return !canceled && extension.value === value && isSessionContextCurrent(context)
@@ -282,10 +287,10 @@ function previewDialTarget([value, active], previous, onCleanup) {
       const contact = await contactService.getOrLookupContact(number)
       if (!isPreviewCurrent()) return
       matchedDialContact.value = contact
-      dialPreviewMessage.value = contact ? '' : 'Không tìm thấy máy lẻ trong danh bạ'
+      dialPreviewKey.value = contact ? '' : 'callsUi.previewNotFound'
       if (contact) await contactService.refreshDirectoryPresence([contact])
     } catch {
-      if (isPreviewCurrent()) dialPreviewMessage.value = 'Chưa tra cứu được máy lẻ'
+      if (isPreviewCurrent()) dialPreviewKey.value = 'callsUi.previewFailed'
     }
   }
   const timer = setTimeout(lookupPreview, 300)
@@ -312,9 +317,9 @@ const formattedDuration = computed(formatActiveCallDuration)
 /** Chọn nhãn thời gian phù hợp: chưa gọi, đang kết nối/đổ chuông hoặc thời lượng đàm thoại. */
 function buildDurationText() {
   if (!callState.activeCall) return '00:00'
-  if (callState.activeCall.status === 'answering') return 'Đang kết nối...'
+  if (callState.activeCall.status === 'answering') return t('callsUi.connecting')
   if (callState.activeCall.status === 'ringing')
-    return `${iconGlyphs['phone-text']} Đang đổ chuông...`
+    return `${iconGlyphs['phone-text']} ${t('callsUi.ringing')}`
   return formattedDuration.value
 }
 
@@ -339,7 +344,10 @@ async function prepareSelectedTargets(contacts) {
     if (result.rejected.length)
       window.dispatchEvent(
         new CustomEvent('app-toast', {
-          detail: { type: 'warning', message: 'Không thể mời: ' + result.rejected.join(', ') },
+          detail: {
+            type: 'warning',
+            message: t('groupsUi.rejected', { reasons: result.rejected.join(', ') }),
+          },
         }),
       )
     return result.extensions
@@ -349,7 +357,7 @@ async function prepareSelectedTargets(contacts) {
         new CustomEvent('app-toast', {
           detail: {
             type: 'warning',
-            message: error.message || 'Chưa kiểm tra được người được mời.',
+            message: translateError(error, 'callsUi.inviteCheckFailed'),
           },
         }),
       )
@@ -422,7 +430,7 @@ async function handleCallFromPanel(contact) {
   mobileTab.value = 'dialer'
   extension.value = ''
   await callService.startCall(contact.number, {
-    name: contact.name,
+    name: contact.nameIsFallback ? '' : contact.name,
     dept: contact.dept,
     expectedUuid: contact.uuid,
   })
@@ -436,13 +444,15 @@ const toggleFavorite = async (contact) => {
       new CustomEvent('app-toast', {
         detail: {
           type: 'success',
-          message: enabled ? 'Đã thêm liên hệ vào yêu thích.' : 'Đã bỏ liên hệ khỏi yêu thích.',
+          message: enabled ? t('callsUi.favoriteAdded') : t('callsUi.favoriteRemoved'),
         },
       }),
     )
   } catch (error) {
     window.dispatchEvent(
-      new CustomEvent('app-toast', { detail: { type: 'error', message: error.message } }),
+      new CustomEvent('app-toast', {
+        detail: { type: 'error', message: translateError(error, 'callsUi.favoriteFailed') },
+      }),
     )
   }
 }

@@ -1,17 +1,20 @@
 <template>
-  <div class="site-selector-card" role="region" aria-label="Chọn tổng đài làm việc">
-    <img src="/app-icon.webp" alt="SmartCall" class="site-selector-logo" />
-    <h1 class="site-selector-title">Chọn tổng đài làm việc</h1>
+  <div class="site-selector-card" role="region" :aria-label="t('site.title')">
+    <div class="site-selector-header">
+      <img src="/app-icon.webp" alt="SmartCall" class="site-selector-logo" />
+      <LanguageSelector compact />
+    </div>
+    <h1 class="site-selector-title">{{ t('site.title') }}</h1>
     <p class="site-selector-desc">
-      Chọn site bạn muốn kết nối trước khi xác thực tài khoản qua Single ID.
+      {{ t('site.description') }}
     </p>
 
     <div v-if="loadingSites" class="site-selector-status" role="status">
-      Đang tải danh sách tổng đài…
+      {{ t('site.loading') }}
     </div>
 
     <template v-else-if="visibleSites.length">
-      <div class="site-option-list" role="radiogroup" aria-label="Danh sách tổng đài">
+      <div class="site-option-list" role="radiogroup" :aria-label="t('site.list')">
         <label
           v-for="site in visibleSites"
           :key="site.key"
@@ -28,22 +31,23 @@
           />
           <span class="site-option-body">
             <span class="site-option-label">{{ site.label }}</span>
-            <span class="site-option-meta">Máy lẻ {{ site.extension_digits }} chữ số</span>
+            <span class="site-option-meta">
+              {{ t('site.extensionDigits', { count: site.extension_digits }) }}
+            </span>
           </span>
         </label>
       </div>
 
       <div v-if="certificateTrust.certificateUntrusted.value" class="cert-notice" role="status">
-        <strong class="cert-notice-title">Cần xác nhận chứng chỉ bảo mật tổng đài</strong>
+        <strong class="cert-notice-title">{{ t('site.certificateTitle') }}</strong>
         <p class="cert-notice-text">
-          Bấm "Xác nhận chứng chỉ tổng đài", chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng
-          cửa sổ vừa mở.
+          {{ t('site.certificateInstructions') }}
         </p>
         <p
           v-if="certificateTrust.popupBlocked.value && certificateTrust.certificateUrl.value"
           class="cert-fallback-text"
         >
-          Trình duyệt đã chặn cửa sổ bật lên. Vui lòng mở
+          {{ t('site.certificatePopupBlocked') }}
           <a
             :href="certificateTrust.certificateUrl.value"
             target="_blank"
@@ -52,7 +56,7 @@
             @click="certificateTrust.startCertificateWatcher"
             >{{ certificateTrust.certificateUrl.value }}</a
           >
-          để xác nhận tin cậy rồi quay lại trang này để hệ thống tự động tiếp tục.
+          {{ t('site.certificateResume') }}
         </p>
       </div>
 
@@ -68,7 +72,7 @@
           :disabled="checkingTls"
           @click="certificateTrust.openCertificateTrustPopup"
         >
-          Xác nhận chứng chỉ tổng đài
+          {{ t('site.verifyCertificate') }}
         </button>
         <button
           v-else
@@ -77,19 +81,21 @@
           :disabled="checkingTls || !selectedSiteKey"
           @click="handleContinue"
         >
-          {{ checkingTls ? 'Đang kiểm tra kết nối tổng đài…' : 'Tiếp tục' }}
+          {{ t(checkingTls ? 'site.checkingConnection' : 'site.continue') }}
         </button>
       </div>
     </template>
 
     <div v-else class="site-selector-fallback">
       <p class="site-selector-error" role="alert">
-        Chưa tải được danh sách tổng đài. Bạn có thể thử lại hoặc chuyển thẳng tới Single ID.
+        {{ t('site.catalogUnavailable') }}
       </p>
       <div class="site-selector-actions">
-        <button type="button" class="btn-site-secondary" @click="loadSiteCatalog">Thử lại</button>
+        <button type="button" class="btn-site-secondary" @click="loadSiteCatalog">
+          {{ t('common.retry') }}
+        </button>
         <button type="button" class="btn-site-continue" @click="startDefaultSingleIdLogin">
-          Đăng nhập Single ID
+          {{ t('callback.title') }}
         </button>
       </div>
     </div>
@@ -98,8 +104,10 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { authService } from '@/services/index.js'
 import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
+import { t, translateError } from '@/i18n/index.js'
 
 const props = defineProps({
   sites: { type: Array, default: null },
@@ -111,10 +119,16 @@ const loadedDefaultSite = ref('')
 const loadingSites = ref(false)
 const selectedSiteKey = ref('')
 const checkingTls = ref(false)
-const errorMessage = ref('')
+const connectionIssue = ref(null)
 
 let mounted = true
 let activeTlsSiteKey = ''
+
+/** Dịch lỗi kiểm tra kết nối theo ngôn ngữ đang chọn trên màn hình. */
+const errorMessage = computed(function resolveErrorMessage() {
+  if (!connectionIssue.value) return ''
+  return translateError(connectionIssue.value, 'site.connectionFailed')
+})
 
 /** Đọc khóa site đã được chọn gần nhất từ localStorage để gợi ý mặc định thuận tiện. */
 function readStoredSelectedSite() {
@@ -193,7 +207,7 @@ async function loadSiteCatalog() {
     return
   }
   loadingSites.value = true
-  errorMessage.value = ''
+  connectionIssue.value = null
   try {
     const catalog =
       typeof authService.loadAvailableSites === 'function'
@@ -219,7 +233,7 @@ watch([() => props.sites, () => props.defaultSite], handlePropsSitesChange, { im
 /** Xóa trạng thái nhắc chứng chỉ cũ khi người dùng chuyển sang chọn một site khác. */
 function handleSelectedSiteChange() {
   activeTlsSiteKey = ''
-  errorMessage.value = ''
+  connectionIssue.value = null
   certificateTrust.resetCertificateState()
 }
 watch(selectedSiteKey, handleSelectedSiteChange)
@@ -229,7 +243,7 @@ async function handleContinue() {
   const targetSite = findSelectedSite()
   if (!targetSite || checkingTls.value || !mounted) return
   checkingTls.value = true
-  errorMessage.value = ''
+  connectionIssue.value = null
   activeTlsSiteKey = targetSite.key
   if (targetSite.wazo_url) {
     authService.host = targetSite.wazo_url
@@ -242,7 +256,7 @@ async function handleContinue() {
     }
   } catch (error) {
     if (mounted) {
-      errorMessage.value = error?.message || 'Không kiểm tra được kết nối tới máy chủ tổng đài.'
+      connectionIssue.value = error
     }
   } finally {
     if (mounted) checkingTls.value = false
@@ -283,12 +297,20 @@ onUnmounted(cleanupSiteSelector)
   color: #0f172a;
 }
 
+.site-selector-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
 .site-selector-logo {
   width: 48px;
   height: 48px;
   border-radius: 12px;
   object-fit: contain;
-  margin-bottom: 12px;
 }
 
 .site-selector-title {

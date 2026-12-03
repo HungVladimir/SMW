@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng giao diện Việt, Anh và Hàn
+
+- `npm run check:i18n` kiểm tra 543 key đồng bộ, tham số nội suy, cú pháp bản dịch, chuỗi trực tiếp trong template và việc đổi ngôn ngữ của thông báo đã tạo.
+- ESLint, kiểm tra kiến trúc và Prettier trên các file frontend đã sửa đều đạt. Vitest đạt 256 ca trong 29 file, gồm đổi ngôn ngữ ở thanh đầu trang và trong lúc callback đang hiện lỗi. Build Vite thành công với `--configLoader native`.
+- Backend đạt 159 ca với dữ liệu mô phỏng. Kiểm tra ASGI riêng xác nhận điều hướng callback HTML dùng mã lỗi để Web dịch, còn request JSON giữ mã HTTP và định dạng lỗi cũ.
+
 ## Kiểm chứng đợt triển khai Đa khu vực (V1 / V3) — 03/12/2026
 
 Các lệnh dưới đây được chạy sau lượt sửa mã nguồn cuối cùng (môi trường Windows, dữ liệu SDK/Wazo/IdP/PostgreSQL được kiểm soát tại ranh giới test):

@@ -1,3 +1,4 @@
+import { localizedError, translateError } from '@/i18n/index.js'
 import { createSessionFetch, captureSessionContext } from './sessionScope.js'
 import { resolveExtensionDigits } from '../../utils/directorySearch.js'
 
@@ -8,7 +9,11 @@ async function readSingleIdJson(response) {
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
     throw Object.assign(
-      new Error(`Phản hồi từ máy chủ xác thực không hợp lệ (HTTP ${response.status}).`),
+      localizedError(
+        'logic.auth.backendResponseInvalid',
+        { status: response.status },
+        { cause: error },
+      ),
       { status: response.status },
     )
   }
@@ -17,14 +22,11 @@ async function readSingleIdJson(response) {
 /** Tạo Error chuẩn hóa kèm code, status và details để CallbackView đọc thông tin chi tiết từ backend. */
 function buildSingleIdError(data, status) {
   const detail = data?.detail
-  const message =
-    typeof detail === 'string' && detail.trim()
-      ? detail
-      : detail?.message || 'Không hoàn tất được đăng nhập Single ID.'
-  const error = new Error(message)
+  const error = localizedError('logic.auth.singleIdFailed')
   error.code = detail?.code
   error.status = status
   error.details = detail
+  error.message = translateError(error)
   return error
 }
 
