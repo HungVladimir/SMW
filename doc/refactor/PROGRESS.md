@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Đồng bộ API v1 cho Android
+
+03/12/2026. Bổ sung sáu route Android v1, giữ các route hiện tại cho client đang dùng. Search v1 kiểm tra token và quyền nguồn nội bộ trước khi truy vấn theo tenant trong PostgreSQL. Web chuyển URL ảnh đại diện sang v1. Khi Wazo trả đủ định danh phiên mới, backend thử thu hồi phiên và refresh token cũ sau khi xác minh token thuộc đúng user. [Hợp đồng API v1](../TAI_LIEU_API_V1_CHO_APP.md)
+
 ## Nút làm mới trong Admin
 
 03/12/2026. Bỏ nút làm mới ở thanh đầu trang. Tab Tìm kiếm dùng icon sẵn có của `DirectoryPanel`. Tab Phê duyệt dùng một icon cạnh hai tab trạng thái để tải lại danh sách và cập nhật số đếm, giữ nguyên tab đang mở.

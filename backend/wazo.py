@@ -4,6 +4,7 @@ import hashlib
 import logging
 import re
 import secrets
+from urllib.parse import quote
 from fastapi import HTTPException
 import httpx
 from httpx import BasicAuth
@@ -391,7 +392,8 @@ class WazoClient:
         }
 
     # Đăng nhập bằng credential người dùng và xác minh token trả về khớp đúng UUID đã liên kết.
-    async def _login_verified_user(self, username, password, client_id, expected_user_uuid):
+    async def _login_verified_user(self, username, password, client_id, expected_user_uuid, *,
+                                   revoke_other_sessions=True):
         user_token = await self.token(username, password, client_id, user=True)
         metadata = user_token.get("metadata") or {}
         token_user_uuid = metadata.get("pbx_user_uuid") or metadata.get("uuid") or user_token.get("pbx_user_uuid")
@@ -401,7 +403,50 @@ class WazoClient:
                 label="token Wazo lệch danh tính",
             )
             fail("WAZO_IDENTITY_MISMATCH", "Token Wazo không khớp với tài khoản vừa liên kết.", 502)
+        if revoke_other_sessions:
+            await self._revoke_other_sessions_and_tokens(
+                user_token["token"],
+                expected_user_uuid,
+                user_token.get("session_uuid") or metadata.get("session_uuid"),
+                client_id,
+            )
         return user_token
+
+    # Thu hồi phiên/refresh token cũ; thiếu định danh phiên mới thì bỏ qua để tránh tự thu hồi.
+    async def _revoke_other_sessions_and_tokens(self, token, user_uuid, current_session_uuid, current_client_id):
+        if not current_session_uuid or not current_client_id:
+            return
+        headers = {"X-Auth-Token": token, "Accept": "application/json"}
+        path = "/api/auth/0.1/users/" + quote(str(user_uuid), safe="")
+        await self._revoke_other_auth_items(
+            path + "/sessions", headers, current_session_uuid, ("uuid",), "phiên Wazo cũ",
+        )
+        await self._revoke_other_auth_items(
+            path + "/tokens", headers, current_client_id, ("client_id", "clientId"), "refresh token Wazo cũ",
+        )
+
+    # Chỉ xóa định danh do Wazo trả về và giữ phiên hiện tại. Lỗi từ Wazo được ghi log.
+    async def _revoke_other_auth_items(self, path, headers, current_id, id_fields, label):
+        try:
+            response = await self.client.get(self.settings.wazo_url + path, headers=headers)
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("Không đọc được danh sách %s (%s).", label, type(error).__name__)
+            return
+        items = payload.get("items") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            logger.warning("Wazo trả danh sách %s không hợp lệ.", label)
+            return
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            item_id = next((item[field] for field in id_fields if isinstance(item.get(field), str)
+                            and item[field]), "")
+            if item_id and item_id != current_id:
+                await self._revoke_token_best_effort(
+                    path + "/" + quote(item_id, safe=""), label=label, headers=headers,
+                )
 
     # Đồng bộ bộ phận lên Wazo sau khi có user token; thu hồi phiên vừa cấp nếu cập nhật thất bại.
     async def _sync_description_or_rollback(self, user_record, profile, admin_token, user_uuid, user_token_value, client_id):
@@ -426,15 +471,20 @@ class WazoClient:
         )
 
     # Thử đăng nhập Wazo; chỉ reset mật khẩu đúng 1 lần khi được phép và lỗi trả về là 401 sai mật khẩu.
-    async def _login_or_reset_user(self, username, password, client_id, user_uuid, admin_token, *, allow_reset):
+    async def _login_or_reset_user(self, username, password, client_id, user_uuid, admin_token, *,
+                                   allow_reset, revoke_other_sessions=True):
         try:
-            return await self._login_verified_user(username, password, client_id, user_uuid)
+            return await self._login_verified_user(
+                username, password, client_id, user_uuid, revoke_other_sessions=revoke_other_sessions,
+            )
         except HTTPException as error:
             detail = error.detail if isinstance(error.detail, dict) else {}
             if not allow_reset or detail.get("code") != "WAZO_CREDENTIALS_REQUIRED":
                 raise
             await self._reset_user_password(user_uuid, password, admin_token)
-            return await self._login_verified_user(username, password, client_id, user_uuid)
+            return await self._login_verified_user(
+                username, password, client_id, user_uuid, revoke_other_sessions=revoke_other_sessions,
+            )
 
     # Xác thực tài khoản hiện có (khi đang bật) để cấp user token; chỉ đặt lại mật khẩu khi allow_reset=True, ngược lại trả lý do chưa xác thực.
     async def _resolve_existing_user_session(
@@ -448,6 +498,7 @@ class WazoClient:
         client_id="smartcall-app",
         sync_department=False,
         allow_reset=True,
+        revoke_other_sessions=True,
     ):
         record, existing_username = await self._read_user_detail(existing_user, admin_token)
         summary = self._build_public_user_summary(record, existing_username, email)
@@ -461,7 +512,8 @@ class WazoClient:
         effective_password = self.settings.wazo_default_password if password is None else password
         try:
             user_token = await self._login_or_reset_user(
-                existing_username, effective_password, client_id, record["uuid"], admin_token, allow_reset=allow_reset,
+                existing_username, effective_password, client_id, record["uuid"], admin_token,
+                allow_reset=allow_reset, revoke_other_sessions=revoke_other_sessions,
             )
         except HTTPException as error:
             detail = error.detail if isinstance(error.detail, dict) else {}
@@ -515,6 +567,7 @@ class WazoClient:
                 client_id=client_id,
                 sync_department=False,
                 allow_reset=allow_reset,
+                revoke_other_sessions=allow_reset,
             )
             return {
                 "exists": True,
@@ -527,6 +580,14 @@ class WazoClient:
                 "tenant_uuid": self.settings.wazo_tenant_uuid,
                 "user": summary,
             }
+
+    # Trả hồ sơ phẳng theo hợp đồng Android; cờ created ở đây báo đã tìm thấy tài khoản.
+    async def login_user(self, raw_email, *, password=None, client_id="smartcall-app"):
+        result = await self.check_register_email(raw_email, password=password, client_id=client_id)
+        if not result["exists"]:
+            return {"created": False}
+        summary = result.pop("user")
+        return {**result, **summary, "created": True}
 
     # Kiểm tra email trên Wazo: nếu chưa có thì tạo mới + trả token; nếu đã có thì trả thông tin và token đăng nhập.
     async def register_user(self, payload):

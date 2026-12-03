@@ -18,7 +18,7 @@ export function extractKnoxId(emailOrId) {
   return knoxId
 }
 
-/** Dựng URL proxy /api/avatar cùng origin cho Web; trả chuỗi rỗng nếu chưa có idKnox hợp lệ. */
+/** Dựng URL proxy /api/v1/avatar cùng origin cho Web; trả chuỗi rỗng nếu chưa có idKnox hợp lệ. */
 export function buildAvatarUrl(emailOrId, size = 'sm') {
   const knoxId = extractKnoxId(emailOrId)
   if (!knoxId) return ''
@@ -26,7 +26,7 @@ export function buildAvatarUrl(emailOrId, size = 'sm') {
     .trim()
     .toLowerCase()
   const safeSize = ALLOWED_AVATAR_SIZES.has(normalizedSize) ? normalizedSize : 'sm'
-  return `/api/avatar?id=${encodeURIComponent(knoxId)}&size=${encodeURIComponent(safeSize)}`
+  return `/api/v1/avatar?id=${encodeURIComponent(knoxId)}&size=${encodeURIComponent(safeSize)}`
 }
 
 /** Hai chữ cái cuối theo quy ước avatar của màn hình gọi điện. */

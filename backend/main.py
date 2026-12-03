@@ -121,6 +121,8 @@ async def protect_response(request: Request, call_next):
             and request.url.path in (
                 "/api/register",
                 "/api/register/check-email",
+                "/api/v1/register",
+                "/api/v1/login",
                 "/api/call-groups",
             )
         )
@@ -140,7 +142,7 @@ async def protect_response(request: Request, call_next):
     response = await call_next(request)
     is_cached_avatar = (
         request.method == "GET"
-        and request.url.path == "/api/avatar"
+        and request.url.path in ("/api/avatar", "/api/v1/avatar")
         and response.status_code in (200, 404)
         and "cache-control" in response.headers
     )
@@ -255,6 +257,7 @@ async def health():
 
 # Proxy ảnh đại diện nội bộ theo idKnox (tách từ email) và size cho Web/App không qua Mixed Content.
 @avatar_router.get("/api/avatar")
+@avatar_router.get("/api/v1/avatar", name="app_avatar_v1")
 async def read_avatar(
     request: Request,
     id: str = Query("", max_length=256),
@@ -289,6 +292,19 @@ async def check_register_email_body(
     )
 
 
+# Giữ cấu trúc đăng nhập Android v1, chỉ cấp token sau khi khóa thử nghiệm hợp lệ.
+@register_router.post("/api/v1/login")
+async def login_account_v1(
+    body: CheckRegisterEmailRequest,
+    request: Request,
+    x_smartcall_test_key: str = Header("", max_length=256),
+):
+    require_register_key(request, x_smartcall_test_key)
+    return await request.app.state.wazo.login_user(
+        body.email, password=body.password, client_id=body.client_id,
+    )
+
+
 # Tìm theo email hoặc tạo tài khoản mới cho Web/Android bằng quyền quản trị rồi trả thông tin và token khi đăng nhập được.
 @register_router.post("/api/register")
 async def register_account(
@@ -298,6 +314,17 @@ async def register_account(
 ):
     require_register_key(request, x_smartcall_test_key)
     return await request.app.state.wazo.register_user(body)
+
+
+# Android v1 đọc cờ created để phân biệt tài khoản có sẵn qua trường exists.
+@register_router.post("/api/v1/register")
+async def register_account_v1(
+    body: RegisterUserRequest,
+    request: Request,
+    x_smartcall_test_key: str = Header("", max_length=256),
+):
+    result = await register_account(body, request, x_smartcall_test_key)
+    return {**result, "created": True}
 
 
 # Chuyển cửa sổ tới authorization endpoint, gắn cookie giao dịch riêng cho browser.
@@ -596,6 +623,7 @@ async def admin_directory_departments(
 # Lọc nguồn mà user được đọc trước khi cắt trang cố định.
 @directory_router.get("/contacts")
 @app_directory_router.get("/user", name="app_users")
+@app_directory_router.get("/v1/users", name="app_users_v1")
 async def directory_contacts(
     request: Request,
     source: UUID | None = None,
@@ -731,6 +759,36 @@ async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
     directory = request.app.state.directory
     _, token, key = await directory.actor(x_auth_token)
     return {"items": await directory.favorites(token, key)}
+
+
+# Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant đã cấu hình.
+@app_directory_router.get("/v1/search", name="app_search")
+async def app_search(
+    request: Request,
+    keyword: str = Query(..., min_length=1, max_length=100),
+    x_auth_token: str = Header(""),
+):
+    directory = request.app.state.directory
+    _, token, key = await directory.actor(x_auth_token)
+    settings = request.app.state.settings
+    # UUID nguồn nội bộ là điều kiện để dùng SQL toàn tenant trong phạm vi được phép.
+    if not settings.wazo_directory_source_uuid:
+        raise DirectoryDatabaseUnavailable("Chưa cấu hình nguồn danh bạ nội bộ cho tìm kiếm.")
+    _, source_name, is_internal, _ = await directory.authorize_source(None, token, key)
+    if not is_internal:
+        fail("DIRECTORY_SOURCE_FORBIDDEN", "Không có quyền đọc nguồn danh bạ nội bộ.", 403)
+    results = await request.app.state.directory_db.search_users(
+        settings.wazo_tenant_uuid, keyword, source_name=source_name,
+    )
+    return {"status": "ok", "count": len(results), "query": keyword, "data": results}
+
+
+# Dùng lại danh sách của chủ token và bọc kết quả theo cấu trúc Android v1.
+@app_directory_router.get("/v1/favorite/user")
+async def app_favorite_users_v1(request: Request, x_auth_token: str = Header("")):
+    result = await app_favorite_users(request, x_auth_token)
+    favorites = result["items"]
+    return {"status": "ok", "count": len(favorites), "data": favorites}
 
 
 # Đọc nhóm gọi của tài khoản đã xác thực.

@@ -29,6 +29,37 @@ WHERE u.tenant_uuid = $1
 ORDER BY u.id ASC, l.id ASC, e.id ASC;
 """.strip()
 
+# Tìm trong tenant đã xác minh, chọn một máy lẻ hoạt động phù hợp cho mỗi user.
+SEARCH_USERS_SQL = """
+SELECT DISTINCT ON (u.id)
+    u.id,
+    u.uuid::text AS uuid,
+    u.firstname,
+    u.lastname,
+    u.email,
+    u.description,
+    e.exten AS extension
+FROM userfeatures u
+JOIN user_line ul ON u.id = ul.user_id
+JOIN linefeatures l ON ul.line_id = l.id AND l.commented = 0
+JOIN line_extension le ON l.id = le.line_id
+JOIN extensions e ON le.extension_id = e.id
+    AND e.commented = 0
+    AND BTRIM(e.exten) <> ''
+WHERE u.tenant_uuid = $1
+    AND u.commented = 0
+    AND (
+        u.firstname ILIKE $2
+        OR u.lastname ILIKE $2
+        OR CONCAT_WS(' ', u.firstname, u.lastname) ILIKE $2
+        OR CONCAT_WS(' ', u.lastname, u.firstname) ILIKE $2
+        OR u.email ILIKE $2
+        OR u.description ILIKE $2
+        OR e.exten ILIKE $2
+    )
+ORDER BY u.id ASC, l.id ASC, e.id ASC;
+""".strip()
+
 # Lấy một lô thành viên. $1 là UUID tenant, $2 là danh sách UUID cần đọc.
 # Dùng DISTINCT ON (u.id) kèm ORDER BY u.id ASC, l.id ASC, e.id ASC để tránh nhân đôi dòng khi user có nhiều line hoặc extension.
 TENANT_MEMBERS_SQL = """
@@ -382,3 +413,29 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
             return []
         records = await self._fetch_records(TENANT_MEMBERS_SQL, tenant, requested)
         return resolve_directory_rows(records, source_name=source_name)
+
+    # Tìm bằng mẫu tham số hóa và trả các trường Android cần, kèm tên nguồn đã xác minh.
+    async def search_users(self, tenant_uuid: str, keyword: str, *, source_name: str) -> list[dict]:
+        tenant = _clean_text(tenant_uuid)
+        term = _clean_text(keyword)
+        # Từ khóa rỗng không được biến thành truy vấn trả toàn bộ tenant.
+        if not tenant or not term:
+            return []
+        # Giữ %, _ và dấu gạch chéo của đầu vào ở dạng ký tự thường trong mẫu ILIKE.
+        escaped_term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        records = await self._fetch_records(SEARCH_USERS_SQL, tenant, f"%{escaped_term}%")
+        contacts = []
+        for record in records:
+            department = _clean_text(record.get("description"))
+            contacts.append({
+                "id": record["id"],
+                "uuid": record["uuid"],
+                "firstname": _clean_text(record.get("firstname")),
+                "lastname": _clean_text(record.get("lastname")),
+                "email": _clean_text(record.get("email")),
+                "description": department,
+                "department": department,
+                "number": _clean_text(record.get("extension")),
+                "source": source_name,
+            })
+        return contacts

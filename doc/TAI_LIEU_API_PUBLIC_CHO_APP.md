@@ -21,7 +21,7 @@ Hiện nay Backend SmartCall đã chuyển toàn bộ lưu trữ nghiệp vụ k
 
 ### 1.2. Đánh giá mức độ cần thiết của từng nhóm API trên Backend
 
-OpenAPI hiện liệt kê **29 thao tác HTTP**, trong đó có **16 thao tác dành cho App và Postman**. [backend/main.py](../backend/main.py)
+OpenAPI hiện liệt kê **35 thao tác HTTP**, gồm **16 thao tác App và Postman** được mô tả trong tài liệu này, **6 thao tác v1 cho Android** và 13 thao tác Web hoặc Admin. [API v1 cho Android](TAI_LIEU_API_V1_CHO_APP.md) · [backend/main.py](../backend/main.py)
 
 | Nhóm route | Số lượng | Tình trạng & Đánh giá cần thiết khi đã đọc/ghi DB trực tiếp |
 | --- | --- | --- |
@@ -177,7 +177,7 @@ Hai địa chỉ có vai trò khác nhau. `backendBase` phục vụ các route S
 
 ##### Cách đổi đường dẫn API, ví dụ với avatar
 
-URL đang sử dụng là `GET /api/avatar`. Các đoạn dưới minh họa cách đổi thành `GET /api/v1/avatar`. Phương thức `GET`, query `id` và `size`, kiểu response và hàm tải ảnh giữ nguyên. Nếu chọn `/api/abc/def`, dùng đường dẫn đó ở cùng các vị trí.
+Web hiện gọi `GET /api/v1/avatar`. Route `GET /api/avatar` vẫn hỗ trợ client cũ. Các đoạn dưới minh họa những vị trí cần xem khi đổi đường dẫn. Phương thức `GET`, query `id` và `size`, kiểu response và hàm tải ảnh giữ nguyên. Nếu chọn `/api/abc/def`, dùng đường dẫn đó ở cùng các vị trí.
 
 1. **Backend — `backend/main.py`, decorator của `read_avatar`.** Đổi URL FastAPI đăng ký. Giữ nguyên thân `read_avatar` và code gọi máy chủ ảnh. [Route FastAPI](../backend/main.py) · [Hàm tải ảnh](../backend/avatar.py)
 
