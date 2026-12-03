@@ -1,6 +1,7 @@
 """Redis giữ phiên ngắn hạn; PostgreSQL lưu liên kết danh tính và dữ liệu bền vững, không lưu mật khẩu."""
 from datetime import datetime, timezone
 import json
+from uuid import uuid4
 
 from redis.asyncio import Redis
 
@@ -38,6 +39,25 @@ def _serialize_approval_row(row):
     return record
 
 
+# Chuyển bản ghi asyncpg/pool giả lập sang dict thuần Python hoặc None khi không có dữ liệu.
+def _serialize_row_dict(row):
+    if row is None:
+        return None
+    return dict(row)
+
+
+# Chuẩn hóa tập giá trị lọc chuỗi (từ str hoặc sequence/set) thành danh sách khử trùng giữ thứ tự.
+def _normalize_filter_values(values, *, split_comma: bool = False) -> list[str]:
+    if isinstance(values, str):
+        cleaned = clean_pg_text(values).strip()
+        if not cleaned:
+            return []
+        if split_comma and "," in cleaned:
+            return list(dict.fromkeys(part.strip() for part in cleaned.split(",") if part.strip()))
+        return [cleaned]
+    return list(dict.fromkeys(clean_pg_text(item).strip() for item in values if clean_pg_text(item).strip()))
+
+
 class Store:
     """Đóng gói dữ liệu phiên Redis và mapping bền vững PostgreSQL theo issuer/sub/tenant."""
 
@@ -52,7 +72,7 @@ class Store:
         )
         self.pg = pg_db or PostgresAppDB(settings, pool_factory=pg_pool_factory)
 
-    # Mở pool PostgreSQL và đảm bảo 4 bảng nghiệp vụ sẵn sàng khi khởi động ứng dụng.
+    # Mở pool PostgreSQL và đảm bảo 6 bảng nghiệp vụ sẵn sàng khi khởi động ứng dụng.
     async def start(self) -> None:
         await self.pg.start()
 
@@ -316,18 +336,37 @@ class Store:
             )
             return _serialize_approval_row(row)
 
-    # Liệt kê các yêu cầu theo tenant, ưu tiên hàng chờ duyệt mới cập nhật lên đầu.
-    async def list_registration_approvals(self, tenant):
-        clean_tenant = clean_pg_text(tenant)
-        if not clean_tenant:
-            return []
+    # Liệt kê yêu cầu phê duyệt theo một tenant, nhiều tenant (sequence/set) hoặc toàn bộ tenant khi tenant=None.
+    async def list_registration_approvals(self, tenant=None):
         schema = self.pg.schema
+        if tenant is None:
+            rows = await self.pg.fetch(
+                f"""SELECT *
+                FROM {schema}.sso_registration_requests
+                ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC"""
+            )
+            return [_serialize_approval_row(row) for row in rows]
+        if isinstance(tenant, str):
+            clean_tenant = clean_pg_text(tenant)
+            if not clean_tenant:
+                return []
+            rows = await self.pg.fetch(
+                f"""SELECT *
+                FROM {schema}.sso_registration_requests
+                WHERE tenant = $1
+                ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC""",
+                clean_tenant,
+            )
+            return [_serialize_approval_row(row) for row in rows]
+        clean_tenants = _normalize_filter_values(tenant)
+        if not clean_tenants:
+            return []
         rows = await self.pg.fetch(
             f"""SELECT *
             FROM {schema}.sso_registration_requests
-            WHERE tenant = $1
+            WHERE tenant = ANY($1::text[])
             ORDER BY approved ASC, updated_at DESC, created_at DESC, email ASC""",
-            clean_tenant,
+            clean_tenants,
         )
         return [_serialize_approval_row(row) for row in rows]
 
@@ -379,3 +418,384 @@ class Store:
             clean_email,
         )
         return affected_rows(status) > 0
+
+    # Đọc bản ghi phân bổ site hiện tại của một danh tính Single ID; trả None nếu chưa gán site.
+    async def get_site_assignment(self, identity):
+        clean_identity = normalize_pg_identity(identity)
+        if not clean_identity:
+            return None
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT *
+            FROM {schema}.user_site_assignments
+            WHERE identity = $1""",
+            clean_identity,
+        )
+        return _serialize_row_dict(row)
+
+    # Tra cứu phân bổ site theo email đã chuẩn hóa (dùng cho luồng App không có IdP identity).
+    async def get_site_assignment_by_email(self, email):
+        clean_email = _normalize_email(email)
+        if not clean_email:
+            return None
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT *
+            FROM {schema}.user_site_assignments
+            WHERE email = $1
+            ORDER BY updated_at DESC, created_at DESC, identity ASC""",
+            clean_email,
+        )
+        return _serialize_row_dict(row)
+
+    # Tạo hoặc cập nhật phân bổ site hiện tại của người dùng trong một giao dịch nguyên tử.
+    async def upsert_site_assignment(
+        self,
+        identity,
+        email,
+        site_key,
+        tenant_uuid,
+        user_uuid="",
+        *,
+        status="active",
+    ):
+        clean_identity = normalize_pg_identity(identity)
+        clean_email = _normalize_email(email)
+        clean_site_key = clean_pg_text(site_key).strip().lower()
+        clean_tenant = clean_pg_text(tenant_uuid).strip()
+        clean_user_uuid = clean_pg_text(user_uuid).strip()
+        clean_status = clean_pg_text(status).strip() or "active"
+        # Bắt buộc đủ identity, site_key và tenant_uuid để không tạo bản ghi định tuyến site mồ côi.
+        if not clean_identity or not clean_site_key or not clean_tenant:
+            raise ValueError("Cần identity, site_key và tenant_uuid hợp lệ để lưu phân bổ site.")
+        now = datetime.now(timezone.utc).isoformat()
+        schema = self.pg.schema
+        async with self.pg.transaction() as conn:
+            await conn.execute(
+                f"""INSERT INTO {schema}.user_site_assignments (
+                    identity, email, site_key, tenant_uuid, user_uuid, status, created_at, updated_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                ON CONFLICT (identity) DO UPDATE SET
+                    email = EXCLUDED.email,
+                    site_key = EXCLUDED.site_key,
+                    tenant_uuid = EXCLUDED.tenant_uuid,
+                    user_uuid = EXCLUDED.user_uuid,
+                    status = EXCLUDED.status,
+                    updated_at = EXCLUDED.updated_at""",
+                clean_identity,
+                clean_email,
+                clean_site_key,
+                clean_tenant,
+                clean_user_uuid,
+                clean_status,
+                now,
+                now,
+            )
+            row = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.user_site_assignments
+                WHERE identity = $1""",
+                clean_identity,
+            )
+            return _serialize_row_dict(row)
+
+    # Đọc yêu cầu chuyển site đang mở (pending hoặc migration_partial) của một danh tính.
+    async def get_open_site_change_request(self, identity):
+        clean_identity = normalize_pg_identity(identity)
+        if not clean_identity:
+            return None
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT *
+            FROM {schema}.site_change_requests
+            WHERE identity = $1 AND status IN ('pending', 'migration_partial')""",
+            clean_identity,
+        )
+        return _serialize_row_dict(row)
+
+    # Đọc chi tiết một yêu cầu chuyển site theo mã request_id.
+    async def get_site_change_request(self, request_id):
+        clean_id = clean_pg_text(request_id).strip()
+        if not clean_id:
+            return None
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT *
+            FROM {schema}.site_change_requests
+            WHERE id = $1""",
+            clean_id,
+        )
+        return _serialize_row_dict(row)
+
+    # Tạo yêu cầu chuyển site mới hoặc trả lại yêu cầu đang mở trùng tuyến (from_site, to_site); xung đột tuyến khác ném StorageConflictError.
+    async def create_or_get_site_change_request(
+        self,
+        identity,
+        profile,
+        from_site,
+        to_site,
+        reason="",
+    ) -> tuple[dict, bool]:
+        clean_identity = normalize_pg_identity(identity)
+        clean_from = clean_pg_text(from_site).strip().lower()
+        clean_to = clean_pg_text(to_site).strip().lower()
+        info = profile or {}
+        clean_email = _normalize_email(info.get("email"))
+        if not clean_identity or not clean_email or not clean_from or not clean_to:
+            raise ValueError("Cần identity, email, from_site và to_site hợp lệ để tạo yêu cầu chuyển site.")
+        # Không cho tạo yêu cầu chuyển tới chính site hiện tại.
+        if clean_from == clean_to:
+            raise ValueError("Site đích phải khác site hiện tại.")
+        name = clean_pg_text(info.get("name")).strip() or clean_email
+        firstname = clean_pg_text(info.get("firstname")).strip()
+        lastname = clean_pg_text(info.get("lastname")).strip()
+        department = clean_pg_text(info.get("department")).strip()
+        employee_id = clean_pg_text(info.get("employee_id")).strip()
+        clean_reason = clean_pg_text(reason).strip()
+        now = datetime.now(timezone.utc).isoformat()
+        schema = self.pg.schema
+        async with self.pg.transaction() as conn:
+            existing = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.site_change_requests
+                WHERE identity = $1 AND status IN ('pending', 'migration_partial')
+                FOR UPDATE""",
+                clean_identity,
+            )
+            if existing is not None:
+                if existing["from_site"] == clean_from and existing["to_site"] == clean_to:
+                    return _serialize_row_dict(existing), False
+                raise StorageConflictError("Đã tồn tại yêu cầu chuyển site đang xử lý cho danh tính này.")
+
+            request_id = str(uuid4())
+            await conn.execute(
+                f"""INSERT INTO {schema}.site_change_requests (
+                    id, identity, email, name, firstname, lastname, department, employee_id,
+                    from_site, to_site, reason, status, error_detail,
+                    created_at, updated_at, reviewed_at, reviewed_by
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending', '', $12, $13, '', '')""",
+                request_id,
+                clean_identity,
+                clean_email,
+                name,
+                firstname,
+                lastname,
+                department,
+                employee_id,
+                clean_from,
+                clean_to,
+                clean_reason,
+                now,
+                now,
+            )
+            row = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.site_change_requests
+                WHERE id = $1""",
+                request_id,
+            )
+            return _serialize_row_dict(row), True
+
+    # Liệt kê các yêu cầu chuyển site theo tất cả trạng thái, một trạng thái hoặc danh sách trạng thái.
+    async def list_site_change_requests(self, status=None):
+        schema = self.pg.schema
+        if status is None or (isinstance(status, str) and not clean_pg_text(status).strip()):
+            rows = await self.pg.fetch(
+                f"""SELECT *
+                FROM {schema}.site_change_requests
+                ORDER BY updated_at DESC, created_at DESC, id ASC"""
+            )
+            return [_serialize_row_dict(row) for row in rows]
+        statuses = _normalize_filter_values(status, split_comma=True)
+        if not statuses:
+            return []
+        if len(statuses) == 1:
+            rows = await self.pg.fetch(
+                f"""SELECT *
+                FROM {schema}.site_change_requests
+                WHERE status = $1
+                ORDER BY updated_at DESC, created_at DESC, id ASC""",
+                statuses[0],
+            )
+            return [_serialize_row_dict(row) for row in rows]
+        rows = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.site_change_requests
+            WHERE status = ANY($1::text[])
+            ORDER BY updated_at DESC, created_at DESC, id ASC""",
+            statuses,
+        )
+        return [_serialize_row_dict(row) for row in rows]
+
+    # Cập nhật trạng thái yêu cầu chuyển site có kiểm tra điều kiện trạng thái nguồn (from_status) để tránh ghi đè đồng thời.
+    async def update_site_change_status(
+        self,
+        request_id,
+        *,
+        status,
+        reviewed_by="",
+        error_detail="",
+        from_status=None,
+    ):
+        clean_id = clean_pg_text(request_id).strip()
+        clean_status = clean_pg_text(status).strip()
+        if not clean_id:
+            return None
+        if not clean_status:
+            raise ValueError("Trạng thái yêu cầu chuyển site không được rỗng.")
+        clean_reviewer = clean_pg_text(reviewed_by).strip()
+        clean_error = clean_pg_text(error_detail).strip()
+        now = datetime.now(timezone.utc).isoformat()
+        expected_statuses = None
+        if from_status is not None:
+            expected_statuses = _normalize_filter_values(from_status, split_comma=True)
+            if not expected_statuses:
+                return None
+
+        update_review_meta = bool(clean_reviewer) or clean_status in ("approved", "rejected")
+        schema = self.pg.schema
+        async with self.pg.transaction() as conn:
+            if update_review_meta:
+                if expected_statuses is None:
+                    cmd_status = await conn.execute(
+                        f"""UPDATE {schema}.site_change_requests
+                        SET status = $1, error_detail = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $5
+                        WHERE id = $6""",
+                        clean_status,
+                        clean_error,
+                        clean_reviewer,
+                        now,
+                        now,
+                        clean_id,
+                    )
+                elif len(expected_statuses) == 1:
+                    cmd_status = await conn.execute(
+                        f"""UPDATE {schema}.site_change_requests
+                        SET status = $1, error_detail = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $5
+                        WHERE id = $6 AND status = $7""",
+                        clean_status,
+                        clean_error,
+                        clean_reviewer,
+                        now,
+                        now,
+                        clean_id,
+                        expected_statuses[0],
+                    )
+                else:
+                    cmd_status = await conn.execute(
+                        f"""UPDATE {schema}.site_change_requests
+                        SET status = $1, error_detail = $2, reviewed_by = $3, reviewed_at = $4, updated_at = $5
+                        WHERE id = $6 AND status = ANY($7::text[])""",
+                        clean_status,
+                        clean_error,
+                        clean_reviewer,
+                        now,
+                        now,
+                        clean_id,
+                        expected_statuses,
+                    )
+            else:
+                if expected_statuses is None:
+                    cmd_status = await conn.execute(
+                        f"""UPDATE {schema}.site_change_requests
+                        SET status = $1, error_detail = $2, updated_at = $3
+                        WHERE id = $4""",
+                        clean_status,
+                        clean_error,
+                        now,
+                        clean_id,
+                    )
+                elif len(expected_statuses) == 1:
+                    cmd_status = await conn.execute(
+                        f"""UPDATE {schema}.site_change_requests
+                        SET status = $1, error_detail = $2, updated_at = $3
+                        WHERE id = $4 AND status = $5""",
+                        clean_status,
+                        clean_error,
+                        now,
+                        clean_id,
+                        expected_statuses[0],
+                    )
+                else:
+                    cmd_status = await conn.execute(
+                        f"""UPDATE {schema}.site_change_requests
+                        SET status = $1, error_detail = $2, updated_at = $3
+                        WHERE id = $4 AND status = ANY($5::text[])""",
+                        clean_status,
+                        clean_error,
+                        now,
+                        clean_id,
+                        expected_statuses,
+                    )
+            if affected_rows(cmd_status) != 1:
+                return None
+            row = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.site_change_requests
+                WHERE id = $1""",
+                clean_id,
+            )
+            return _serialize_row_dict(row)
+
+    # Xóa sạch dữ liệu của người dùng tại tenant cũ trong một giao dịch khi chuyển sang site mới.
+    async def purge_tenant_user_data(
+        self,
+        tenant_uuid,
+        *,
+        identity="",
+        user_uuid="",
+        email="",
+    ) -> dict[str, int]:
+        clean_tenant = clean_pg_text(tenant_uuid).strip()
+        if not clean_tenant:
+            raise ValueError("Cần tenant_uuid hợp lệ để dọn dữ liệu tenant cũ.")
+        clean_identity = normalize_pg_identity(identity)
+        clean_user_uuid = clean_pg_text(user_uuid).strip()
+        clean_email = _normalize_email(email)
+        schema = self.pg.schema
+        deleted = {
+            "identities": 0,
+            "directory_employee_ids": 0,
+            "saved_call_groups": 0,
+            "sso_registration_requests": 0,
+        }
+        async with self.pg.transaction() as conn:
+            if clean_identity:
+                res = await conn.execute(
+                    f"""DELETE FROM {schema}.identities
+                    WHERE tenant = $1 AND identity = $2""",
+                    clean_tenant,
+                    clean_identity,
+                )
+                deleted["identities"] += affected_rows(res)
+            if clean_user_uuid:
+                res = await conn.execute(
+                    f"""DELETE FROM {schema}.identities
+                    WHERE tenant = $1 AND user_uuid = $2""",
+                    clean_tenant,
+                    clean_user_uuid,
+                )
+                deleted["identities"] += affected_rows(res)
+                res_emp = await conn.execute(
+                    f"""DELETE FROM {schema}.directory_employee_ids
+                    WHERE tenant = $1 AND user_uuid = $2""",
+                    clean_tenant,
+                    clean_user_uuid,
+                )
+                deleted["directory_employee_ids"] += affected_rows(res_emp)
+                res_grp = await conn.execute(
+                    f"""DELETE FROM {schema}.saved_call_groups
+                    WHERE tenant = $1 AND owner = $2""",
+                    clean_tenant,
+                    clean_user_uuid,
+                )
+                deleted["saved_call_groups"] += affected_rows(res_grp)
+            if clean_email:
+                res_req = await conn.execute(
+                    f"""DELETE FROM {schema}.sso_registration_requests
+                    WHERE tenant = $1 AND email = $2""",
+                    clean_tenant,
+                    clean_email,
+                )
+                deleted["sso_registration_requests"] += affected_rows(res_req)
+        return deleted

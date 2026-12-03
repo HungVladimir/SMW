@@ -165,7 +165,7 @@ import ContactCard from './ContactCard.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { normalizeDirectoryText } from '@/utils/contactMapper.js'
-import { directorySearchHint } from '@/utils/directorySearch.js'
+import { DEFAULT_DIRECTORY_EXTENSION_DIGITS, directorySearchHint } from '@/utils/directorySearch.js'
 
 const props = defineProps({
   active: Boolean,
@@ -174,6 +174,7 @@ const props = defineProps({
   adminMode: Boolean,
   selectedIds: { type: Array, default: () => [] },
   myExtension: { type: String, default: '' },
+  extensionDigits: { type: Number, default: DEFAULT_DIRECTORY_EXTENSION_DIGITS },
   searchQuery: { type: String, default: '' },
   recentContacts: { type: Array, default: () => [] },
   loadContacts: { type: Function, required: true },
@@ -281,7 +282,7 @@ const showRecent = computed(
 const queryHint = computed(function getQueryHint() {
   if (activeTab.value === 'favorites' || (activeTab.value === 'department' && !department.value))
     return ''
-  return directorySearchHint('', term.value.trim())
+  return directorySearchHint('', term.value.trim(), props.extensionDigits)
 })
 
 /** Hiện các kiểu dữ liệu người dùng có thể nhập trong cùng một ô. */

@@ -1,6 +1,6 @@
 # Hướng dẫn frontend từ đầu đến cuối cho người mới
 
-Cập nhật 02/12/2026. Bản Web hiện hành chạy luồng Single ID SSO (không còn `LoginView.vue`, màn `MessagesView.vue`/`ChatService`, `RecordingService`, `SettingsService`, `assets/main.css` hay `services/realtime/eventBus.js`); `frontend/src/` gồm **51 file** runtime và bộ kiểm thử frontend đạt **241 test** trên **29 file** Vitest. Trạng thái Không làm phiền (DND) chỉ dùng để hiển thị bận trên giao diện, không chặn lệnh gọi; Lịch sử cuộc gọi giới hạn phạm vi 1 tháng gần nhất. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
+Cập nhật 03/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vực (V1 / V3) → Kiểm tra TLS → Single ID SSO** (chi tiết cấu hình và API đa site xem [Hướng dẫn đa site V1 / V3](HUONG_DAN_DA_SITE_V1_V3.md)); `frontend/src/` gồm **53 file** runtime và bộ kiểm thử frontend đạt **255 test** trên **29 file** Vitest. Trạng thái Không làm phiền (DND) chỉ dùng để hiển thị bận trên giao diện, không chặn lệnh gọi; Lịch sử cuộc gọi giới hạn phạm vi 1 tháng gần nhất và độ dài máy lẻ tìm kiếm (4/5 số) đọc động theo site đang đăng nhập. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
 
 Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
 
@@ -100,9 +100,9 @@ scripts, tests, eslint.config.js và vitest.config.js là mã/cấu hình kiểm
 
 ## 3 Vì sao thư mục được chia như hiện tại
 
-Cập nhật ngày 02/12/2026: giữ cấu trúc phẳng bỏ `app/core/features/shared` và hoàn tất đợt dọn mã SSO-only: gỡ `assets/main.css`, `services/realtime/eventBus.js`, `LoginView.vue`, `MessagesView.vue`/`ChatService`, `RecordingService`, `SettingsService` và `config/features.js` (`assets` và `config` hiện không còn file runtime). Services được gom một cấp theo nhóm chức năng.
+Cập nhật ngày 03/12/2026: giữ cấu trúc phẳng bỏ `app/core/features/shared` và bổ sung 2 module đa site (`components/common/SiteSelectorShell.vue`, `composables/useCertificateTrust.js`). Services được gom một cấp theo nhóm chức năng.
 
-Cây source hiện tại có **51 file** runtime (kiểm chứng bởi `check-architecture.mjs`). `CallsView.vue` hiện 801 dòng (đã gồm comment giải thích); phần UI được chia sang các component có tên cụ thể. Độ sâu lớn nhất dưới `src` là hai tầng thư mục: ví dụ `components/call`.
+Cây source hiện tại có **53 file** runtime (kiểm chứng bởi `check-architecture.mjs`). `CallsView.vue` giữ khoảng 800 dòng (đã gồm comment giải thích); phần UI được chia sang các component có tên cụ thể. Độ sâu lớn nhất dưới `src` là hai tầng thư mục: ví dụ `components/call`.
 
 ```text
 frontend/src/
@@ -114,6 +114,7 @@ frontend/src/
 │   │   └── IncomingCallModal.vue
 │   ├── common/
 │   │   ├── SettingsModal.vue
+│   │   ├── SiteSelectorShell.vue
 │   │   ├── UiIcon.vue
 │   │   └── UserAvatar.vue
 │   ├── contacts/
@@ -124,6 +125,7 @@ frontend/src/
 │       ├── AppHeader.vue
 │       └── AppSidebar.vue
 ├── composables/
+│   ├── useCertificateTrust.js
 │   ├── useDirectoryResults.js
 │   └── useMicrophoneMeter.js
 ├── router/

@@ -29,6 +29,7 @@ class CheckRegisterEmailRequest(BaseModel):
     email: str = Field(min_length=3, max_length=256)
     password: str | None = Field(default=None, min_length=1, max_length=128)
     client_id: str = Field(default="smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+    site: str = Field(default="", max_length=64)
 
 
 class RegisterUserRequest(BaseModel):
@@ -41,11 +42,20 @@ class RegisterUserRequest(BaseModel):
     department: str = Field(default="", max_length=256)
     password: str | None = Field(default=None, min_length=1, max_length=128)
     client_id: str = Field(default="smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+    site: str = Field(default="", max_length=64)
 
 
 class WazoSessionRequest(BaseModel):
-    """Chỉ nhận mã client; không nhận email/quyền/UUID tin tưởng từ trình duyệt."""
+    """Chỉ nhận mã client và khóa site tùy chọn; không nhận email/quyền/UUID tin tưởng từ trình duyệt."""
     client_id: str = Field(min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+    site: str = Field(default="", max_length=64)
+
+
+class SiteChangeRequestBody(BaseModel):
+    """Yêu cầu chuyển site của người dùng đã xác thực Single ID."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    to_site: str = Field(min_length=1, max_length=64)
+    reason: str = Field(default="", max_length=500)
 
 
 class AdminLoginRequest(BaseModel):
@@ -56,10 +66,13 @@ class AdminLoginRequest(BaseModel):
 
 
 class AdminApprovalEmailRequest(BaseModel):
-    """Email nhân viên cho thao tác phê duyệt hoặc từ chối tài khoản SSO."""
+    """Email nhân viên (kèm site/tenant tùy chọn) cho thao tác phê duyệt hoặc từ chối tài khoản SSO."""
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     email: str = Field(min_length=3, max_length=256)
+    site: str = Field(default="", max_length=64)
+    tenant: str = Field(default="", max_length=64)
 
+    # Chuẩn hóa và kiểm tra định dạng email trước khi truy vấn bảng phê duyệt.
     @field_validator("email")
     @classmethod
     def clean_email(cls, value):
@@ -69,6 +82,13 @@ class AdminApprovalEmailRequest(BaseModel):
         return cleaned
 
 
+class AdminSiteChangeRejectRequest(BaseModel):
+    """Lý do tùy chọn khi quản trị viên từ chối yêu cầu chuyển site."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    reason: str = Field(default="", max_length=500)
+
+
+sites_router = APIRouter(tags=["sites"])
 register_router = APIRouter(tags=["register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -76,6 +96,80 @@ directory_router = APIRouter(prefix="/api/directory", tags=["directory"])
 app_directory_router = APIRouter(prefix="/api", tags=["app_directory"])
 call_groups_router = APIRouter(prefix="/api/call-groups", tags=["call_groups"])
 avatar_router = APIRouter(tags=["avatar"])
+
+
+# Tạo bản tóm tắt site công khai cho Web/App chọn site trước khi kết nối Wazo.
+def _site_public_summary(site) -> dict:
+    return {
+        "key": site.key,
+        "label": site.label,
+        "wazo_url": site.wazo_url,
+        "extension_digits": site.extension_digits,
+    }
+
+
+# Tạo bản tóm tắt site đầy đủ thông số tenant/context cho cổng quản trị.
+def _site_admin_summary(site) -> dict:
+    return {
+        "key": site.key,
+        "label": site.label,
+        "extension_digits": site.extension_digits,
+        "tenant_uuid": site.tenant_uuid,
+        "context": site.context,
+    }
+
+
+# Phân giải tham số site thành SiteConfig; từ chối ngay khi client gửi khóa site không tồn tại.
+def _resolve_requested_site(settings, raw_site: str = "", *, allow_empty_default: bool = True):
+    clean_key = str(raw_site or "").strip().lower()
+    if not clean_key:
+        if allow_empty_default:
+            return settings.default_site_config()
+        fail("SITE_INVALID", "Cần chọn site hợp lệ.", 400)
+    matched = settings.site_by_key(clean_key)
+    if matched is None:
+        fail("SITE_INVALID", "Site đã chọn không tồn tại trong cấu hình hệ thống.", 400)
+    return matched
+
+
+# Phân giải khóa site tùy chọn cho API App; giữ chuỗi rỗng khi client không truyền để WazoClient tự dò site.
+def _optional_site_key(settings, raw_site: str = "") -> str:
+    if not str(raw_site or "").strip():
+        return ""
+    return _resolve_requested_site(settings, raw_site, allow_empty_default=False).key
+
+
+# Xác định site đích cho thao tác phê duyệt/từ chối từ site key, tenant UUID hoặc site mặc định.
+def _resolve_approval_site(settings, body: AdminApprovalEmailRequest):
+    if body.site.strip():
+        return _resolve_requested_site(settings, body.site, allow_empty_default=False)
+    if body.tenant.strip():
+        matched = settings.site_by_tenant(body.tenant.strip())
+        if matched is None:
+            fail("SITE_INVALID", "Tenant đã chọn không thuộc cấu hình hệ thống.", 400)
+        return matched
+    return settings.default_site_config()
+
+
+# Bổ sung site_key và site_label theo tenant cho từng bản ghi hàng chờ phê duyệt.
+def _enrich_approval_item(settings, item: dict) -> dict:
+    matched_site = settings.site_by_tenant(item.get("tenant"))
+    return {
+        **item,
+        "site_key": matched_site.key if matched_site else "",
+        "site_label": matched_site.label if matched_site else "",
+    }
+
+
+# Bổ sung nhãn hiển thị site nguồn/đích cho bản ghi yêu cầu chuyển site.
+def _enrich_site_change_item(settings, item: dict) -> dict:
+    from_site = settings.site_by_key(item.get("from_site"))
+    to_site = settings.site_by_key(item.get("to_site"))
+    return {
+        **item,
+        "from_site_label": from_site.label if from_site else str(item.get("from_site") or ""),
+        "to_site_label": to_site.label if to_site else str(item.get("to_site") or ""),
+    }
 
 
 # Dùng chung pool HTTP/Redis và luôn đóng tài nguyên khi tắt backend.
@@ -95,12 +189,11 @@ async def lifespan(app: FastAPI):
             try:
                 # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
                 await app.state.store.start()
-                # Chỉ mở pool PostgreSQL khi bật nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
-                if settings.directory_source == "postgres":
-                    if settings.wazo_directory_source_uuid:
-                        await app.state.directory_db.start()
-                    else:
-                        logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
+                # Chỉ mở pool PostgreSQL khi có ít nhất một site dùng nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
+                if settings.has_postgres_directory_site():
+                    await app.state.directory_db.start()
+                elif settings.directory_source == "postgres":
+                    logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
                 yield
             finally:
                 try:
@@ -255,6 +348,16 @@ async def health():
     return {"status": "ok"}
 
 
+# Công bố danh mục site và site mặc định để Web/App chọn tổng đài trước khi đăng nhập.
+@sites_router.get("/api/sites")
+async def list_public_sites(request: Request):
+    settings = request.app.state.settings
+    return {
+        "items": [_site_public_summary(site) for site in settings.get_sites()],
+        "default_site": settings.default_site_config().key,
+    }
+
+
 # Proxy ảnh đại diện nội bộ theo idKnox (tách từ email) và size cho Web/App không qua Mixed Content.
 @avatar_router.get("/api/avatar")
 @avatar_router.get("/api/v1/avatar", name="app_avatar_v1")
@@ -272,11 +375,15 @@ async def check_register_email_query(
     request: Request,
     email: str = Query(..., min_length=3, max_length=256),
     client_id: str = Query("smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$"),
+    site: str = Query("", max_length=64),
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
     require_register_key(request, x_smartcall_test_key)
+    site_key = _optional_site_key(request.app.state.settings, site)
     # Request GET chỉ đọc, tuyệt đối không tự động reset mật khẩu trên Wazo.
-    return await request.app.state.wazo.check_register_email(email, client_id=client_id, allow_reset=False)
+    return await request.app.state.wazo.check_register_email(
+        email, client_id=client_id, allow_reset=False, site_key=site_key,
+    )
 
 
 # Biến thể POST JSON của check-email để không đưa địa chỉ email lên query URL log.
@@ -287,8 +394,9 @@ async def check_register_email_body(
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
     require_register_key(request, x_smartcall_test_key)
+    site_key = _optional_site_key(request.app.state.settings, body.site)
     return await request.app.state.wazo.check_register_email(
-        body.email, password=body.password, client_id=body.client_id, allow_reset=True,
+        body.email, password=body.password, client_id=body.client_id, allow_reset=True, site_key=site_key,
     )
 
 
@@ -300,8 +408,9 @@ async def login_account_v1(
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
     require_register_key(request, x_smartcall_test_key)
+    site_key = _optional_site_key(request.app.state.settings, body.site)
     return await request.app.state.wazo.login_user(
-        body.email, password=body.password, client_id=body.client_id,
+        body.email, password=body.password, client_id=body.client_id, site_key=site_key,
     )
 
 
@@ -313,7 +422,8 @@ async def register_account(
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
     require_register_key(request, x_smartcall_test_key)
-    return await request.app.state.wazo.register_user(body)
+    site_key = _optional_site_key(request.app.state.settings, body.site)
+    return await request.app.state.wazo.register_user(body, site_key=site_key)
 
 
 # Android v1 đọc cờ created để phân biệt tài khoản có sẵn qua trường exists.
@@ -327,12 +437,15 @@ async def register_account_v1(
     return {**result, "created": True}
 
 
-# Chuyển cửa sổ tới authorization endpoint, gắn cookie giao dịch riêng cho browser.
+# Chuyển cửa sổ tới authorization endpoint, gắn cookie giao dịch và site đã chọn cho browser.
 @auth_router.get("/login")
-async def login(request: Request):
+async def login(request: Request, site: str = Query("", max_length=64)):
     settings = request.app.state.settings
+    target_site = _resolve_requested_site(settings, site)
     state, transaction, location = await request.app.state.oidc.begin()
-    await request.app.state.store.put("transactions", state, transaction, 300)
+    await request.app.state.store.put(
+        "transactions", state, {**transaction, "selected_site": target_site.key}, 300,
+    )
     response = RedirectResponse(location, status_code=302)
     response.set_cookie(
         "smartcall_oidc_state",
@@ -346,7 +459,7 @@ async def login(request: Request):
     return response
 
 
-# Chỉ nhận callback đúng browser/state, hoàn tất OIDC rồi cấp cookie phiên Web.
+# Chỉ nhận callback đúng browser/state, hoàn tất OIDC rồi cấp cookie phiên Web kèm site đã chọn.
 @auth_router.get("/callback")
 async def callback(request: Request):
     settings = request.app.state.settings
@@ -374,8 +487,14 @@ async def callback(request: Request):
         log_oidc_failure(request_id, "callback", "code_missing")
         fail("CODE_MISSING", "IdP chưa trả authorization code.", 400)
     session, ttl = await request.app.state.oidc.finish(code, transaction, request_id=request_id)
+    raw_selected = str(transaction.get("selected_site") or "").strip().lower()
+    selected_site = settings.site_by_key(raw_selected) if raw_selected else None
+    session_payload = {
+        **session,
+        "selected_site": selected_site.key if selected_site else settings.default_site_config().key,
+    }
     session_id = secrets.token_urlsafe(48)
-    await request.app.state.store.put("sessions", session_id, session, ttl)
+    await request.app.state.store.put("sessions", session_id, session_payload, ttl)
     # Xoay phiên ứng dụng khi đổi tài khoản; không dùng session_state của IdP làm cookie.
     await request.app.state.store.delete("sessions", request.cookies.get("smartcall_session"))
     response = RedirectResponse(settings.public_origin + "/callback", status_code=302)
@@ -392,28 +511,42 @@ async def callback(request: Request):
     return response
 
 
-# Chỉ trả profile và CSRF token; không trả access/refresh/ID token của IdP.
+# Trả profile, CSRF token và thông tin site đã chọn/đã gán; không trả access/refresh/ID token của IdP.
 @auth_router.get("/user_info")
 async def user_info(request: Request):
     settings = request.app.state.settings
     session = await require_session(request)
+    assignment = await request.app.state.store.get_site_assignment(session["identity"])
+    selected_key = str(session.get("selected_site") or "").strip().lower()
+    selected_site = settings.site_by_key(selected_key) or settings.default_site_config()
+    assigned_key = str((assignment or {}).get("site_key") or "").strip().lower()
+    assigned_site = settings.site_by_key(assigned_key) if assigned_key else None
+    effective_site = assigned_site or selected_site
     mapping = None
-    if settings.wazo_tenant_uuid:
-        mapping = await request.app.state.store.mapping(session["identity"], settings.wazo_tenant_uuid)
+    if effective_site.tenant_uuid:
+        mapping = await request.app.state.store.mapping(session["identity"], effective_site.tenant_uuid)
     return {
         "profile": session["profile"],
         "csrf_token": session["csrf_token"],
         "wazo_user_uuid": mapping["user_uuid"] if mapping else None,
         "expires_at": session["expires_at"],
+        "selected_site": selected_site.key,
+        "assigned_site": assigned_site.key if assigned_site else None,
+        "site": _site_public_summary(effective_site),
     }
 
 
-# Tìm/tạo tài khoản và trả token người dùng Wazo sau xác thực cookie + CSRF.
+# Tìm/tạo tài khoản trên site đích và trả token người dùng Wazo sau xác thực cookie + CSRF.
 @auth_router.post("/wazo-session")
 async def wazo_session(body: WazoSessionRequest, request: Request):
     settings = request.app.state.settings
     session = await require_session(request, csrf=True)
-    result = await request.app.state.wazo.provision(session, body.client_id)
+    if body.site.strip():
+        target_site = _resolve_requested_site(settings, body.site, allow_empty_default=False)
+    else:
+        selected_key = str(session.get("selected_site") or "").strip().lower()
+        target_site = (settings.site_by_key(selected_key) if selected_key else None) or settings.default_site_config()
+    result = await request.app.state.wazo.provision(session, body.client_id, site=target_site)
     # Cấp phát có thể mất thời gian; phiên bị logout/hết hạn không được nhận token mới.
     try:
         current_session = await require_session(request, csrf=True)
@@ -421,17 +554,83 @@ async def wazo_session(body: WazoSessionRequest, request: Request):
             fail("SESSION_CHANGED", "Phiên đã thay đổi trong lúc cấp tài khoản.", 401)
         if current_session["expires_at"] <= time.time():
             fail("SESSION_EXPIRED", "Phiên Single ID đã hết hạn. Vui lòng đăng nhập lại.", 401)
+        target_tenant = (
+            str((result.get("site") or {}).get("tenant_uuid") or "").strip()
+            or target_site.tenant_uuid
+            or settings.wazo_tenant_uuid
+        )
         employee_id = str(session["profile"].get("employee_id") or "").strip()
-        if employee_id:
-            await request.app.state.store.remember_employee_id(settings.wazo_tenant_uuid, result["user_uuid"], employee_id)
+        if employee_id and target_tenant:
+            await request.app.state.store.remember_employee_id(target_tenant, result["user_uuid"], employee_id)
     except Exception:
         try:
-            await request.app.state.wazo.revoke_session(result, body.client_id)
+            await request.app.state.wazo.revoke_session(result, body.client_id, site=target_site)
         except Exception as error:
             # Không giao credential ra ngoài; token vẫn có thời hạn phía Wazo nếu thu hồi thất bại.
             logger.warning("Không thu hồi được phiên Wazo sau khi phiên backend thay đổi (%s).", type(error).__name__)
         raise
     return result
+
+
+# Tạo hoặc trả yêu cầu chuyển site đang mở cho người dùng đã đăng nhập Single ID.
+@auth_router.post("/site-change-request")
+async def site_change_request(body: SiteChangeRequestBody, request: Request):
+    settings = request.app.state.settings
+    session = await require_session(request, csrf=True)
+    target_site = _resolve_requested_site(settings, body.to_site, allow_empty_default=False)
+    store = request.app.state.store
+    wazo = request.app.state.wazo
+    identity = session["identity"]
+    profile = session.get("profile") or {}
+    email = str(profile.get("email") or "").strip().casefold()
+
+    assignment = await store.get_site_assignment(identity)
+    current_site = settings.site_by_key(assignment["site_key"]) if assignment and assignment.get("site_key") else None
+    if current_site is None:
+        for candidate in settings.get_sites():
+            if not candidate.tenant_uuid:
+                continue
+            mapped = await store.mapping(identity, candidate.tenant_uuid)
+            if mapped:
+                current_site = candidate
+                await store.upsert_site_assignment(
+                    identity, email, candidate.key, candidate.tenant_uuid, mapped["user_uuid"], status="active",
+                )
+                break
+    if current_site is None and email and settings.wazo_admin_username and settings.wazo_admin_password:
+        async with wazo.admin_token_scope("smartcall-site-change-lookup", expiration=60) as admin_token:
+            matched_site, user_record, other_tenant = await wazo.find_email_across_sites(email, admin_token)
+        if other_tenant:
+            fail(
+                "WAZO_EMAIL_OTHER_TENANT",
+                "Email tồn tại ở tenant chưa được cấu hình. Không thể tự yêu cầu chuyển site.",
+                409,
+            )
+        if matched_site and user_record:
+            current_site = matched_site
+            await store.upsert_site_assignment(
+                identity, email, matched_site.key, matched_site.tenant_uuid,
+                str(user_record.get("uuid") or ""), status="active",
+            )
+    if current_site is None:
+        fail("SITE_ASSIGNMENT_NOT_FOUND", "Tài khoản chưa thuộc site nào trên hệ thống.", 404)
+    if current_site.key == target_site.key:
+        fail("SITE_ALREADY_ASSIGNED", f"Tài khoản hiện đã thuộc site {target_site.label}.", 409)
+    try:
+        record, created = await store.create_or_get_site_change_request(
+            identity,
+            profile,
+            current_site.key,
+            target_site.key,
+            str(body.reason or "").strip(),
+        )
+    except StorageConflictError:
+        fail(
+            "SITE_CHANGE_CONFLICT",
+            "Bạn đã có một yêu cầu chuyển site đang chờ xử lý sang site khác.",
+            409,
+        )
+    return {"request": _enrich_site_change_item(settings, record), "created": created}
 
 
 # Hủy phiên SmartCall backend; SDK frontend phụ trách thu hồi phiên Wazo của nó.
@@ -509,51 +708,128 @@ async def admin_logout(request: Request):
     return response
 
 
-# Liệt kê danh sách yêu cầu phê duyệt đăng nhập Single ID thuộc tenant hiện tại.
-@admin_router.get("/approvals")
-async def admin_list_approvals(request: Request):
+# Liệt kê danh sách site đã cấu hình cho cổng quản trị.
+@admin_router.get("/sites")
+async def admin_list_sites(request: Request):
     await require_admin_session(request)
     settings = request.app.state.settings
-    items = await request.app.state.store.list_registration_approvals(settings.wazo_tenant_uuid)
-    return {"items": items}
+    return {
+        "items": [_site_admin_summary(site) for site in settings.get_sites()],
+        "default_site": settings.default_site_config().key,
+    }
 
 
-# Phê duyệt yêu cầu theo email để lần đăng nhập Single ID tiếp theo được cấp phát tài khoản Wazo.
+# Liệt kê danh sách yêu cầu phê duyệt đăng nhập Single ID theo tất cả site hoặc lọc theo site.
+@admin_router.get("/approvals")
+async def admin_list_approvals(request: Request, site: str = Query("", max_length=64)):
+    await require_admin_session(request)
+    settings = request.app.state.settings
+    if site.strip():
+        target_site = _resolve_requested_site(settings, site, allow_empty_default=False)
+        raw_items = await request.app.state.store.list_registration_approvals(target_site.tenant_uuid)
+    else:
+        tenants = list(dict.fromkeys(item.tenant_uuid for item in settings.get_sites() if item.tenant_uuid))
+        raw_items = await request.app.state.store.list_registration_approvals(tenants) if tenants else []
+    return {"items": [_enrich_approval_item(settings, item) for item in raw_items]}
+
+
+# Phê duyệt yêu cầu theo email trên site đích để lần đăng nhập Single ID tiếp theo được cấp phát tài khoản Wazo.
 @admin_router.post("/approvals/approve")
 async def admin_approve_registration(body: AdminApprovalEmailRequest, request: Request):
     session = await require_admin_session(request, csrf=True)
     settings = request.app.state.settings
+    target_site = _resolve_approval_site(settings, body)
     updated = await request.app.state.store.set_registration_approved(
-        settings.wazo_tenant_uuid, body.email, session["username"], approved=True,
+        target_site.tenant_uuid, body.email, session["username"], approved=True,
     )
     if not updated:
         fail("APPROVAL_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu phê duyệt cho email này.", 404)
-    return {"item": updated}
+    return {"item": _enrich_approval_item(settings, updated)}
 
 
-# Từ chối/xóa yêu cầu phê duyệt theo email khỏi bảng SQLite.
+# Từ chối/xóa yêu cầu phê duyệt theo email và site đích khỏi bảng PostgreSQL.
 @admin_router.post("/approvals/reject")
 async def admin_reject_registration(body: AdminApprovalEmailRequest, request: Request):
     await require_admin_session(request, csrf=True)
     settings = request.app.state.settings
-    deleted = await request.app.state.store.delete_registration_approval(settings.wazo_tenant_uuid, body.email)
+    target_site = _resolve_approval_site(settings, body)
+    deleted = await request.app.state.store.delete_registration_approval(target_site.tenant_uuid, body.email)
     if not deleted:
         fail("APPROVAL_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu phê duyệt cho email này.", 404)
     return {"deleted": True, "email": body.email}
 
 
-# Tra cứu danh bạ cho quản trị viên (chỉ đọc, không cần Wazo user token).
+# Liệt kê danh sách yêu cầu chuyển site (hỗ trợ lọc một hoặc nhiều trạng thái cách nhau bởi dấu phẩy) kèm nhãn site.
+@admin_router.get("/site-changes")
+async def admin_list_site_changes(request: Request, status: str = Query("", max_length=64)):
+    await require_admin_session(request)
+    settings = request.app.state.settings
+    allowed_statuses = {"pending", "migration_partial", "approved", "rejected"}
+    requested_statuses = [part.strip().lower() for part in status.split(",") if part.strip()]
+    if any(item not in allowed_statuses for item in requested_statuses):
+        fail("SITE_CHANGE_STATUS_INVALID", "Trạng thái lọc yêu cầu chuyển site không hợp lệ.", 400)
+    items = await request.app.state.store.list_site_change_requests(
+        status=",".join(requested_statuses) if requested_statuses else None,
+    )
+    return {"items": [_enrich_site_change_item(settings, item) for item in items]}
+
+
+# Phê duyệt và thực thi chuyển tài khoản Wazo sang site đích (hoặc thử lại khi migration_partial).
+@admin_router.post("/site-changes/{request_id}/approve")
+async def admin_approve_site_change(request_id: str, request: Request):
+    session = await require_admin_session(request, csrf=True)
+    settings = request.app.state.settings
+    clean_id = request_id.strip()
+    if not clean_id:
+        fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
+    updated = await request.app.state.wazo.execute_site_change(clean_id, session["username"])
+    return {"item": _enrich_site_change_item(settings, updated)}
+
+
+# Từ chối yêu cầu chuyển site đang ở trạng thái pending; chặn nếu không tồn tại hoặc đã xử lý trước đó.
+@admin_router.post("/site-changes/{request_id}/reject")
+async def admin_reject_site_change(
+    request_id: str,
+    request: Request,
+    body: AdminSiteChangeRejectRequest | None = None,
+):
+    session = await require_admin_session(request, csrf=True)
+    settings = request.app.state.settings
+    store = request.app.state.store
+    clean_id = request_id.strip()
+    existing = await store.get_site_change_request(clean_id)
+    if not existing:
+        fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
+    if existing.get("status") != "pending":
+        fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site không còn ở trạng thái chờ duyệt.", 409)
+    reject_reason = str(body.reason or "").strip() if body else ""
+    updated = await store.update_site_change_status(
+        clean_id,
+        status="rejected",
+        reviewed_by=session["username"],
+        error_detail=reject_reason,
+        from_status="pending",
+    )
+    if not updated:
+        fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site đã được xử lý trước đó.", 409)
+    return {"item": _enrich_site_change_item(settings, updated)}
+
+
+# Tra cứu danh bạ cho quản trị viên theo site (chỉ đọc, không cần Wazo user token).
 @admin_router.get("/directory/contacts")
 async def admin_directory_contacts(
     request: Request,
     term: str = Query("", max_length=160),
     department: str = Query("", max_length=160),
     field: str = Query("", pattern="^(name|extension|employee_id|email|department)?$"),
+    site: str = Query("", max_length=64),
     offset: int = Query(0, ge=0, le=10000),
     limit: int = Query(30, ge=1, le=50),
     refresh: bool = False,
 ):
     await require_admin_session(request)
+    settings = request.app.state.settings
+    target_site = _resolve_requested_site(settings, site)
     directory = request.app.state.directory
     if field:
         clean_term = term.strip()
@@ -564,7 +840,7 @@ async def admin_directory_contacts(
         )
         if not matchable:
             return {"items": [], "total": 0, "offset": 0, "limited": False, "notice": ""}
-    snapshot, refresh_state = await directory.admin_contacts(refresh=refresh)
+    snapshot, refresh_state = await directory.admin_contacts(refresh=refresh, site=target_site)
     if field:
         page_result = search_contacts(
             snapshot.rows,
@@ -572,7 +848,7 @@ async def admin_directory_contacts(
             term,
             department,
             "",
-            allowed_email_domains=request.app.state.settings.allowed_email_domains,
+            allowed_email_domains=settings.allowed_email_domains,
         )
         items = page_result["items"]
         total = len(items)
@@ -584,7 +860,7 @@ async def admin_directory_contacts(
         total = page_result["total"]
         result_offset = page_result["offset"]
         limited = False
-    states = await directory.admin_presences([item["uuid"] for item in items if item.get("uuid")])
+    states = await directory.admin_presences([item["uuid"] for item in items if item.get("uuid")], site=target_site)
     for item in items:
         item["presence"] = states.get(item.get("uuid"), "unknown")
     return {
@@ -598,14 +874,16 @@ async def admin_directory_contacts(
     }
 
 
-# Lấy danh mục bộ phận cho tab tra cứu danh bạ của quản trị viên.
+# Lấy danh mục bộ phận theo site cho tab tra cứu danh bạ của quản trị viên.
 @admin_router.get("/directory/departments")
 async def admin_directory_departments(
     request: Request,
+    site: str = Query("", max_length=64),
     refresh: bool = False,
 ):
     await require_admin_session(request)
-    snapshot, refresh_state = await request.app.state.directory.admin_contacts(refresh=refresh)
+    target_site = _resolve_requested_site(request.app.state.settings, site)
+    snapshot, refresh_state = await request.app.state.directory.admin_contacts(refresh=refresh, site=target_site)
     labels = {}
     for row in snapshot.rows:
         label = department_name(row)
@@ -637,7 +915,7 @@ async def directory_contacts(
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
-    owner, token, key = await directory.actor(x_auth_token)
+    owner, token, key, site = await directory.actor_with_site(x_auth_token)
     # Tìm kiếm mới phải có phạm vi. Máy lẻ chỉ khớp toàn bộ 4 hoặc 5 chữ số.
     if field:
         term = term.strip()
@@ -648,7 +926,7 @@ async def directory_contacts(
         )
         if not matchable:
             # Yêu cầu tìm quá ngắn vẫn phải qua quyền nguồn, nhưng không cần tải snapshot.
-            await directory.authorize_source(str(source) if source else None, token, key)
+            await directory.authorize_source(str(source) if source else None, token, key, site=site)
             return {"items": [], "limited": False}
     snapshot, refresh_state = await directory.contacts(
         str(source) if source else None,
@@ -656,6 +934,7 @@ async def directory_contacts(
         key,
         refresh,
         use_dird=bool(presence and not field),
+        site=site,
     )
     if field:
         return dict(
@@ -671,7 +950,7 @@ async def directory_contacts(
             fetched_at=snapshot.fetched_at,
             refresh_state=refresh_state,
         )
-    states = await directory.status(snapshot.source, owner, token, key, snapshot) if presence else {}
+    states = await directory.status(snapshot.source, owner, token, key, snapshot, site=site) if presence else {}
     return dict(
         search_page(snapshot.rows, term, department, presence, states, offset, limit, owner),
         notice=snapshot.notice,
@@ -690,7 +969,7 @@ async def directory_members(
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
-    _, token, key = await directory.actor(x_auth_token)
+    _, token, key, site = await directory.actor_with_site(x_auth_token)
     # Entry ID chỉ có ý nghĩa trong nguồn Dird đã tạo nó; tra UUID thuần có thể bỏ source.
     if entry_ids and source is None:
         raise HTTPException(422, "Cần source khi tra entry_ids của Dird.")
@@ -700,6 +979,7 @@ async def directory_members(
         key,
         [str(user) for user in ids],
         entry_ids,
+        site=site,
     )
 
 
@@ -713,8 +993,10 @@ async def directory_departments(
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
-    _, token, key = await directory.actor(x_auth_token)
-    snapshot, refresh_state = await directory.contacts(str(source) if source else None, token, key, refresh)
+    _, token, key, site = await directory.actor_with_site(x_auth_token)
+    snapshot, refresh_state = await directory.contacts(
+        str(source) if source else None, token, key, refresh, site=site,
+    )
     labels = {}
     for row in snapshot.rows:
         label = department_name(row)
@@ -739,12 +1021,14 @@ async def app_department_users(
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
-    owner, token, key = await directory.actor(x_auth_token)
+    owner, token, key, site = await directory.actor_with_site(x_auth_token)
     department = department.strip()
     # Từ chối bộ phận trống để truy vấn luôn có phạm vi rõ ràng.
     if not normalize(department):
         raise HTTPException(422, "Cần tên bộ phận.")
-    snapshot, refresh_state = await directory.contacts(str(source) if source else None, token, key, refresh)
+    snapshot, refresh_state = await directory.contacts(
+        str(source) if source else None, token, key, refresh, site=site,
+    )
     return dict(
         search_contacts(snapshot.rows, "department", "", department, owner),
         notice=snapshot.notice,
@@ -757,11 +1041,11 @@ async def app_department_users(
 @app_directory_router.get("/favorite/user")
 async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
     directory = request.app.state.directory
-    _, token, key = await directory.actor(x_auth_token)
-    return {"items": await directory.favorites(token, key)}
+    _, token, key, site = await directory.actor_with_site(x_auth_token)
+    return {"items": await directory.favorites(token, key, site=site)}
 
 
-# Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant đã cấu hình.
+# Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant của site token.
 @app_directory_router.get("/v1/search", name="app_search")
 async def app_search(
     request: Request,
@@ -769,16 +1053,15 @@ async def app_search(
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
-    _, token, key = await directory.actor(x_auth_token)
-    settings = request.app.state.settings
-    # UUID nguồn nội bộ là điều kiện để dùng SQL toàn tenant trong phạm vi được phép.
-    if not settings.wazo_directory_source_uuid:
+    _, token, key, site = await directory.actor_with_site(x_auth_token)
+    # UUID nguồn nội bộ của site là điều kiện để dùng SQL toàn tenant trong phạm vi được phép.
+    if not site.directory_source_uuid:
         raise DirectoryDatabaseUnavailable("Chưa cấu hình nguồn danh bạ nội bộ cho tìm kiếm.")
-    _, source_name, is_internal, _ = await directory.authorize_source(None, token, key)
+    _, source_name, is_internal, _ = await directory.authorize_source(None, token, key, site=site)
     if not is_internal:
         fail("DIRECTORY_SOURCE_FORBIDDEN", "Không có quyền đọc nguồn danh bạ nội bộ.", 403)
     results = await request.app.state.directory_db.search_users(
-        settings.wazo_tenant_uuid, keyword, source_name=source_name,
+        site.tenant_uuid, keyword, source_name=source_name,
     )
     return {"status": "ok", "count": len(results), "query": keyword, "data": results}
 
@@ -791,36 +1074,32 @@ async def app_favorite_users_v1(request: Request, x_auth_token: str = Header("")
     return {"status": "ok", "count": len(favorites), "data": favorites}
 
 
-# Đọc nhóm gọi của tài khoản đã xác thực.
+# Đọc nhóm gọi của tài khoản đã xác thực theo tenant của site.
 @call_groups_router.get("")
 async def list_call_groups(request: Request, x_auth_token: str = Header("")):
-    settings = request.app.state.settings
-    owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "list")
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "list")
 
 
 # Tạo nhóm mới và trả snapshot sau commit.
 @call_groups_router.post("")
 async def create_call_group(body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
-    settings = request.app.state.settings
-    owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "save", value=body)
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "save", value=body)
 
 
 # Chỉ chỉnh sửa nhóm thuộc chủ và tenant hiện tại.
 @call_groups_router.put("/{group}")
 async def update_call_group(group: UUID, body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
-    settings = request.app.state.settings
-    owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "save", str(group), body)
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "save", str(group), body)
 
 
 # Xóa cấu hình nhóm lưu của chủ, không gửi lệnh kết thúc cuộc gọi.
 @call_groups_router.delete("/{group}")
 async def delete_call_group(group: UUID, request: Request, x_auth_token: str = Header("")):
-    settings = request.app.state.settings
-    owner, _, _ = await request.app.state.directory.actor(x_auth_token)
-    return await call_groups(request.app.state.store, owner, settings.wazo_tenant_uuid, "delete", str(group))
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "delete", str(group))
 
 
 # Lắp ghép cấu hình/adapter; cho phép test thay HTTP/Redis mà không gọi hạ tầng thật.
@@ -834,6 +1113,7 @@ def create_app(settings=None):
     app.add_exception_handler(StorageDatabaseUnavailable, storage_db_failure)
     app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
     app.get("/api/health")(health)
+    app.include_router(sites_router)
     app.include_router(register_router)
     app.include_router(auth_router)
     app.include_router(admin_router)

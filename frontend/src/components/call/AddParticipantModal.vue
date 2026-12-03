@@ -97,7 +97,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { ref, computed, watch } from 'vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
-import { directorySearchHint } from '@/utils/directorySearch.js'
+import { DEFAULT_DIRECTORY_EXTENSION_DIGITS, directorySearchHint } from '@/utils/directorySearch.js'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 
 /** Chỉ giữ lựa chọn tạm khi modal mở; gửi danh sách liên hệ đã chọn cho view xử lý. */
@@ -108,6 +108,7 @@ const props = defineProps({
   call: { type: Object, default: null },
   group: { type: Object, required: true },
   myExtension: { type: String, default: '' },
+  extensionDigits: { type: Number, default: DEFAULT_DIRECTORY_EXTENSION_DIGITS },
   canInviteContact: { type: Function, required: true },
   loadContacts: { type: Function, required: true },
   refreshPresence: { type: Function, default: null },
@@ -117,14 +118,25 @@ const addParticipantSearch = ref('')
 
 const selectedContacts = ref(new Map())
 
+/** Xác định trường tìm kiếm theo chuỗi toàn chữ số hay theo tên nhân viên. */
+function resolveAddParticipantSearchField() {
+  return /^\d+$/.test(addParticipantSearch.value.trim()) ? 'extension' : 'name'
+}
+
 /** Chọn tìm theo số hoặc tên dựa trên nội dung người dùng nhập. */
-const searchField = computed(() =>
-  /^\d+$/.test(addParticipantSearch.value.trim()) ? 'extension' : 'name',
-)
+const searchField = computed(resolveAddParticipantSearchField)
+
+/** Kiểm tra điều kiện độ dài máy lẻ theo site đang dùng hoặc số ký tự tối thiểu khi gõ tên. */
+function computeAddParticipantSearchHint() {
+  return directorySearchHint(
+    searchField.value,
+    addParticipantSearch.value.trim(),
+    props.extensionDigits,
+  )
+}
+
 /** Dùng cùng giới hạn nhập máy lẻ như danh bạ chính. */
-const searchHint = computed(() =>
-  directorySearchHint(searchField.value, addParticipantSearch.value.trim()),
-)
+const searchHint = computed(computeAddParticipantSearchHint)
 
 /** Chỉ tìm khi modal đang mở và từ khóa đủ điều kiện. */
 function getQuery() {

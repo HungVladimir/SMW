@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { resolveExtensionDigits } from '../utils/directorySearch.js'
 
 /**
  * Đọc giá trị đầu tiên không rỗng từ localStorage theo thứ tự khóa ưu tiên; dùng nội bộ để ưu
@@ -6,10 +7,19 @@ import { reactive } from 'vue'
  */
 function readStoredSessionValue(...keys) {
   for (const key of keys) {
-    const value = localStorage.getItem(key)
-    if (value) return value
+    try {
+      const value = localStorage.getItem(key)
+      if (value) return value
+    } catch {
+      /* Bỏ qua nếu trình duyệt hạn chế quyền đọc localStorage. */
+    }
   }
   return ''
+}
+
+/** Đọc độ dài số máy lẻ (4 hoặc 5 chữ số) đã lưu cho site của phiên hiện tại. */
+function readStoredExtensionDigits() {
+  return resolveExtensionDigits(readStoredSessionValue('smartcall_extension_digits'))
 }
 
 /** Hồ sơ của phiên Web; tách khỏi trạng thái đăng ký SIP và dữ liệu nghiệp vụ. */
@@ -19,4 +29,7 @@ export const userSessionState = reactive({
   displayName: readStoredSessionValue('smartcall_username'),
   department: readStoredSessionValue('smartcall_department', 'smartcall_user_department'),
   email: '',
+  siteKey: readStoredSessionValue('smartcall_site_key'),
+  siteLabel: readStoredSessionValue('smartcall_site_label'),
+  extensionDigits: readStoredExtensionDigits(),
 })

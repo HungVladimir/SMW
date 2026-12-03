@@ -5,6 +5,13 @@
         <img src="/app-icon.webp" alt="SmartCall" class="brand-icon-img" />
         <span>SmartCall</span>
       </div>
+      <span
+        v-if="siteBadgeLabel"
+        class="site-badge"
+        :title="`Site tổng đài đang kết nối: ${siteBadgeLabel}`"
+      >
+        {{ siteBadgeLabel }}
+      </span>
       <div
         class="sip-status-badge"
         :class="{ online: isSipOnline, offline: !isSipOnline }"
@@ -105,6 +112,26 @@ function formatUserDisplayName() {
 
 /** Ghép thông tin tên/phòng ban thành nhãn người dùng trong Header. */
 const userDisplayName = computed(formatUserDisplayName)
+
+/** Lấy nhãn site đang kết nối từ userSessionState hoặc localStorage để hiển thị badge trên thanh tiêu đề. */
+function resolveSiteBadgeLabel() {
+  try {
+    return (
+      userSessionState.siteLabel ||
+      localStorage.getItem('smartcall_site_label') ||
+      userSessionState.siteKey ||
+      localStorage.getItem('smartcall_site_key') ||
+      ''
+    )
+  } catch {
+    /* Bỏ qua nếu trình duyệt hạn chế đọc localStorage. */
+    return userSessionState.siteLabel || userSessionState.siteKey || ''
+  }
+}
+
+/** Nhãn site hiện hành hiển thị cạnh thương hiệu trên Header khi đã đăng nhập. */
+const siteBadgeLabel = computed(resolveSiteBadgeLabel)
+
 /** Chỉ báo trực tuyến khi SDK đã đăng ký SIP, không suy trạng thái thoại từ việc có token. */
 const isSipOnline = computed(() => callState.isRegistered)
 
@@ -194,6 +221,20 @@ const updatePresence = async () => {
   border-radius: 6px;
   object-fit: contain;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.site-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  user-select: none;
 }
 
 .sip-status-badge {

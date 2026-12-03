@@ -14,20 +14,86 @@
     </dl>
     <div v-if="approvalPending && errorMessage" class="approval-notice" role="status">
       <strong class="approval-notice-title">Tài khoản đang chờ phê duyệt</strong>
+      <p v-if="approvalSiteLabel" class="approval-site-label">
+        Site đăng ký: <strong>{{ approvalSiteLabel }}</strong>
+      </p>
       <p class="approval-notice-text">{{ errorMessage }}</p>
     </div>
-    <div v-else-if="certificateUntrusted && errorMessage" class="cert-notice" role="status">
+    <div v-else-if="siteChangeInfo" class="site-change-notice" role="status">
+      <strong class="site-change-title">Tài khoản đang thuộc tổng đài khác</strong>
+      <p class="site-change-desc">
+        Tài khoản hiện đang thuộc site <strong>{{ currentSiteLabel }}</strong
+        >, khác với site bạn vừa chọn <strong>{{ requestedSiteLabel }}</strong
+        >.
+      </p>
+      <div v-if="siteChangeInfo.pending_request" class="site-change-pending-box">
+        <p class="site-change-pending-text">{{ pendingSiteChangeStatusText }}</p>
+        <p v-if="siteChangeInfo.pending_request.reason" class="site-change-pending-reason">
+          Lý do: {{ siteChangeInfo.pending_request.reason }}
+        </p>
+      </div>
+      <p v-if="siteChangeNotice" class="site-change-confirm" role="status">
+        {{ siteChangeNotice }}
+      </p>
+      <p v-if="siteChangeError" class="site-change-error" role="alert">
+        {{ siteChangeError }}
+      </p>
+      <div v-if="!siteChangeInfo.pending_request" class="site-change-form">
+        <label for="site-change-reason" class="site-change-label">
+          Lý do chuyển site (không bắt buộc)
+        </label>
+        <textarea
+          id="site-change-reason"
+          v-model="siteChangeReason"
+          rows="2"
+          maxlength="500"
+          class="site-change-input"
+          placeholder="Nhập lý do để quản trị viên xem xét phê duyệt…"
+          :disabled="working || submittingSiteChange"
+        />
+        <button
+          type="button"
+          class="btn-site-change-request"
+          :disabled="working || submittingSiteChange || !requestedSiteKey"
+          @click="submitSiteChangeRequest"
+        >
+          {{
+            submittingSiteChange
+              ? 'Đang gửi yêu cầu…'
+              : `Gửi yêu cầu chuyển sang ${requestedSiteLabel}`
+          }}
+        </button>
+      </div>
+      <div class="site-change-actions">
+        <button
+          type="button"
+          class="btn-enter-current-site"
+          :disabled="working || submittingSiteChange || !currentSiteKey"
+          @click="enterCurrentSite"
+        >
+          {{ currentSiteEnterButtonLabel }}
+        </button>
+      </div>
+    </div>
+    <div
+      v-else-if="certificateTrust.certificateUntrusted.value && errorMessage"
+      class="cert-notice"
+      role="status"
+    >
       <strong class="cert-notice-title">Cần xác nhận chứng chỉ bảo mật tổng đài</strong>
       <p class="cert-notice-text">{{ errorMessage }}</p>
-      <p v-if="popupBlocked && certificateUrl" class="cert-fallback-text">
+      <p
+        v-if="certificateTrust.popupBlocked.value && certificateTrust.certificateUrl.value"
+        class="cert-fallback-text"
+      >
         Trình duyệt đã chặn cửa sổ bật lên. Vui lòng mở
         <a
-          :href="certificateUrl"
+          :href="certificateTrust.certificateUrl.value"
           target="_blank"
           rel="noopener noreferrer"
           class="cert-fallback-link"
-          @click="startCertificateWatcher"
-          >{{ certificateUrl }}</a
+          @click="certificateTrust.startCertificateWatcher"
+          >{{ certificateTrust.certificateUrl.value }}</a
         >
         để xác nhận tin cậy rồi quay lại trang này để hệ thống tự động kết nối tiếp.
       </p>
@@ -35,21 +101,22 @@
     <p v-else-if="errorMessage" role="alert">{{ errorMessage }}</p>
     <div
       v-if="
-        (certificateUntrusted && certificateUrl) || (!profile && !approvalPending && errorMessage)
+        (certificateTrust.certificateUntrusted.value && certificateTrust.certificateUrl.value) ||
+        (!profile && !approvalPending && !siteChangeInfo && errorMessage)
       "
       class="callback-actions"
     >
       <button
-        v-if="certificateUntrusted && certificateUrl"
+        v-if="certificateTrust.certificateUntrusted.value && certificateTrust.certificateUrl.value"
         type="button"
         class="btn-cert-verify"
         :disabled="working"
-        @click="openCertificateTrustPopup"
+        @click="certificateTrust.openCertificateTrustPopup"
       >
         Xác nhận chứng chỉ tổng đài
       </button>
       <button
-        v-else-if="!profile && !approvalPending && errorMessage"
+        v-else-if="!profile && !approvalPending && !siteChangeInfo && errorMessage"
         type="button"
         :disabled="working"
         @click="restartLogin"
@@ -61,9 +128,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { authService } from '@/services/index.js'
+import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -71,250 +139,130 @@ const profile = ref(null)
 const status = ref('Đang kiểm tra phiên Single ID…')
 const errorMessage = ref('')
 const approvalPending = ref(false)
-const certificateUntrusted = ref(false)
-const popupBlocked = ref(false)
-const certificateUrl = ref('')
+const approvalSiteLabel = ref('')
+const siteChangeInfo = ref(null)
+const siteChangeReason = ref('')
+const siteChangeNotice = ref('')
+const siteChangeError = ref('')
+const submittingSiteChange = ref(false)
 const working = ref(false)
+const selectedSiteKey = ref('')
+const selectedSiteInfo = ref(null)
 
 let active = true
 let completed = false
 let csrfToken = ''
-let certWindow = null
-let watcherRunId = 0
-let wakeCurrentWait = null
-let inFlightProbePromise = null
 
-/** Lấy URL kiểm tra chứng chỉ động theo host tổng đài hiện tại. */
-function resolveCertificateUrl() {
-  return typeof authService.getWazoCertificateUrl === 'function'
-    ? authService.getWazoCertificateUrl()
-    : ''
-}
-
-/** Kiểm tra trình duyệt có đang trực tuyến để tránh gửi probe mạng vô ích khi rớt mạng. */
-function isBrowserOnline() {
-  return typeof navigator === 'undefined' || navigator.onLine !== false
-}
-
-/** Dừng vòng theo dõi chứng chỉ hiện tại và đánh thức ngay tác vụ ngủ nếu có. */
-function stopCertificateWatcher() {
-  watcherRunId += 1
-  if (wakeCurrentWait) {
-    const wake = wakeCurrentWait
-    wakeCurrentWait = null
-    wake('stopped')
+/** Đọc site đã chọn trước khi điều hướng IdP để giữ đúng tổng đài nếu backend chưa trả kèm. */
+function readStoredSelectedSite() {
+  try {
+    return localStorage.getItem('smartcall_selected_site') || ''
+  } catch {
+    /* Bỏ qua nếu trình duyệt hạn chế đọc localStorage. */
+    return ''
   }
 }
 
-/** Gọi API probe TLS thông qua hàm chuẩn hoá, hỗ trợ tương thích mock cũ nếu chỉ có probeWazoCertificate. */
-async function probeCertificateStatus() {
-  if (typeof authService.probeWazoCertificateStatus === 'function') {
-    const result = await authService.probeWazoCertificateStatus()
-    return {
-      trusted: Boolean(result?.trusted),
-      timedOut: Boolean(result?.timedOut),
-    }
-  }
-  if (typeof authService.probeWazoCertificate === 'function') {
-    const trusted = Boolean(await authService.probeWazoCertificate())
-    return { trusted, timedOut: false }
-  }
-  return { trusted: true, timedOut: false }
+/** Cho watcher TLS biết connectWazo có đang xử lý để không gửi yêu cầu nối phiên chồng chéo. */
+function isConnectWorking() {
+  return working.value
 }
 
-/** Đảm bảo không bao giờ chạy hai probe TLS mạng chồng chéo nhau tại cùng một thời điểm. */
-async function runSingleProbe() {
-  if (inFlightProbePromise) return inFlightProbePromise
-  const promise = probeCertificateStatus().finally(() => {
-    if (inFlightProbePromise === promise) {
-      inFlightProbePromise = null
-    }
-  })
-  inFlightProbePromise = promise
-  return promise
+/** Tự động kết nối lại phiên Wazo sau khi người dùng xác nhận chứng chỉ tổng đài thành công. */
+async function reconnectAfterCertificateTrust() {
+  await connectWazo()
 }
 
-/** Chờ khoảng thời gian có thể hủy hoặc ngắt ngay khi có tín hiệu mạng/tab hoạt động lại. */
-function waitForWatcherSignal(runId, delayMs) {
-  if (!active || watcherRunId !== runId) {
-    return Promise.resolve('stopped')
+const certificateTrust = useCertificateTrust({
+  auth: authService,
+  isBusy: isConnectWorking,
+  onTrusted: reconnectAfterCertificateTrust,
+})
+
+/** Trích mã site hiện hành của tài khoản từ thông báo SITE_CHANGE_REQUIRED. */
+function resolveCurrentSiteKey() {
+  return String(siteChangeInfo.value?.current_site?.key || '').trim()
+}
+const currentSiteKey = computed(resolveCurrentSiteKey)
+
+/** Trích nhãn hiển thị của site hiện hành mà tài khoản đang trực thuộc. */
+function resolveCurrentSiteLabel() {
+  const site = siteChangeInfo.value?.current_site
+  return String(site?.label || site?.key || 'hiện tại').trim()
+}
+const currentSiteLabel = computed(resolveCurrentSiteLabel)
+
+/** Trích mã site đích mà người dùng vừa chọn khi đăng nhập. */
+function resolveRequestedSiteKey() {
+  return String(siteChangeInfo.value?.requested_site?.key || selectedSiteKey.value || '').trim()
+}
+const requestedSiteKey = computed(resolveRequestedSiteKey)
+
+/** Trích nhãn hiển thị của site đích mà người dùng vừa yêu cầu truy cập. */
+function resolveRequestedSiteLabel() {
+  const site = siteChangeInfo.value?.requested_site
+  return String(site?.label || site?.key || selectedSiteInfo.value?.label || 'đã chọn').trim()
+}
+const requestedSiteLabel = computed(resolveRequestedSiteLabel)
+
+/** Đổi trạng thái yêu cầu chuyển site đang mở thành thông điệp dễ hiểu cho người dùng. */
+function formatPendingSiteChangeStatus() {
+  const pending = siteChangeInfo.value?.pending_request
+  if (!pending) return ''
+  const targetLabel =
+    pending.to_site === requestedSiteKey.value
+      ? requestedSiteLabel.value
+      : String(pending.to_site || '').toUpperCase()
+  if (pending.status === 'migration_partial') {
+    return `Yêu cầu chuyển sang ${targetLabel} đang chờ quản trị viên hoàn tất bước tạo tài khoản đích.`
   }
-  return new Promise((resolve) => {
-    let settled = false
-    let timerId = null
+  return `Bạn đang có yêu cầu chuyển sang ${targetLabel} chờ quản trị viên phê duyệt.`
+}
+const pendingSiteChangeStatusText = computed(formatPendingSiteChangeStatus)
 
-    /** Giải phóng listener/timer của lần chờ hiện tại và trả về lý do đánh thức. */
-    const finish = (reason) => {
-      if (settled) return
-      settled = true
-      if (timerId !== null) {
-        clearTimeout(timerId)
-        timerId = null
-      }
-      if (wakeCurrentWait === finish) {
-        wakeCurrentWait = null
-      }
-      window.removeEventListener('online', onOnline)
-      window.removeEventListener('focus', onFocus)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-      resolve(reason)
-    }
+/** Chọn nhãn nút vào lại site cũ phù hợp trước và sau khi người dùng gửi yêu cầu chuyển site. */
+function formatCurrentSiteEnterLabel() {
+  const prefix = siteChangeInfo.value?.pending_request ? 'Vào dùng' : 'Vào lại'
+  return `${prefix} ${currentSiteLabel.value}`
+}
+const currentSiteEnterButtonLabel = computed(formatCurrentSiteEnterLabel)
 
-    /** Đánh thức vòng theo dõi ngay khi kết nối mạng trở lại. */
-    const onOnline = () => finish('online')
-    /** Đánh thức vòng theo dõi ngay khi cửa sổ chính nhận lại focus. */
-    const onFocus = () => finish('focus')
-    /** Đánh thức vòng theo dõi ngay khi tab quay lại trạng thái hiển thị. */
-    const onVisibilityChange = () => {
-      if (!document.hidden) finish('visible')
-    }
-
-    wakeCurrentWait = finish
-    window.addEventListener('online', onOnline)
-    window.addEventListener('focus', onFocus)
-    document.addEventListener('visibilitychange', onVisibilityChange)
-
-    if (typeof delayMs === 'number' && delayMs >= 0) {
-      timerId = setTimeout(() => finish('timeout'), delayMs)
-    }
-  })
+/** Cập nhật thông điệp hướng dẫn khi kết nối TLS tới tổng đài chưa được trình duyệt tin cậy. */
+function applyUntrustedCertificateMessages() {
+  status.value = 'Trình duyệt cần xác nhận chứng chỉ máy chủ tổng đài trước khi kết nối.'
+  errorMessage.value =
+    'Bấm "Xác nhận chứng chỉ tổng đài", chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng cửa sổ vừa mở.'
 }
 
 /** Kiểm tra kết nối TLS tới tổng đài trước khi gọi phiên Wazo để tránh lỗi giả lệch danh tính. */
 async function checkCertificateBeforeConnect() {
-  certificateUrl.value = resolveCertificateUrl()
-  const { trusted } = await runSingleProbe()
+  const trusted = await certificateTrust.checkCertificateTrust()
   if (!active) return false
-  if (trusted) {
-    certificateUntrusted.value = false
-    popupBlocked.value = false
-    stopCertificateWatcher()
-    return true
-  }
-  certificateUntrusted.value = true
-  status.value = 'Trình duyệt cần xác nhận chứng chỉ máy chủ tổng đài trước khi kết nối.'
-  errorMessage.value =
-    'Bấm "Xác nhận chứng chỉ tổng đài", chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng cửa sổ vừa mở.'
+  if (trusted) return true
+  applyUntrustedCertificateMessages()
   return false
 }
 
-/** Đóng popup an toàn, dọn watcher và tự động tiếp tục nối phiên Wazo ngay khi TLS thông suốt. */
-async function handleCertificateTrusted() {
-  if (certWindow && !certWindow.closed) {
-    try {
-      certWindow.close()
-    } catch {
-      /* Trình duyệt có thể không cho đóng cửa sổ nếu đã mở độc lập. */
-    }
-  }
-  certWindow = null
-  try {
-    window.focus?.()
-  } catch {
-    /* Bỏ qua nếu môi trường hiện tại không hỗ trợ focus cửa sổ. */
-  }
-  popupBlocked.value = false
-  certificateUntrusted.value = false
-  stopCertificateWatcher()
-  await connectWazo()
-}
-
-/** Vòng tuần tự thích ứng kiểm tra TLS, tự dãn nhịp khi timeout và tạm dừng khi ngoại tuyến. */
-async function runCertificateWatcherLoop(runId) {
-  let timeoutBackoffMs = 1000
-  if (isBrowserOnline() && !(certWindow && certWindow.closed)) {
-    await waitForWatcherSignal(runId, 350)
-  }
-
-  while (active && watcherRunId === runId && certificateUntrusted.value) {
-    if (certWindow && certWindow.closed) {
-      certWindow = null
-      if (!isBrowserOnline() || working.value) {
-        stopCertificateWatcher()
-        return
-      }
-      if (inFlightProbePromise) {
-        await inFlightProbePromise.catch(() => {})
-        if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
-      }
-      const { trusted } = await runSingleProbe()
-      if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
-      if (trusted) {
-        await handleCertificateTrusted()
-      } else {
-        stopCertificateWatcher()
-      }
-      return
-    }
-
-    if (!isBrowserOnline()) {
-      await waitForWatcherSignal(runId, certWindow ? 500 : null)
-      continue
-    }
-
-    if (working.value) {
-      await waitForWatcherSignal(runId, 350)
-      continue
-    }
-
-    if (inFlightProbePromise) {
-      await inFlightProbePromise.catch(() => {})
-      if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
-    }
-
-    const { trusted, timedOut } = await runSingleProbe()
-    if (!active || watcherRunId !== runId || !certificateUntrusted.value) return
-
-    if (trusted) {
-      await handleCertificateTrusted()
-      return
-    }
-
-    let delayMs = 350
-    if (timedOut) {
-      delayMs = timeoutBackoffMs
-      timeoutBackoffMs = 2000
-    } else {
-      timeoutBackoffMs = 1000
-    }
-    await waitForWatcherSignal(runId, delayMs)
-  }
-}
-
-/** Khởi động vòng theo dõi chứng chỉ mới và hủy mọi vòng chạy cũ nếu còn tồn tại. */
-function startCertificateWatcher() {
-  stopCertificateWatcher()
-  const runId = watcherRunId
-  void runCertificateWatcherLoop(runId)
-}
-
-/** Mở popup tới endpoint tổng đài trực tiếp từ thao tác bấm nút (không dùng noopener để tự đóng được). */
-function openCertificateTrustPopup() {
-  const targetUrl = certificateUrl.value || resolveCertificateUrl()
-  if (!targetUrl) return
-  certificateUrl.value = targetUrl
-  certWindow = window.open(targetUrl, 'SmartCallCertificate', 'popup=yes,width=600,height=500')
-  if (!certWindow) {
-    popupBlocked.value = true
-    return
-  }
-  popupBlocked.value = false
-  startCertificateWatcher()
-}
-
 /** Lấy phiên Wazo qua backend rồi công bố đăng nhập khi SDK đã chấp nhận đúng user. */
-async function connectWazo() {
+async function connectWazo(siteKeyOverride = '') {
   if (working.value || !active) return
   working.value = true
   approvalPending.value = false
-  certificateUntrusted.value = false
+  approvalSiteLabel.value = ''
+  siteChangeInfo.value = null
+  siteChangeError.value = ''
   errorMessage.value = ''
   status.value = 'Đã xác thực Single ID. Đang tìm hoặc cấp tài khoản Wazo…'
+  const targetSiteKey = String(siteKeyOverride || selectedSiteKey.value || '').trim()
   try {
-    await authService.completeSingleIdLogin(csrfToken)
+    if (targetSiteKey) {
+      await authService.completeSingleIdLogin(csrfToken, targetSiteKey)
+    } else {
+      await authService.completeSingleIdLogin(csrfToken)
+    }
     if (!active) return
     completed = true
-    stopCertificateWatcher()
+    certificateTrust.stopCertificateWatcher()
     localStorage.setItem('smartcall_logged_in', 'true')
     window.dispatchEvent(new CustomEvent('app-login-success'))
     await router.replace('/calls')
@@ -322,13 +270,33 @@ async function connectWazo() {
     if (!active) return
     if (error?.code === 'WAZO_APPROVAL_REQUIRED') {
       approvalPending.value = true
+      approvalSiteLabel.value = String(
+        error?.details?.site?.label ||
+          error?.details?.site_label ||
+          selectedSiteInfo.value?.label ||
+          targetSiteKey ||
+          '',
+      ).trim()
       status.value = 'Tài khoản Single ID đã xác thực nhưng đang chờ quản trị viên phê duyệt.'
       errorMessage.value = error.message
       return
     }
+    if (error?.code === 'SITE_CHANGE_REQUIRED') {
+      siteChangeInfo.value = {
+        message: error.message,
+        current_site: error?.details?.current_site || {},
+        requested_site: error?.details?.requested_site || {},
+        pending_request: error?.details?.pending_request || null,
+      }
+      siteChangeReason.value = ''
+      siteChangeNotice.value = ''
+      siteChangeError.value = ''
+      status.value = 'Tài khoản đang được cấp trên một site khác.'
+      errorMessage.value = ''
+      return
+    }
     if (error?.code === 'WAZO_CERTIFICATE_UNTRUSTED') {
-      certificateUrl.value = resolveCertificateUrl()
-      certificateUntrusted.value = true
+      certificateTrust.markCertificateUntrusted()
       status.value = 'Trình duyệt chưa tin cậy chứng chỉ bảo mật máy chủ tổng đài.'
       errorMessage.value =
         'Bấm "Xác nhận chứng chỉ tổng đài", chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng cửa sổ vừa mở.'
@@ -341,13 +309,72 @@ async function connectWazo() {
   }
 }
 
-/** Bắt đầu giao dịch OIDC mới; không tái sử dụng code/state của lần trước. */
+/** Kết nối ngay vào site hiện tại của tài khoản mà không cần điều hướng đăng nhập lại IdP. */
+async function enterCurrentSite() {
+  const currentSite = siteChangeInfo.value?.current_site
+  const key = String(currentSite?.key || '').trim()
+  if (!key || working.value || submittingSiteChange.value) return
+  if (currentSite?.wazo_url) {
+    authService.host = currentSite.wazo_url
+  }
+  selectedSiteKey.value = key
+  selectedSiteInfo.value = currentSite
+  siteChangeInfo.value = null
+  siteChangeNotice.value = ''
+  siteChangeError.value = ''
+  if (await checkCertificateBeforeConnect()) {
+    await connectWazo(key)
+  }
+}
+
+/** Gửi yêu cầu chuyển site kèm lý do lên hàng chờ quản trị; vẫn giữ nút vào dùng site cũ. */
+async function submitSiteChangeRequest() {
+  const targetKey = requestedSiteKey.value
+  if (!targetKey || working.value || submittingSiteChange.value) return
+  submittingSiteChange.value = true
+  siteChangeError.value = ''
+  siteChangeNotice.value = ''
+  try {
+    const result = await authService.requestSiteChange(
+      targetKey,
+      siteChangeReason.value.trim(),
+      csrfToken,
+    )
+    if (!active) return
+    if (siteChangeInfo.value) {
+      siteChangeInfo.value = {
+        ...siteChangeInfo.value,
+        pending_request: result?.request || {
+          from_site: currentSiteKey.value,
+          to_site: targetKey,
+          reason: siteChangeReason.value.trim(),
+          status: 'pending',
+        },
+      }
+    }
+    siteChangeNotice.value =
+      'Đã gửi yêu cầu chuyển site tới quản trị viên. Trong lúc chờ duyệt, bạn vẫn có thể vào dùng site hiện tại.'
+  } catch (error) {
+    if (active) {
+      siteChangeError.value =
+        error?.message || 'Không gửi được yêu cầu chuyển site. Vui lòng thử lại.'
+    }
+  } finally {
+    if (active) submittingSiteChange.value = false
+  }
+}
+
+/** Bắt đầu giao dịch OIDC mới theo site hiện chọn; không tái sử dụng code/state của lần trước. */
 function restartLogin() {
+  if (selectedSiteKey.value) {
+    authService.beginSingleIdLogin(selectedSiteKey.value)
+    return
+  }
   authService.beginSingleIdLogin()
 }
 
-// Callback là route công khai nhưng profile chỉ được API cookie backend xác minh trả về.
-onMounted(async () => {
+/** Khởi động kiểm tra hồ sơ Single ID, đối chiếu TLS và kết nối phiên Wazo ngay khi mở callback. */
+async function initializeCallbackView() {
   if (route.query.error) {
     status.value = 'Single ID chưa hoàn tất đăng nhập.'
     errorMessage.value = 'Yêu cầu đã bị từ chối hoặc hủy ở IdP. Vui lòng đăng nhập lại.'
@@ -358,8 +385,14 @@ onMounted(async () => {
     if (!active) return
     profile.value = data.profile
     csrfToken = data.csrf_token
-    if (await checkCertificateBeforeConnect()) {
-      await connectWazo()
+    selectedSiteKey.value = String(
+      data?.selected_site || data?.site?.key || readStoredSelectedSite() || '',
+    ).trim()
+    selectedSiteInfo.value = data?.site || null
+    if (await certificateTrust.checkCertificateTrust()) {
+      if (active) await connectWazo()
+    } else if (active) {
+      applyUntrustedCertificateMessages()
     }
   } catch (error) {
     if (active) {
@@ -367,13 +400,22 @@ onMounted(async () => {
       errorMessage.value = error.message
     }
   }
-})
+}
 
-/** Dọn theo dõi unmount; chỉ hủy phiên dở dang khi đang xử lý và không ở trạng thái chờ phê duyệt hoặc chờ chứng chỉ. */
+// Callback là route công khai nhưng profile chỉ được API cookie backend xác minh trả về.
+onMounted(initializeCallbackView)
+
+/** Dọn theo dõi unmount; chỉ hủy phiên dở dang khi đang xử lý và không ở trạng thái chờ duyệt, chuyển site hoặc chứng chỉ. */
 function cleanupCallbackView() {
   active = false
-  stopCertificateWatcher()
-  if (working.value && !completed && !approvalPending.value && !certificateUntrusted.value) {
+  certificateTrust.dispose()
+  if (
+    working.value &&
+    !completed &&
+    !approvalPending.value &&
+    !siteChangeInfo.value &&
+    !certificateTrust.certificateUntrusted.value
+  ) {
     authService.cancelSingleIdLogin()
   }
 }
@@ -429,9 +471,104 @@ dd {
   font-size: 0.98rem;
   color: #78350f;
 }
+.approval-site-label {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+  color: #78350f;
+}
 .approval-notice-text {
   margin: 0;
   line-height: 1.55;
+}
+.site-change-notice {
+  margin: 18px 0;
+  padding: 18px;
+  border: 1px solid #2563eb;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+.site-change-title {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 1rem;
+  color: #1d4ed8;
+}
+.site-change-desc {
+  margin: 0 0 12px;
+  line-height: 1.55;
+}
+.site-change-pending-box {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #93c5fd;
+  background: #ffffff;
+  color: #1e40af;
+}
+.site-change-pending-text {
+  margin: 0;
+  font-weight: 600;
+}
+.site-change-pending-reason {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: #334155;
+}
+.site-change-confirm {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #ecfdf5;
+  border: 1px solid #10b981;
+  color: #065f46;
+  font-size: 0.9rem;
+}
+.site-change-error {
+  margin: 0 0 12px;
+  color: #b91c1c;
+  font-size: 0.9rem;
+}
+.site-change-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.site-change-label {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #1e3a8a;
+}
+.site-change-input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid #93c5fd;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font: inherit;
+  font-size: 0.9rem;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.site-change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.btn-enter-current-site {
+  background: #1d4ed8;
+  border-color: #1e40af;
+  color: #ffffff;
+  font-weight: 600;
+}
+.btn-site-change-request {
+  align-self: flex-start;
+  background: #ffffff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+  font-weight: 600;
 }
 .cert-notice {
   margin: 18px 0;

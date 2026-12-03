@@ -1,6 +1,7 @@
-import { requestSingleId } from './singleIdApi.js'
+import { fetchPublicSites, requestSingleId, requestSiteChange } from './singleIdApi.js'
 import { getSdkAuthenticationGate } from './sdkAuthenticationGate.js'
 import { extractProfileEmail, mapUserProfile } from '../../utils/userProfile.js'
+import { resolveExtensionDigits } from '../../utils/directorySearch.js'
 import {
   captureSessionContext,
   assertSessionContext,
@@ -27,14 +28,18 @@ const SESSION_STORAGE_KEYS = {
   username: 'smartcall_username',
   department: 'smartcall_department',
   loggedIn: 'smartcall_logged_in',
+  siteKey: 'smartcall_site_key',
+  siteLabel: 'smartcall_site_label',
+  extensionDigits: 'smartcall_extension_digits',
+  selectedSite: 'smartcall_selected_site',
 }
 
 const TAB_STORAGE_KEYS = {
   sessionId: 'smartcall_session_id',
 }
 
-// Danh sách khóa phiên cần xóa khi đăng xuất; giữ smartcall_wazo_host để nhớ cấu hình tổng đài
-// và vẫn dọn các khóa danh tính cũ (login_username, user_exten, user_department, sip_user) nếu còn sót.
+// Danh sách khóa phiên cần xóa khi đăng xuất; giữ smartcall_wazo_host và smartcall_selected_site
+// để nhớ lựa chọn tổng đài gần nhất, đồng thời dọn các khóa danh tính cũ nếu còn sót.
 const CLEARABLE_SESSION_KEYS = [
   SESSION_STORAGE_KEYS.clientId,
   SESSION_STORAGE_KEYS.token,
@@ -45,6 +50,9 @@ const CLEARABLE_SESSION_KEYS = [
   SESSION_STORAGE_KEYS.username,
   SESSION_STORAGE_KEYS.department,
   SESSION_STORAGE_KEYS.loggedIn,
+  SESSION_STORAGE_KEYS.siteKey,
+  SESSION_STORAGE_KEYS.siteLabel,
+  SESSION_STORAGE_KEYS.extensionDigits,
   'smartcall_login_username',
   'smartcall_user_exten',
   'smartcall_user_department',
@@ -59,6 +67,16 @@ function isOtherDeviceSession(sessionItem, currentSessionUuid) {
 /** Tạo mã phiên presence ngắn gọn cho tab Web đang hoạt động. */
 function createPresenceSessionId() {
   return 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)
+}
+
+/** Đọc host tổng đài đã lưu trong localStorage để ưu tiên khôi phục đúng site sau khi tải lại trang. */
+function readStoredWazoHost() {
+  try {
+    return String(localStorage.getItem(SESSION_STORAGE_KEYS.host) || '').trim()
+  } catch {
+    /* Bỏ qua nếu trình duyệt hạn chế đọc localStorage trong ngữ cảnh sandbox. */
+    return ''
+  }
 }
 
 /** Quản lý xác thực Wazo, hồ sơ và vòng đời token; điều phối cleanup qua các dependency. */
@@ -76,10 +94,7 @@ export class AuthService {
     this.session = null
     this.sdkCleanupPromise = Promise.resolve()
     this.singleIdLogoutPromise = Promise.resolve()
-    this.host =
-      import.meta.env?.VITE_WAZO_HOST ||
-      localStorage.getItem(SESSION_STORAGE_KEYS.host) ||
-      DEFAULT_WAZO_HOST
+    this.host = readStoredWazoHost() || import.meta.env?.VITE_WAZO_HOST || DEFAULT_WAZO_HOST
     this.clientId = ''
     this.mySessionId = ''
     this.currentSessionUuid = ''
@@ -245,6 +260,60 @@ export class AuthService {
     userSessionState.displayName = ''
     userSessionState.department = ''
     userSessionState.email = ''
+    userSessionState.siteKey = ''
+    userSessionState.siteLabel = ''
+    userSessionState.extensionDigits = resolveExtensionDigits()
+  }
+
+  /** Lưu thông tin site đang kết nối (key, label, số chữ số máy lẻ) vào storage và state chung. */
+  _persistSiteMetadata(site) {
+    if (!site || typeof site !== 'object') return
+    const siteKey = String(site.key || '').trim()
+    const siteLabel = String(site.label || siteKey || '').trim()
+    const extensionDigits = resolveExtensionDigits(site.extension_digits)
+    if (siteKey) {
+      localStorage.setItem(SESSION_STORAGE_KEYS.siteKey, siteKey)
+      localStorage.setItem(SESSION_STORAGE_KEYS.selectedSite, siteKey)
+      userSessionState.siteKey = siteKey
+    }
+    if (siteLabel) {
+      localStorage.setItem(SESSION_STORAGE_KEYS.siteLabel, siteLabel)
+      userSessionState.siteLabel = siteLabel
+    }
+    localStorage.setItem(SESSION_STORAGE_KEYS.extensionDigits, String(extensionDigits))
+    userSessionState.extensionDigits = extensionDigits
+    if (site.wazo_url && String(site.wazo_url).startsWith('https://')) {
+      this.host = site.wazo_url
+      localStorage.setItem(SESSION_STORAGE_KEYS.host, site.wazo_url)
+    }
+  }
+
+  /** Đọc mã site đang dùng hoặc vừa chọn để giữ đúng tổng đài khi quay lại đăng nhập. */
+  getSelectedSiteKey() {
+    try {
+      return (
+        userSessionState.siteKey ||
+        localStorage.getItem(SESSION_STORAGE_KEYS.siteKey) ||
+        localStorage.getItem(SESSION_STORAGE_KEYS.selectedSite) ||
+        ''
+      )
+    } catch {
+      /* Bỏ qua nếu trình duyệt hạn chế đọc localStorage. */
+      return userSessionState.siteKey || ''
+    }
+  }
+
+  /** Tải danh sách site công khai từ backend; trả danh sách rỗng nếu backend cũ chưa hỗ trợ. */
+  async loadAvailableSites() {
+    try {
+      const catalog = await fetchPublicSites()
+      const items = Array.isArray(catalog?.items) ? catalog.items : []
+      const defaultSite = String(catalog?.default_site || items[0]?.key || '').trim()
+      return { items, default_site: defaultSite }
+    } catch (error) {
+      logger.warn('AUTH', 'Không tải được danh sách site công khai:', error?.message || error)
+      return { items: [], default_site: '' }
+    }
   }
 
   /** Lấy hoặc tạo mã client dùng chung giữa các tab trong localStorage để khớp với refresh token. */
@@ -375,8 +444,18 @@ export class AuthService {
     return this.session
   }
 
-  /** Bắt đầu đăng nhập bằng điều hướng cửa sổ, không dùng fetch để mở trang IdP. */
-  beginSingleIdLogin() {
+  /** Bắt đầu đăng nhập bằng điều hướng cửa sổ tới site đã chọn (nếu có), không dùng fetch để mở trang IdP. */
+  beginSingleIdLogin(siteKey = '') {
+    const normalizedSite = String(siteKey || '').trim()
+    if (normalizedSite) {
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEYS.selectedSite, normalizedSite)
+      } catch {
+        /* Bỏ qua nếu trình duyệt chặn ghi localStorage trong ngữ cảnh ẩn danh hoặc sandbox. */
+      }
+      window.location.assign(`/api/auth/login?site=${encodeURIComponent(normalizedSite)}`)
+      return
+    }
     window.location.assign('/api/auth/login')
   }
 
@@ -386,7 +465,23 @@ export class AuthService {
     this.singleIdProfile =
       !expectedUserUuid || data.wazo_user_uuid === expectedUserUuid ? data.profile : null
     this.singleIdCsrf = data.csrf_token
+    if (expectedUserUuid && data?.site && data.wazo_user_uuid === expectedUserUuid) {
+      this._persistSiteMetadata(data.site)
+    } else if (
+      !expectedUserUuid &&
+      data?.site?.wazo_url &&
+      String(data.site.wazo_url).startsWith('https://')
+    ) {
+      this.host = data.site.wazo_url
+    }
     return data
+  }
+
+  /** Gửi yêu cầu chuyển site lên hàng chờ quản trị với phiên Single ID hiện hành. */
+  async requestSiteChange(toSite, reason = '', csrfToken = '') {
+    let csrf = csrfToken || this.singleIdCsrf
+    if (!csrf) csrf = (await requestSingleId('user_info', {}, null)).csrf_token
+    return requestSiteChange(toSite, reason, csrf)
   }
 
   /** Hủy phiên backend có cookie/CSRF; gọi trước khi dọn scope của Web. */
@@ -422,7 +517,7 @@ export class AuthService {
   }
 
   /** Xin token user từ backend và xác minh SDK trước khi dùng chung luồng hoàn tất đăng nhập. */
-  async completeSingleIdLogin(csrfToken) {
+  async completeSingleIdLogin(csrfToken, siteKey = '') {
     this.sdkAuthentication.assertCanAuthenticate()
     const profile = this.singleIdProfile
     const cleanup = this.logout({ preserveSingleId: true })
@@ -431,13 +526,18 @@ export class AuthService {
     assertSessionContext(context)
     this.singleIdProfile = profile
     this.singleIdCsrf = csrfToken
+    const normalizedSite = String(siteKey || '').trim()
+    const requestPayload = {
+      client_id: this.getOrCreateBrowserClientId(),
+      ...(normalizedSite ? { site: normalizedSite } : {}),
+    }
     try {
       const data = await requestSingleId(
         'wazo-session',
         {
           method: 'POST',
           headers: { 'X-CSRF-Token': csrfToken },
-          body: JSON.stringify({ client_id: this.getOrCreateBrowserClientId() }),
+          body: JSON.stringify(requestPayload),
         },
         context,
       )
@@ -465,6 +565,9 @@ export class AuthService {
       if (session.uuid !== data.user_uuid)
         throw new Error('Danh tính phiên SDK không khớp tài khoản Wazo được liên kết.')
       localStorage.setItem(SESSION_STORAGE_KEYS.host, data.host)
+      if (data.site) {
+        this._persistSiteMetadata(data.site)
+      }
       return await this.completeAuthenticatedSession(session, data.username, context)
     } catch (error) {
       if (captureSessionContext().epoch === context.epoch) this.logout({ preserveSingleId: true })

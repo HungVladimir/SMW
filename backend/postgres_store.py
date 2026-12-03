@@ -113,7 +113,7 @@ def affected_rows(command_status) -> int:
         return 0
 
 
-# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 4 bảng nghiệp vụ và chỉ mục nhóm gọi.
+# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 6 bảng nghiệp vụ và chỉ mục liên quan.
 def _build_schema_statements(schema: str) -> tuple[str, ...]:
     valid_schema = validate_pg_schema(schema)
     return (
@@ -156,6 +156,38 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
             members TEXT NOT NULL
         )""".strip(),
         f"CREATE INDEX IF NOT EXISTS call_groups_owner ON {valid_schema}.saved_call_groups(tenant, owner)",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.user_site_assignments (
+            identity TEXT PRIMARY KEY,
+            email TEXT NOT NULL DEFAULT '',
+            site_key TEXT NOT NULL,
+            tenant_uuid TEXT NOT NULL,
+            user_uuid TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )""".strip(),
+        f"CREATE INDEX IF NOT EXISTS user_site_assignments_tenant_email ON {valid_schema}.user_site_assignments (tenant_uuid, email)",
+        f"CREATE INDEX IF NOT EXISTS user_site_assignments_site_key ON {valid_schema}.user_site_assignments (site_key)",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.site_change_requests (
+            id TEXT PRIMARY KEY,
+            identity TEXT NOT NULL,
+            email TEXT NOT NULL,
+            name TEXT NOT NULL DEFAULT '',
+            firstname TEXT NOT NULL DEFAULT '',
+            lastname TEXT NOT NULL DEFAULT '',
+            department TEXT NOT NULL DEFAULT '',
+            employee_id TEXT NOT NULL DEFAULT '',
+            from_site TEXT NOT NULL,
+            to_site TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',
+            error_detail TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            reviewed_at TEXT NOT NULL DEFAULT '',
+            reviewed_by TEXT NOT NULL DEFAULT ''
+        )""".strip(),
+        f"CREATE UNIQUE INDEX IF NOT EXISTS site_change_open_identity ON {valid_schema}.site_change_requests (identity) WHERE status IN ('pending', 'migration_partial')",
     )
 
 
@@ -251,7 +283,7 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         for statement in self._schema_statements:
             await executor.execute(statement)
 
-    # Đảm bảo 4 bảng và chỉ mục trong schema tồn tại một lần cho vòng đời pool hiện tại.
+    # Đảm bảo 6 bảng và chỉ mục trong schema tồn tại một lần cho vòng đời pool hiện tại.
     async def ensure_schema(self) -> None:
         if self._schema_ready and self._pool is not None:
             return

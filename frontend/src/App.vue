@@ -38,9 +38,14 @@
       />
     </div>
 
-    <!-- 3. Khung chờ chuyển hướng Single ID (Không mount router-view hoặc keep-alive riêng tư) -->
+    <!-- 3. Khung chọn site hoặc chờ chuyển hướng Single ID (Không mount router-view riêng tư) -->
     <div v-else class="sso-redirect-shell">
-      <div v-if="!showKickedModal" class="sso-redirect-card" role="status">
+      <SiteSelectorShell
+        v-if="!showKickedModal && showSiteSelector"
+        :sites="availableSites"
+        :default-site="defaultSiteKey"
+      />
+      <div v-else-if="!showKickedModal" class="sso-redirect-card" role="status">
         <img src="/app-icon.webp" alt="SmartCall" class="sso-redirect-logo" />
         <p class="sso-redirect-title">Đang chuyển hướng tới Single ID…</p>
         <p class="sso-redirect-desc">Vui lòng đợi trong giây lát để xác thực phiên làm việc.</p>
@@ -79,6 +84,7 @@ import { userSessionState } from '@/state/sessionState.js'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import SettingsModal from '@/components/common/SettingsModal.vue'
+import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
 
 const router = useRouter()
@@ -88,8 +94,12 @@ const route = useRoute()
 const isLoggedIn = ref(false)
 const showSettings = ref(false)
 const showKickedModal = ref(false)
+const showSiteSelector = ref(false)
+const availableSites = ref([])
+const defaultSiteKey = ref('')
 let unmounted = false
 let initSettled = false
+let unauthInitPromise = null
 
 /** Bỏ qua lỗi điều hướng trùng đích hoặc bị hủy khi phiên vừa chuyển trạng thái. */
 const ignoreNavigationError = () => {}
@@ -98,12 +108,19 @@ const ignoreNavigationError = () => {}
 const handleSessionKicked = () => {
   isLoggedIn.value = false
   showSettings.value = false
+  showSiteSelector.value = false
   showKickedModal.value = true
 }
 
-/** Đóng cảnh báo phiên bị thu hồi và chuyển sang đăng nhập lại qua Single ID. */
+/** Đóng cảnh báo phiên bị thu hồi và chuyển sang đăng nhập lại qua Single ID theo site đã lưu. */
 const handleRelogin = () => {
   showKickedModal.value = false
+  const selectedSite =
+    typeof authService.getSelectedSiteKey === 'function' ? authService.getSelectedSiteKey() : ''
+  if (selectedSite) {
+    authService.beginSingleIdLogin(selectedSite)
+    return
+  }
   authService.beginSingleIdLogin()
 }
 
@@ -122,7 +139,59 @@ const toastMessage = ref('')
 const toastType = ref('info')
 let toastTimer = null
 
-/** Khởi tạo listener ứng dụng và khôi phục phiên Wazo hoặc chuyển hướng tới Single ID khi chưa đăng nhập. */
+/** Kiểm tra App đang ở trạng thái chưa đăng nhập trên route cần bảo vệ và chưa bị thu hồi. */
+function isUnauthenticatedProtectedView() {
+  return (
+    !unmounted &&
+    !isPublicAuthPage.value &&
+    !isAdminPage.value &&
+    !isLoggedIn.value &&
+    !showKickedModal.value &&
+    !authService.isSessionRevoked
+  )
+}
+
+/** Nạp danh mục site trước đăng nhập; chỉ mở SiteSelectorShell khi có từ 2 site trở lên. */
+async function prepareUnauthenticatedLogin() {
+  if (!isUnauthenticatedProtectedView()) return
+  if (unauthInitPromise) return unauthInitPromise
+
+  /** Thực thi đọc /api/sites một lượt rồi quyết định hiển thị bảng chọn site hoặc chuyển hướng SSO ngay. */
+  async function resolveUnauthenticatedFlow() {
+    try {
+      const catalog =
+        typeof authService.loadAvailableSites === 'function'
+          ? await authService.loadAvailableSites()
+          : { items: [], default_site: '' }
+      // Dừng xử lý nếu người dùng đã rời màn hình hoặc đã đăng nhập/bị thu hồi trong lúc chờ tải site.
+      if (!isUnauthenticatedProtectedView()) return
+      const items = Array.isArray(catalog?.items) ? catalog.items : []
+      availableSites.value = items
+      defaultSiteKey.value = String(catalog?.default_site || items[0]?.key || '')
+      if (items.length > 1) {
+        showSiteSelector.value = true
+        return
+      }
+      showSiteSelector.value = false
+      const singleSite = items[0]
+      if (singleSite?.wazo_url) {
+        authService.host = singleSite.wazo_url
+      }
+      if (singleSite?.key) {
+        authService.beginSingleIdLogin(singleSite.key)
+      } else {
+        authService.beginSingleIdLogin()
+      }
+    } finally {
+      unauthInitPromise = null
+    }
+  }
+
+  unauthInitPromise = resolveUnauthenticatedFlow()
+  return unauthInitPromise
+}
+
+/** Khởi tạo listener ứng dụng và khôi phục phiên Wazo hoặc mở bước chọn site / Single ID khi chưa đăng nhập. */
 async function initializeAppSession() {
   window.addEventListener('app-toast', handleToastEvent)
   window.addEventListener('app-login-success', handleLoginSuccess)
@@ -143,6 +212,7 @@ async function initializeAppSession() {
 
     if (restored && !showKickedModal.value && !authService.isSessionRevoked) {
       isLoggedIn.value = true
+      showSiteSelector.value = false
       void authService.ensureProfileEmail?.()
       if (route.path === '/') {
         await router.replace('/calls').catch(ignoreNavigationError)
@@ -152,30 +222,25 @@ async function initializeAppSession() {
 
     localStorage.setItem('smartcall_logged_in', 'false')
     isLoggedIn.value = false
-    if (
-      !unmounted &&
-      !isPublicAuthPage.value &&
-      !isAdminPage.value &&
-      !showKickedModal.value &&
-      !authService.isSessionRevoked
-    ) {
-      authService.beginSingleIdLogin()
-    }
+    await prepareUnauthenticatedLogin()
   } finally {
     initSettled = true
   }
 }
 
-watch(
-  () => route.path,
-  () => {
-    if (unmounted || !initSettled) return
-    if (isPublicAuthPage.value || isAdminPage.value) return
-    if (!isLoggedIn.value && !showKickedModal.value && !authService.isSessionRevoked) {
-      authService.beginSingleIdLogin()
-    }
-  },
-)
+/** Đọc path hiện tại của router để kích hoạt kiểm tra đăng nhập khi rời /admin hoặc /callback. */
+function getCurrentRoutePath() {
+  return route.path
+}
+
+/** Kích hoạt luồng chọn site / Single ID khi người dùng điều hướng từ route công khai sang route bảo vệ. */
+function handleProtectedRouteNavigation() {
+  if (unmounted || !initSettled) return
+  if (!isUnauthenticatedProtectedView() || showSiteSelector.value) return
+  void prepareUnauthenticatedLogin()
+}
+
+watch(getCurrentRoutePath, handleProtectedRouteNavigation)
 
 /** Gỡ listener, hủy timer toast và ngắt kết nối WebRTC khi App bị unmount. */
 function cleanupAppSession() {
@@ -201,6 +266,7 @@ const handleBeforeUnload = () => {
 /** Đánh dấu đã đăng nhập để App hiển thị layout chính sau xác thực Single ID thành công. */
 const handleLoginSuccess = () => {
   showKickedModal.value = false
+  showSiteSelector.value = false
   isLoggedIn.value = true
   void authService.ensureProfileEmail?.()
 }

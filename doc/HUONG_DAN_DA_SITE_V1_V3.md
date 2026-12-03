@@ -1,0 +1,267 @@
+# Hướng dẫn kiến trúc, luồng chạy, cấu hình `.env` và API Đa khu vực (V1 / V3)
+
+Tài liệu này tổng hợp toàn bộ thay đổi sau đợt triển khai hỗ trợ **đa khu vực (multi-site: V1 / V3, máy lẻ 5 chữ số)** trên `Smart_Call_Web_Refactor` (nhánh `codex/refactor-architecture`), kèm hướng dẫn chỉnh `.env`, ví dụ JSON trực quan và bảng đối chiếu trạng thái toàn bộ API để bạn nghiệm thu trực tiếp.
+
+---
+
+## 1. Tổng quan thay đổi & Lý do thiết kế
+
+### 1.1. Hai site V1 / V3 đang cấu hình
+
+| Site key | Nhãn hiển thị | Tenant UUID trên Wazo | Context nội bộ | Dải máy lẻ (độ dài) | Nguồn Dird nội bộ (`auto_wazo_*`) |
+| --- | --- | --- | --- | --- | --- |
+| `v1` | **V1** | `5ec8898d-4f07-4ce1-a5ee-313bb6e6b820` | `ctx-v1-internal-b3c5eddd-298c-4168-ab34-c17c146990b6` | `10000`–`30000` (**5 số**) | `a3abac3b-2345-46f5-8597-ecc18e258b84` |
+| `v3` | **V3** | `9162a1d7-53b2-46d4-b3d0-1ffe0a313e27` | `ctx-v3-internal-2ddfd3aa-e6b8-4a05-9717-265df2ddd70e` | `30001`–`60000` (**5 số**) | `e94c8d58-493c-4146-bff9-2f88eb333db5` |
+
+### 1.2. Cấu trúc Database PostgreSQL (`schema smartcall`)
+**Không tách 2 database hay nhân đôi bảng V1/V3.** Các bảng cũ (`identities`, `directory_employee_ids`, `sso_registration_requests`, `saved_call_groups`) đều đã có sẵn cột `tenant`. Hệ thống bổ sung thêm **2 bảng mới** trong [backend/postgres_store.py](../backend/postgres_store.py):
+
+| Bảng mới | Khóa & Ràng buộc | Lưu gì & dùng để làm gì? |
+| --- | --- | --- |
+| `smartcall.user_site_assignments` | `identity` (PK), index `(tenant_uuid, email)`, `(site_key)` | Ghi nhận mỗi người dùng đang thuộc site nào (`site_key`, `tenant_uuid`, `user_uuid`, `status`: `'active'` hoặc `'pending_provision'`). |
+| `smartcall.site_change_requests` | `id` (PK), partial unique index `(identity) WHERE status IN ('pending', 'migration_partial')` | Lưu yêu cầu chuyển site (`from_site` → `to_site`, `reason`, `status`: `'pending'` / `'approved'` / `'rejected'` / `'migration_partial'`, `error_detail`). Mỗi người chỉ có tối đa 1 yêu cầu đang mở. |
+
+> [!IMPORTANT]
+> **Vì sao khi duyệt chuyển site hệ thống XÓA user Wazo cũ ở site đi rồi TẠO MỚI ở site đến?**
+> Trong Wazo PostgreSQL, `public.auth_email` (`auth_email_address_key`) và `public.auth_user` (`auth_user_username_key`) là **chỉ mục duy nhất toàn cục trên cả máy chủ Wazo (không tách theo `tenant_uuid`)**. Nếu chỉ khóa (`enabled = false`) mà giữ nguyên email/username ở `V1`, Wazo sẽ từ chối tạo tài khoản cùng email/username ở `V3` (`409 Conflict`). Vì vậy khi Admin duyệt `V1 → V3`, backend thu hồi phiên cũ + xóa user/line/SIP/extension cũ ở `V1` + dọn dữ liệu SmartCall ở tenant cũ rồi tạo user mới ở `V3`.
+
+---
+
+## 2. Chi tiết luồng hoạt động (Web, Admin & Chuyển site)
+
+### 2.1. Luồng người dùng Web: Chọn site → Check TLS → Single ID → Vào gọi
+
+```mermaid
+flowchart TD
+    A["Mở SmartCall (chưa đăng nhập)"] --> B["App.vue tải GET /api/sites"]
+    B --> C{"Có từ 2 site trở lên?"}
+    C -- Có --> D["Hiện SiteSelectorShell.vue: Chọn V1 hoặc V3"]
+    C -- Không / lỗi 404 legacy --> E["Redirect thẳng /api/auth/login"]
+    D --> F["Bấm Tiếp tục -> set authService.host = wazo_url của site"]
+    F --> G["useCertificateTrust kiểm tra TLS tới Wazo"]
+    G -- Chưa tin cậy --> H["Hiện nút Xác nhận chứng chỉ tổng đài + popup watcher"]
+    H -- Đã tin cậy --> I["Chuyển sang /api/auth/login?site=v1 hoặc v3"]
+    G -- Tin cậy sẵn --> I
+    I --> J["Đăng nhập Single ID -> /api/auth/callback lưu selected_site vào Redis session"]
+    J --> K["CallbackView.vue gọi POST /api/auth/wazo-session"]
+    K --> L{"Backend kiểm tra user_site_assignments"}
+    L -- "Chưa có site & chưa duyệt" --> M["403 WAZO_APPROVAL_REQUIRED -> Chờ Admin duyệt tại /admin"]
+    L -- "Đúng site hoặc đã được duyệt" --> N["Cấp/đăng nhập Wazo đúng tenant -> Lưu siteKey/extensionDigits -> Vào /calls"]
+    L -- "Đang thuộc site khác (vd V1 nhưng chọn V3)" --> O["409 SITE_CHANGE_REQUIRED -> Hiện 2 nút"]
+    O --> P["Nút 1: Vào lại V1 ngay (không cần qua IdP lại)"]
+    O --> Q["Nút 2: Nhập lý do & Gửi yêu cầu chuyển sang V3"]
+```
+
+**Ví dụ trực quan kịch bản 1 — Người mới đăng nhập lần đầu chọn `V3`:**
+1. Mở Web → thấy màn hình chọn khu vực (**V1 — Máy lẻ 5 chữ số**, **V3 — Máy lẻ 5 chữ số**).
+2. Chọn **V3** → bấm **Tiếp tục** → Web kiểm tra chứng chỉ TLS của `https://107.126.11.126:9443`. Nếu trình duyệt chưa tin cậy thì bấm **Xác nhận chứng chỉ tổng đài**, chấp nhận chứng chỉ, đóng popup là Web tự chuyển sang Single ID.
+3. Đăng nhập Single ID xong → quay về `/callback` → backend nhận thấy tài khoản chưa có ở `v1` hay `v3` và chưa được duyệt → ghi vào `sso_registration_requests` gắn với `tenant_uuid` của **V3** (`9162a1d7-...`) và báo `403 WAZO_APPROVAL_REQUIRED`.
+4. Admin mở `/admin` → tab **Phê duyệt** thấy thẻ yêu cầu gắn nhãn **`V3`** → bấm **Phê duyệt**.
+5. Người dùng tải lại `/callback` (hoặc mở lại SmartCall chọn **V3**) → backend cấp tài khoản Wazo tại tenant `v3` với máy lẻ ngẫu nhiên trong dải `30001–60000`, lưu `user_site_assignments = v3` và vào `/calls`. Trên thanh tiêu đề góc trên hiện badge **`V3`**.
+
+**Ví dụ trực quan kịch bản 2 — Đang thuộc `V1` nhưng bấm nhầm hoặc muốn chuyển sang `V3`:**
+1. Người dùng mở Web ở máy khác (hoặc sau khi hết phiên), chọn **V3** và đăng nhập Single ID.
+2. Backend đối chiếu `user_site_assignments` thấy đang thuộc `v1` → **KHÔNG** tạo tài khoản hay cấp token `v3`, trả về `409 SITE_CHANGE_REQUIRED` kèm `{ current_site: V1, requested_site: V3, pending_request: null }`.
+3. Màn hình `/callback` hiện rõ: *"Tài khoản hiện đang thuộc **V1**. Để chuyển sang **V3**, cần quản trị viên phê duyệt."* kèm 2 nút:
+   - **Vào lại V1**: đổi ngay về `v1` và gọi `POST /api/auth/wazo-session` với `{"site": "v1"}` để vào làm việc ngay ở `V1` mà **không phải đăng nhập lại IdP**.
+   - **Gửi yêu cầu chuyển sang V3**: nhập lý do (tùy chọn, vd *"Chuyển bộ phận sang nhà máy V3"*) → gọi `POST /api/auth/site-change-request`. Trong lúc chờ Admin duyệt, người dùng vẫn bấm **Vào dùng V1** bình thường.
+
+### 2.2. Luồng Admin duyệt chuyển site (`AdminView.vue` + `execute_site_change`)
+
+Trang `/admin` có **3 tab**: **Tìm kiếm** (có bộ chọn `V1`/`V3`), **Phê duyệt** (lọc theo site + hiện nhãn site), và **Chuyển site** (nằm cạnh Phê duyệt, có badge đếm số yêu cầu đang chờ).
+
+```mermaid
+flowchart LR
+    A["Admin bấm Phê duyệt chuyển (V1 -> V3)"] --> B["Khóa Redis identity & tenant đích V3"]
+    B --> C["1. Thu hồi mọi session/token của user ở V1"]
+    C --> D["2. Xóa user + line/SIP/extension cũ ở V1 (trả số về kho V1)"]
+    D --> E["3. Xóa dữ liệu SmartCall ở tenant V1 (identities, employee_ids, call_groups, approvals)"]
+    E --> F["4. Ghi trạng thái trung gian migration_partial + assignment V3 (pending_provision)"]
+    F --> G["5. Đánh dấu sẵn duyệt ở V3 + Tạo user mới dải 30001..60000"]
+    G -- Thành công --> H["Cập nhật assignment active + site_change_requests = approved"]
+    G -- "Lỗi Wazo/hết số ở bước 5" --> I["Lưu error_detail -> UI Admin hiện nút Thử lại tạo tài khoản đích"]
+```
+
+- **Chống tạo trùng & phục hồi khi lỗi giữa chừng:** Nếu bước 1–3 ở `V1` đã xong nhưng bước 5 tạo acc ở `V3` gặp lỗi mạng hoặc Wazo từ chối, bản ghi giữ trạng thái `migration_partial`. Admin sửa xong nguyên nhân trên Wazo rồi bấm **Thử lại tạo tài khoản đích** (hoặc user tự đăng nhập lại vào `V3`), hệ thống đi thẳng bước 5 mà không xóa nhầm hay tạo trùng.
+
+### 2.3. Cô lập dữ liệu & Logic đổi số 4/5 chữ số
+- **Danh bạ & Nhóm gọi ([backend/directory.py](../backend/directory.py))**: `Directory.actor_with_site(x_auth_token)` xác minh `X-Auth-Token` với Wazo Auth và kiểm tra `tenant_uuid` của token phải khớp một site đang cấu hình. Mọi cache (`tenant_samples`, `samples`, `presence`, `refresh_after`, `user_refresh_after`) và bảng nhóm gọi `saved_call_groups` đều tách riêng theo `site.tenant_uuid` → người dùng `V1` chỉ nhìn thấy và lưu nhóm với người `V1`, không lẫn sang `V3`.
+- **Độ dài máy lẻ (5 chữ số động theo site)**: [directorySearch.js](../frontend/src/utils/directorySearch.js) nhận `extensionDigits` từ phiên đăng nhập (`userSessionState.extensionDigits`) hoặc từ site đang chọn ở Admin (`AdminView.vue`), chỉ rơi về `VITE_DIRECTORY_EXTENSION_DIGITS` khi thiếu thông tin site. Nếu sau này bạn thêm một site thứ 3 dùng 4 số hoặc 5 số thì giao diện Web tự khớp mà không cần sửa code.
+
+---
+
+## 3. Hướng dẫn chỉnh sửa file `.env`
+
+### 3.1. Phía Backend ([backend/.env](../backend/.env) & [backend/.env.example](../backend/.env.example))
+Hiện tôi đã điền sẵn cấu hình `V1` và `V3` theo kết quả SQL của bạn vào cuối file [backend/.env](../backend/.env):
+
+```dotenv
+# Site mặc định khi client App bỏ trống trường site hoặc khi Web chưa nhận ?site=...
+SMARTCALL_DEFAULT_SITE=v1
+
+# Danh sách toàn bộ khu vực (hỗ trợ 2, 3+ site mà không cần sửa code)
+SMARTCALL_SITES_JSON='[{"key":"v1","label":"V1","wazo_url":"https://107.126.11.126:9443","tenant_uuid":"5ec8898d-4f07-4ce1-a5ee-313bb6e6b820","context":"ctx-v1-internal-b3c5eddd-298c-4168-ab34-c17c146990b6","extension_min":10000,"extension_max":30000,"extension_digits":5,"template_labels":"global,webrtc","directory_source_uuid":"a3abac3b-2345-46f5-8597-ecc18e258b84","default_for_app":true},{"key":"v3","label":"V3","wazo_url":"https://107.126.11.126:9443","tenant_uuid":"9162a1d7-53b2-46d4-b3d0-1ffe0a313e27","context":"ctx-v3-internal-2ddfd3aa-e6b8-4a05-9717-265df2ddd70e","extension_min":30001,"extension_max":60000,"extension_digits":5,"template_labels":"global,webrtc","directory_source_uuid":"e94c8d58-493c-4146-bff9-2f88eb333db5","default_for_app":false}]'
+```
+
+**Giải thích từng trường trong `SMARTCALL_SITES_JSON` và những điểm cần lưu ý khi chạy thật:**
+1. **`key` / `label`**: `key` viết thường (`v1`, `v3`, sau thêm `v4` chỉ cần nối thêm 1 object vào mảng JSON); `label` là chữ hiện trên Web và Admin (`V1`, `V3`).
+2. **`wazo_url`**: hiện cả 2 site dùng chung `https://107.126.11.126:9443`. Nếu sau này tách ra 2 máy chủ Wazo riêng, chỉ cần sửa `wazo_url` của site tương ứng (Web và Backend tự dùng đúng host theo từng site).
+3. **`extension_min` / `extension_max` / `extension_digits`**: đặt khớp `user_ranges` trong Wazo (`10000–30000` cho `v1`, `30001–60000` cho `v3`, đều `5` chữ số).
+4. **`SMARTCALL_DIRECTORY_SOURCE`**:
+   - Hiện [backend/.env](../backend/.env#L39) đang để `dird` (đọc danh bạ qua API Wazo Dird).
+   - Khi muốn chuyển sang đọc thẳng PostgreSQL cho nhanh: đổi `SMARTCALL_DIRECTORY_SOURCE=postgres` (UUID nguồn `a3abac3b-...` và `e94c8d58-...` đã có sẵn trong `SMARTCALL_SITES_JSON`!).
+5. **Lưu ý cực kỳ quan trọng về PostgreSQL & 2 cờ SSO trong [backend/.env](../backend/.env)**:
+   - **Quyền ghi PostgreSQL (`SMARTCALL_WAZO_PG_USER`)**: Hiện đang là `wazo_readonly`. Nếu `wazo_readonly` chưa được cấp quyền `CREATE/INSERT/UPDATE/DELETE` trên schema `smartcall`, khi khởi động backend hoặc tạo bảng mới `user_site_assignments` / `site_change_requests` sẽ báo lỗi quyền ghi (`503`). Nhờ DB admin cấp quyền đọc-ghi schema `smartcall` cho user này (hoặc trỏ sang user có quyền ghi trên `smartcall`).
+   - **2 cờ chuyển đổi SSO cũ (`SMARTCALL_WAZO_SSO_AUTO_LINK_OLD_ISSUER` và `SMARTCALL_WAZO_SSO_RESET_PASSWORD`)**: Trên `backend/.env` hiện đang là `true` (để chuyển mượt user cũ của tenant test). Với 2 tenant mới `v1`/`v3` sạch chưa có user cũ từ IdP cũ, bạn có thể để `false` (khuyến nghị an toàn hơn) hoặc giữ `true` nếu muốn tự reset khi sai mật khẩu thử nghiệm.
+   - **Quay về chế độ 1 site cũ**: chỉ cần xóa/comment 2 dòng `SMARTCALL_DEFAULT_SITE` và `SMARTCALL_SITES_JSON`, backend tự đọc lại nhóm biến `SMARTCALL_WAZO_*` đơn lẻ phía trên.
+
+### 3.2. Phía Frontend ([frontend/.env](../frontend/.env) & [frontend/.env.example](../frontend/.env.example))
+- Trong [frontend/.env](../frontend/.env):
+  ```dotenv
+  VITE_WAZO_HOST=localhost:9443
+  ```
+- Trong [frontend/.env.example](../frontend/.env.example) đã đổi mặc định tham khảo thành `VITE_DIRECTORY_EXTENSION_DIGITS=5`.
+- **Lưu ý:** Sau khi đăng nhập qua Single ID, Web **ưu tiên dùng `wazo_url` và `extension_digits` từ site vừa đăng nhập** (lưu ở `smartcall_wazo_host` và `smartcall_extension_digits` trong `localStorage`), nên `VITE_WAZO_HOST` ở `frontend/.env` chỉ đóng vai trò fallback lúc chưa từng chọn site nào. Nếu muốn chắc chắn fallback khi build là 5 số, bạn có thể thêm `VITE_DIRECTORY_EXTENSION_DIGITS=5` vào `frontend/.env` trước khi chạy `npm --prefix frontend run build`.
+
+---
+
+## 4. Kiểm tra toàn bộ API: Còn hoạt động không? Thay đổi gì?
+
+### 4.1. Bảng tổng hợp trạng thái toàn bộ API
+
+| Nhóm API | Endpoint | Trạng thái với code mới | Chi tiết thay đổi (nếu có) |
+| --- | --- | --- | --- |
+| **Hệ thống & Site** | `GET /api/health` | **Giữ nguyên** | Không đổi (`{"status": "ok"}`). |
+| **Hệ thống & Site** | `GET /api/sites` | **Mới (Public)** | Trả danh sách site (`key`, `label`, `wazo_url`, `extension_digits`) và `default_site`. |
+| **Ảnh đại diện** | `GET /api/avatar`, `GET /api/v1/avatar` | **Giữ nguyên** | Không đổi. |
+| **App Đăng ký / Kiểm tra** | `GET /api/register/check-email`, `POST /api/register/check-email` | **Hoạt động & Tương thích ngược 100%** | Tham số `site` là **tùy chọn** (bỏ qua vẫn chạy bình thường, backend tự dò email thuộc site nào). Response giữ nguyên cấu trúc cũ và **bổ sung thêm** `site`, `site_label`, `extension_digits`. |
+| **App Đăng ký / Login** | `POST /api/register`, `POST /api/v1/login`, `POST /api/v1/register` | **Hoạt động & Tương thích ngược 100%** | Tham số `site` là **tùy chọn** (bỏ trống sẽ tự nhận site đang giữ email, hoặc tạo ở `SMARTCALL_DEFAULT_SITE` nếu chưa có). Nếu truyền `site` khác site đang gắn → báo `409 SITE_CHANGE_REQUIRED`. Response có thêm `site`, `site_label`, `extension_digits`. |
+| **App & Web Danh bạ** | `GET /api/user`, `GET /api/department`, `GET /api/department/user`, `GET /api/favorite/user`, `GET /api/directory/contacts`, `GET /api/directory/members`, `GET /api/directory/departments`, `GET /api/v1/users`, `GET /api/v1/search`, `GET /api/v1/favorite/user` | **Hoạt động & Không đổi đầu vào** | Client **không cần truyền thêm `site` hay `tenant`**. Backend tự đọc `tenant_uuid` từ `X-Auth-Token` của người gọi để chỉ trả dữ liệu đúng site đó (`V1` chỉ thấy `V1`, `V3` chỉ thấy `V3`). |
+| **App & Web Nhóm gọi** | `GET / POST /api/call-groups`, `PUT / DELETE /api/call-groups/{group}` | **Hoạt động & Không đổi đầu vào** | Tự động lưu và lọc theo `site.tenant_uuid` suy ra từ `X-Auth-Token`. |
+| **Web SSO** | `GET /api/auth/login`, `GET /api/auth/callback`, `GET /api/auth/user_info`, `POST /api/auth/wazo-session`, `POST /api/auth/logout` | **Hoạt động (có mở rộng)** | `login` nhận `?site=...` (tùy chọn); `user_info` trả thêm `selected_site`, `assigned_site`, `site`; `wazo-session` nhận `site` tùy chọn, trả thêm `site` hoặc `409 SITE_CHANGE_REQUIRED` nếu lệch site. |
+| **Web Chuyển site** | `POST /api/auth/site-change-request` | **Mới (Web Session + CSRF)** | Tạo yêu cầu chuyển từ site hiện tại sang `to_site` kèm `reason`. |
+| **Admin** | `GET /api/admin/sites`, `GET /api/admin/site-changes`, `POST /api/admin/site-changes/{id}/approve`, `POST /api/admin/site-changes/{id}/reject` | **Mới (Admin Session)** | Quản lý và duyệt chuyển site. |
+| **Admin cũ** | `GET /api/admin/approvals`, `POST /api/admin/approvals/approve|reject`, `GET /api/admin/directory/contacts|departments` | **Hoạt động & Mở rộng** | Thêm `?site=` tùy chọn để lọc/chọn site; thẻ phê duyệt trả thêm `site_key`, `site_label`. |
+
+---
+
+### 4.2. Ví dụ JSON trực quan các API quan trọng
+
+#### 1) Lấy danh sách site: `GET /api/sites`
+- **Response `200 OK`:**
+  ```json
+  {
+    "items": [
+      {
+        "key": "v1",
+        "label": "V1",
+        "wazo_url": "https://107.126.11.126:9443",
+        "extension_digits": 5
+      },
+      {
+        "key": "v3",
+        "label": "V3",
+        "wazo_url": "https://107.126.11.126:9443",
+        "extension_digits": 5
+      }
+    ],
+    "default_site": "v1"
+  }
+  ```
+
+#### 2) Web gọi vào `V3` khi tài khoản đang thuộc `V1`: `POST /api/auth/wazo-session`
+- **Request:**
+  ```json
+  {
+    "client_id": "web_a1b2c3d4",
+    "site": "v3"
+  }
+  ```
+- **Response `409 Conflict`:**
+  ```json
+  {
+    "detail": {
+      "code": "SITE_CHANGE_REQUIRED",
+      "message": "Tài khoản hiện thuộc V1. Bạn cần được phê duyệt để chuyển sang V3.",
+      "current_site": {
+        "key": "v1",
+        "label": "V1",
+        "wazo_url": "https://107.126.11.126:9443",
+        "extension_digits": 5
+      },
+      "requested_site": {
+        "key": "v3",
+        "label": "V3",
+        "wazo_url": "https://107.126.11.126:9443",
+        "extension_digits": 5
+      },
+      "pending_request": null
+    }
+  }
+  ```
+
+#### 3) Người dùng bấm gửi yêu cầu chuyển site: `POST /api/auth/site-change-request`
+- **Headers:** Cookie `smartcall_session`, `X-CSRF-Token: <csrf_token>`
+- **Request:**
+  ```json
+  {
+    "to_site": "v3",
+    "reason": "Điều chuyển công tác sang khu vực V3"
+  }
+  ```
+- **Response `200 OK`:**
+  ```json
+  {
+    "created": true,
+    "request": {
+      "id": "8c5d9f3a-...",
+      "email": "nhanvien@samsung.com",
+      "from_site": "v1",
+      "from_site_label": "V1",
+      "to_site": "v3",
+      "to_site_label": "V3",
+      "reason": "Điều chuyển công tác sang khu vực V3",
+      "status": "pending"
+    }
+  }
+  ```
+
+#### 4) App kiểm tra email không truyền `site` (tự dò site cho đội App): `POST /api/register/check-email`
+- **Headers:** `X-SmartCall-Test-Key: <key>`
+- **Request (tối giản như cũ, không truyền `site`):**
+  ```json
+  {
+    "email": "nhanvien@samsung.com",
+    "client_id": "smartcall-android"
+  }
+  ```
+- **Response `200 OK` (nếu user đang ở V3):**
+  ```json
+  {
+    "exists": true,
+    "email": "nhanvien@samsung.com",
+    "authenticated": true,
+    "reason": "",
+    "token": "<wazo_user_token_cua_v3>",
+    "refresh_token": "<refresh_token>",
+    "host": "https://107.126.11.126:9443",
+    "tenant_uuid": "9162a1d7-53b2-46d4-b3d0-1ffe0a313e27",
+    "site": "v3",
+    "site_label": "V3",
+    "extension_digits": 5,
+    "user": {
+      "user_uuid": "...",
+      "username": "nhanvien",
+      "extension": "34567"
+    }
+  }
+  ```
+- Sau khi có `token`, App gọi tiếp `GET /api/user`, `GET /api/department`, `GET /api/favorite/user`, `GET /api/call-groups` với `X-Auth-Token: <token>` **y hệt trước đây**, backend tự động trả đúng danh bạ và nhóm gọi của **V3**.
+
+---
+
+## 5. Lưu ý khi bạn test thực tế ngay sau khi pull về
+
+1. **Tài khoản test đã từng tạo ở `lancompany` hoặc `sdvsmartca`**: Do `auth_email` / `auth_user` là duy nhất toàn cụm Wazo, nếu bạn dùng lại đúng email test cũ đã tồn tại ở `lancompany` để thử vào `v1`/`v3`, Wazo sẽ báo trùng (`WAZO_EMAIL_OTHER_TENANT`). Hãy xóa user test đó khỏi tenant cũ trên Wazo trước, hoặc dùng email test chưa từng tạo trên `lancompany`/`sdvsmartca`.
+2. **Kiểm tra gọi chéo Wazo**: Sau khi có 1 máy ở `v1` (số `1xxxx`) và 1 máy ở `v3` (số `3xxxx`), thử bấm bàn phím gọi tay từ `1xxxx` → `3xxxx` để xác nhận tổng đài Wazo chặn gọi chéo giữa 2 context nội bộ.
+3. **Kiểm tra xóa user trên Wazo khi duyệt chuyển site**: Thử duyệt `V1 → V3`, kiểm tra trên Wazo DB/Admin xem máy lẻ cũ ở `V1` đã được giải phóng chưa, rồi thử xin chuyển ngược `V3 → V1`.

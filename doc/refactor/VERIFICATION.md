@@ -1,5 +1,24 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng đợt triển khai Đa khu vực (V1 / V3) — 03/12/2026
+
+Các lệnh dưới đây được chạy sau lượt sửa mã nguồn cuối cùng (môi trường Windows, dữ liệu SDK/Wazo/IdP/PostgreSQL được kiểm soát tại ranh giới test):
+
+| Lệnh kiểm tra | Kết quả quan sát được |
+| --- | --- |
+| `npm --prefix frontend run check` | Đạt (exit 0) — gồm toàn bộ 4 bước bên dưới |
+| ↳ `eslint src` | Đạt (exit 0), 0 lỗi / 0 cảnh báo |
+| ↳ `node scripts/check-architecture.mjs` | Đạt (exit 0): `53 module Web`; không import thiếu, cycle, HTTP trong SFC, field `callState` lạ hay dấu vết pin/read cũ |
+| ↳ `vitest run` | Đạt (exit 0): `29` file test, `255/255` test đạt (bao gồm `single-id.test.js` 18/18, `single-id-callback.test.js` 13/13, `admin-approval.test.js` 7/7) |
+| ↳ `vite build` | Đạt (exit 0): `363 modules transformed` → đầu ra `frontend/dist` |
+| `npm --prefix frontend run format:check` | Đạt (exit 0): `All matched files use Prettier code style!` |
+| `node frontend/tests/group-ui-preview/build.mjs` | Đạt (exit 0): `58 modules transformed` → `.refactor-tmp/group-ui/generated` |
+| `backend/.venv/Scripts/python.exe -X utf8 -m unittest discover -s backend/tests -p "test_*.py" -v` | Đạt (exit 0): `Ran 157 tests in 8.135s - OK` |
+| `backend/.venv/Scripts/python.exe -m pip check` | Đạt (exit 0): `No broken requirements found.` |
+| `git diff --check` | Đạt (exit 0), không lỗi khoảng trắng/CRLF |
+
+Phạm vi đã chứng minh gồm: cấu hình `SiteConfig`/`SMARTCALL_SITES_JSON` cho `v1` (`10000–30000`) và `v3` (`30001–60000`), bảng `user_site_assignments`/`site_change_requests` và `purge_tenant_user_data()`, cô lập `Directory` & `call_groups` theo tenant của token, `find_email_across_sites` đa host, `deprovision_user_in_site` & `execute_site_change` (`migration_partial` + thử lại), API `/api/sites`, `/api/auth/site-change-request`, `/api/admin/site-changes*`, mở rộng `site` tùy chọn cho App `/api/register*`, luồng chọn site → TLS → SSO → `SITE_CHANGE_REQUIRED`, `smartcall_wazo_host` khi F5 reload, kiểm tra 4/5 chữ số động và 3 tab Admin. Chưa thử trực tiếp trên IdP, Wazo hoặc PostgreSQL thật (đặc biệt hành vi `DELETE /api/confd/1.1/users/{uuid}` và chặn gọi chéo `1xxxx` ↔ `3xxxx` ở tầng dialplan Wazo).
+
 ## Kiểm chứng đợt dọn mã và sửa lỗi — 02/12/2026
 
 Các lệnh dưới đây được chạy sau lượt sửa mã nguồn cuối cùng (môi trường Windows, dữ liệu SDK/Wazo/IdP/PostgreSQL được kiểm soát tại ranh giới test):
