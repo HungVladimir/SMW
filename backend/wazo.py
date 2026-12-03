@@ -1623,6 +1623,145 @@ class WazoClient:
             "extension_ids": extension_ids,
         }
 
+    # Cấp tài khoản do quản trị viên chỉ định, không tạo phiên người dùng hoặc dùng khóa thử nghiệm App.
+    async def create_admin_user(self, payload, site, reviewer):
+        if not self.settings.wazo_provisioning_enabled:
+            fail("WAZO_DISABLED", "Cấp tài khoản tổng đài đang tắt.", 409)
+        email = self._normalize_allowed_email(payload.email)
+        firstname = " ".join(payload.firstname.split())
+        lastname = " ".join(payload.lastname.split())
+        if not firstname or not lastname:
+            fail("REGISTER_NAME_INVALID", "Cần nhập đầy đủ họ và tên.", 422)
+        username = self.username_from_email(email)
+        marker = "smartcall:register:admin:" + hashlib.sha256(email.encode()).hexdigest()
+        lock = self.store.redis.lock(
+            self.store.key("provision", site.tenant_uuid), timeout=180, blocking_timeout=0,
+        )
+        if not await lock.acquire(blocking=False):
+            fail("WAZO_PROVISION_BUSY", "Đang cập nhật tài khoản trong site. Vui lòng thử lại.", 409)
+        try:
+            async with self.admin_token_scope("smartcall-admin-create", site=site) as token:
+                assignment = await self.store.get_site_assignment_by_email(email)
+                if assignment and assignment["site_key"] != site.key:
+                    fail("SITE_CHANGE_REQUIRED", "Tài khoản đã thuộc site khác. Cần chuyển site.", 409)
+                existing = await self.find_email(email, token, site=site, allow_other_tenant=True)
+                if not existing and len(self.settings.get_sites()) > 1:
+                    matched_site, existing, other_tenant = await self.find_email_across_sites(
+                        email, token, token_site=site,
+                    )
+                    if other_tenant or (matched_site and matched_site.key != site.key):
+                        fail("WAZO_EMAIL_OTHER_TENANT", "Email đã thuộc site khác.", 409)
+                # Cho phép hoàn tất metadata khi lần trước đã cấp đúng user từ form Admin.
+                if existing and existing.get("userfield") != marker:
+                    fail("ADMIN_USER_EXISTS", "Email đã có tài khoản tại site này.", 409)
+                if not existing and await self.find_username(username, token, site=site):
+                    fail("WAZO_USERNAME_EXISTS", "Tên đăng nhập đã tồn tại.", 409)
+                profile = {
+                    "email": email,
+                    "firstname": firstname,
+                    "lastname": lastname,
+                    "department": " ".join(payload.department.split()),
+                }
+                if existing:
+                    user, _ = await self._read_user_detail(existing, token, site=site)
+                    if any(str(user.get(key) or "").strip() != profile[key]
+                           for key in ("firstname", "lastname")):
+                        fail("ADMIN_USER_EXISTS", "Email đã có tài khoản tại site này.", 409)
+                    extension = self._extract_extension(user)
+                    profile["department"] = str(user.get("description") or "").strip()
+                else:
+                    # Dấu tài khoản do SmartCall cấp cho phép Single ID liên kết ở lần đăng nhập đầu.
+                    user, extension = await self._create_user_with_extension(
+                        profile, username, marker, token, lock, site=site,
+                    )
+                if not user.get("uuid"):
+                    fail("WAZO_RESPONSE_INVALID", "Tổng đài chưa trả UUID sau cấp phát.", 502)
+                if payload.employee_id.strip():
+                    await self.store.remember_employee_id(site.tenant_uuid, user["uuid"], payload.employee_id.strip())
+                await self.store.set_registration_approved(site.tenant_uuid, email, reviewer, approved=True)
+                return {**profile, "uuid": user["uuid"], "extension": extension, "site": site.key}
+        finally:
+            await self._release_lock_best_effort(lock)
+
+    # Xóa đúng UUID trong site và giữ email để thử lại việc dọn DB nếu bước trung gian thất bại.
+    async def delete_admin_user(self, site, user_uuid):
+        tenant = site.tenant_uuid
+        lock = self.store.redis.lock(self.store.key("provision", tenant), timeout=180, blocking_timeout=0)
+        if not await lock.acquire(blocking=False):
+            fail("WAZO_PROVISION_BUSY", "Đang cập nhật tài khoản trong site. Vui lòng thử lại.", 409)
+        transfer_lock = None
+        try:
+            async with self.admin_token_scope("smartcall-admin-delete", expiration=120, site=site) as token:
+                cleanup_id = tenant + ":" + user_uuid
+                cleanup = await self.store.get("admin_user_cleanup", cleanup_id)
+                path = f"/api/confd/1.1/users/{user_uuid}"
+                auth_path = f"/api/auth/0.1/users/{user_uuid}"
+                if not cleanup:
+                    user = await self.request("GET", path, token=token, allow_not_found=True, site=site)
+                    # Kiểm tra site từ dữ liệu do tổng đài trả về trước khi thực hiện thao tác xóa.
+                    if (not user or str(user.get("tenant_uuid") or "") != tenant
+                            or str(user.get("uuid") or "") != user_uuid):
+                        fail("ADMIN_USER_NOT_FOUND", "Không tìm thấy người dùng trong site này.", 404)
+                    auth = await self.request("GET", auth_path, token=token, allow_not_found=True, site=site)
+                    if auth is not None and str(auth.get("tenant_uuid") or "") != tenant:
+                        fail("ADMIN_USER_NOT_FOUND", "Tài khoản xác thực không thuộc site này.", 404)
+                    mapping = await self.store.user_mapping(tenant, user_uuid)
+                    identity = mapping["identity"] if mapping else ""
+                    assignment = await self.store.get_site_assignment(identity) if identity else None
+                    email = str(user.get("email") or "").strip().casefold()
+                    if not email and assignment and assignment.get("user_uuid") == user_uuid:
+                        email = str(assignment.get("email") or "").strip().casefold()
+                    if not identity and email:
+                        assignment = await self.store.get_site_assignment_by_email(email)
+                        if (assignment and assignment.get("tenant_uuid") == tenant
+                                and assignment.get("user_uuid") == user_uuid):
+                            identity = str(assignment.get("identity") or "")
+                    line_ids, sip_uuids, extension_ids = _collect_confd_resource_ids(user)
+                    cleanup = {
+                        "email": email,
+                        "identity": identity,
+                        "resources": [
+                            f"/api/confd/1.1/{collection}/{quote(identifier, safe='')}"
+                            for collection, identifiers in (
+                                ("lines", line_ids), ("endpoints/sip", sip_uuids), ("extensions", extension_ids),
+                            )
+                            for identifier in identifiers
+                        ],
+                    }
+                if cleanup["identity"]:
+                    # Dùng chung khóa danh tính với luồng chuyển site để hai thao tác không xóa cùng lúc.
+                    candidate_lock = self.store.redis.lock(
+                        self.store.key("site_change", cleanup["identity"]), timeout=180, blocking_timeout=0,
+                    )
+                    if not await candidate_lock.acquire(blocking=False):
+                        fail("SITE_CHANGE_BUSY", "Đang xử lý yêu cầu chuyển site.", 409)
+                    transfer_lock = candidate_lock
+                    transfer = await self.store.get_open_site_change_request(cleanup["identity"])
+                    if transfer and transfer.get("status") == "migration_partial":
+                        fail("SITE_CHANGE_BUSY", "Cần hoàn tất yêu cầu chuyển site trước khi xóa.", 409)
+                await self.store.put("admin_user_cleanup", cleanup_id, cleanup, 7 * 86400)
+                await self.deprovision_user_in_site(site, user_uuid, token)
+                # Chỉ dọn liên kết và phê duyệt khi cả user điện thoại lẫn tài khoản Auth đã biến mất.
+                for resource in (path, auth_path):
+                    remaining = await self.request("GET", resource, token=token, allow_not_found=True, site=site)
+                    if remaining is not None:
+                        fail("ADMIN_USER_DELETE_INCOMPLETE", "Tổng đài chưa xác nhận xóa tài khoản.", 502)
+                # Dọn lại tài nguyên còn sót bằng danh sách chụp trước khi xóa, kể cả khi thử lại.
+                for resource in cleanup.get("resources", []):
+                    await self.request("DELETE", resource, token=token, allow_not_found=True, site=site)
+                await self.store.purge_tenant_user_data(
+                    tenant, identity=cleanup["identity"], user_uuid=user_uuid, email=cleanup["email"],
+                    remove_site_assignment=True,
+                )
+                await self.store.delete("admin_user_cleanup", cleanup_id)
+                return {"deleted": True, "uuid": user_uuid, "site": site.key}
+        finally:
+            try:
+                if transfer_lock is not None:
+                    await self._release_lock_best_effort(transfer_lock)
+            finally:
+                await self._release_lock_best_effort(lock)
+
     # Tạo tài khoản mới ở site đích cho luồng chuyển site (hoặc nhận lại tài khoản nếu đã được tạo ở lượt chạy dở trước đó).
     async def _provision_destination_user_for_migration(
         self,

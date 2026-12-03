@@ -1,5 +1,15 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng hộp thoại thêm người dùng và toast nhóm gọi
+
+- Bản HTML mô phỏng chạy trên Edge. Kiểm tra site mặc định, focus vào email, đóng bằng Escape và trả focus, bố cục một cột ở 360 px, thêm và xóa user ở danh bạ, tạo, sửa, xóa và gọi nhóm. Toast lưu và xóa xuất hiện sau thao tác thành công, tự ẩn và không làm dịch danh sách.
+- ESLint, kiểm tra kiến trúc và 559 key bản dịch đạt. Vitest đạt 256 ca khi dùng `--configLoader native`. Build frontend và hai bản HTML mô phỏng thành công. Vite còn cảnh báo kích thước chunk của bản production.
+
+## Kiểm chứng quản lý tài khoản Admin
+
+- Kiểm tra ASGI bằng dữ liệu mô phỏng cho hai route thêm và xóa, gồm từ chối khi thiếu phiên hoặc CSRF và giữ thông tin để thử lại khi tổng đài đã xóa nhưng PostgreSQL tạm lỗi.
+- Frontend chạy lint, kiểm tra kiến trúc, kiểm tra 558 key bản dịch, 256 test và build. Bộ test backend hiện có đạt 159 ca. Chưa chạy thao tác xóa trên tổng đài và PostgreSQL của công ty.
+
 ## Kiểm chứng giao diện Việt, Anh và Hàn
 
 - `npm run check:i18n` kiểm tra 543 key đồng bộ, tham số nội suy, cú pháp bản dịch, chuỗi trực tiếp trong template và việc đổi ngôn ngữ của thông báo đã tạo.

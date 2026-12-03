@@ -68,6 +68,17 @@ class AdminLoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+class AdminCreateUserRequest(BaseModel):
+    """Thông tin Admin cần để tạo một tài khoản tại site được chọn."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
+    site: str = Field(min_length=1, max_length=64)
+    email: str = Field(min_length=3, max_length=254)
+    firstname: str = Field(min_length=1, max_length=128)
+    lastname: str = Field(min_length=1, max_length=128)
+    department: str = Field(default="", max_length=256)
+    employee_id: str = Field(default="", max_length=128)
+
+
 class AdminApprovalEmailRequest(BaseModel):
     """Email nhân viên (kèm site/tenant tùy chọn) cho thao tác phê duyệt hoặc từ chối tài khoản SSO."""
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
@@ -843,6 +854,28 @@ async def admin_reject_site_change(
     if not updated:
         fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site đã được xử lý trước đó.", 409)
     return {"item": _enrich_site_change_item(settings, updated)}
+
+
+# Tạo tài khoản đã được Admin cấp quyền ở đúng site và buộc danh bạ nạp lại.
+@admin_router.post("/users", status_code=201)
+async def admin_create_user(body: AdminCreateUserRequest, request: Request):
+    session = await require_admin_session(request, csrf=True)
+    site = _resolve_requested_site(request.app.state.settings, body.site, allow_empty_default=False)
+    item = await request.app.state.wazo.create_admin_user(body, site, session["username"])
+    request.app.state.directory.invalidate_tenant(site.tenant_uuid)
+    return {"item": item}
+
+
+# Xóa tài khoản theo UUID thật và site, chỉ cho phép phiên Admin có CSRF hợp lệ.
+@admin_router.delete("/sites/{site}/users/{user_uuid}")
+async def admin_delete_user(site: str, user_uuid: UUID, request: Request):
+    await require_admin_session(request, csrf=True)
+    target_site = _resolve_requested_site(request.app.state.settings, site, allow_empty_default=False)
+    try:
+        return await request.app.state.wazo.delete_admin_user(target_site, str(user_uuid))
+    finally:
+        # Tổng đài có thể đã xóa user dù bước dọn DB lỗi, nên không giữ danh bạ cũ.
+        request.app.state.directory.invalidate_tenant(target_site.tenant_uuid)
 
 
 # Tra cứu danh bạ cho quản trị viên theo site (chỉ đọc, không cần Wazo user token).

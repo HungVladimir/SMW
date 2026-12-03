@@ -155,7 +155,11 @@
               @call="emit('call', $event)"
               @remember="remember"
               @favorite="emit('favorite', $event)"
-            />
+            >
+              <template v-if="adminMode" #admin-actions>
+                <slot name="admin-actions" :contact="contact" />
+              </template>
+            </ContactCard>
           </div>
           <div v-if="results.error.value" class="panel-state-message" role="alert">
             {{ results.error.value }}
@@ -420,6 +424,8 @@ function refresh() {
   else if (showRecent.value) syncPresence()
   else void results.refresh(true)
 }
+
+defineExpose({ refresh })
 
 /** Dọn từ khóa điều hướng khi người dùng xóa ô. */
 function clearUrlSearch() {

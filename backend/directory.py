@@ -332,6 +332,14 @@ class Directory:
                         return
             cache.popitem(last=False)
 
+    # Bỏ snapshot và giới hạn làm mới của tenant sau thao tác ghi Admin.
+    def invalidate_tenant(self, tenant_uuid):
+        for cache in (self.samples, self.tenant_samples, self.presence,
+                      self.user_refresh_after, self.refresh_after):
+            for scope in list(cache):
+                if isinstance(scope, tuple) and len(scope) >= 2 and scope[1] == tenant_uuid:
+                    cache.pop(scope, None)
+
     # Chuẩn hóa cấu hình site từ đối tượng SiteConfig, khóa site hoặc mặc định từ Settings.
     def _resolve_site(self, site=None):
         if site is None:

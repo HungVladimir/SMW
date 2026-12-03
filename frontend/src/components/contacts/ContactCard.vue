@@ -93,6 +93,8 @@
       </span>
     </div>
 
+    <slot name="admin-actions" />
+
     <!-- Gọi trực tiếp từ thẻ liên hệ (ẩn ở chế độ chỉ đọc quản trị). -->
     <div v-if="!groupSelectionMode && !isReadonly" class="contact-actions">
       <button

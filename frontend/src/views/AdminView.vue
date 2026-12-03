@@ -164,7 +164,7 @@
           </button>
         </div>
 
-        <!-- Tab 1: Tra cứu danh bạ chỉ đọc theo từng site -->
+        <!-- Tab 1: Tra cứu và quản lý người dùng theo site -->
         <section
           v-show="activeMainTab === 'search'"
           class="admin-section admin-directory-section"
@@ -200,18 +200,171 @@
                   </span>
                 </button>
               </div>
+              <button
+                ref="addUserButton"
+                type="button"
+                class="admin-user-primary"
+                :disabled="userSaving"
+                aria-haspopup="dialog"
+                @click="openUserForm"
+              >
+                <UiIcon name="user-plus" />
+                {{ t('admin.users.add') }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="userError && !userDraft" class="admin-alert is-error" role="alert">
+            {{ translateError(userError, 'admin.users.failed') }}
+          </div>
+          <div v-if="userNotice" class="admin-alert is-success" role="status">
+            {{ t(userNotice) }}
+          </div>
+          <dialog
+            ref="userDialog"
+            class="admin-user-dialog"
+            aria-labelledby="admin-user-dialog-title"
+            @cancel.prevent="dismissUserForm"
+          >
+            <form
+              v-if="userDraft"
+              class="admin-user-form"
+              :aria-busy="userSaving"
+              @submit.prevent="submitAdminUser"
+            >
+              <header class="admin-user-dialog-header">
+                <span class="admin-user-emblem"><UiIcon name="user-plus" /></span>
+                <h3 id="admin-user-dialog-title">{{ t('admin.users.add') }}</h3>
+                <button
+                  type="button"
+                  class="admin-user-close"
+                  :aria-label="t('common.close')"
+                  :disabled="userSaving"
+                  @click="dismissUserForm"
+                >
+                  <UiIcon name="close" />
+                </button>
+              </header>
+
+              <div class="admin-user-fields">
+                <fieldset :disabled="userSaving">
+                  <label>
+                    <span>{{ t('admin.site') }}</span>
+                    <select v-model="userDraft.site" required>
+                      <option v-for="site in adminSites" :key="site.key" :value="site.key">
+                        {{ site.label || site.key }}
+                      </option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>{{ t('common.email') }}</span>
+                    <input
+                      v-model.trim="userDraft.email"
+                      autofocus
+                      required
+                      type="email"
+                      maxlength="254"
+                      autocomplete="off"
+                      spellcheck="false"
+                    />
+                  </label>
+                  <label>
+                    <span>{{ t('admin.users.lastName') }}</span>
+                    <input v-model.trim="userDraft.lastname" required maxlength="128" />
+                  </label>
+                  <label>
+                    <span>{{ t('admin.users.firstName') }}</span>
+                    <input v-model.trim="userDraft.firstname" required maxlength="128" />
+                  </label>
+                  <label>
+                    <span>
+                      {{ t('admin.users.department') }}
+                      <small>{{ t('admin.users.optional') }}</small>
+                    </span>
+                    <input v-model.trim="userDraft.department" maxlength="256" />
+                  </label>
+                  <label>
+                    <span>
+                      {{ t('admin.users.employeeId') }}
+                      <small>{{ t('admin.users.optional') }}</small>
+                    </span>
+                    <input v-model.trim="userDraft.employee_id" maxlength="128" />
+                  </label>
+                </fieldset>
+
+                <div v-if="userError" class="admin-alert is-error" role="alert">
+                  <UiIcon name="warning-outline" class="admin-alert-icon" />
+                  {{ translateError(userError, 'admin.users.failed') }}
+                </div>
+              </div>
+
+              <footer class="admin-user-actions admin-user-dialog-footer">
+                <button
+                  type="button"
+                  class="admin-btn-cancel"
+                  :disabled="userSaving"
+                  @click="dismissUserForm"
+                >
+                  {{ t('common.cancel') }}
+                </button>
+                <button type="submit" class="admin-user-primary" :disabled="userSaving">
+                  <UiIcon v-if="!userSaving" name="check" />
+                  {{ t(userSaving ? 'admin.users.working' : 'admin.users.add') }}
+                </button>
+              </footer>
+            </form>
+          </dialog>
+          <div
+            v-if="userToDelete"
+            class="admin-user-confirm"
+            role="group"
+            :aria-label="t('admin.users.remove')"
+          >
+            <p>{{ t('admin.users.confirmDelete', userToDelete) }}</p>
+            <div class="admin-user-actions">
+              <button
+                type="button"
+                class="admin-btn-cancel"
+                :disabled="userSaving"
+                @click="cancelUserAction"
+              >
+                {{ t('common.cancel') }}
+              </button>
+              <button
+                type="button"
+                class="admin-btn-reject-confirm"
+                :disabled="userSaving"
+                @click="submitAdminUserDelete"
+              >
+                {{ t(userSaving ? 'admin.users.working' : 'admin.users.remove') }}
+              </button>
             </div>
           </div>
 
           <div class="admin-directory-wrap">
             <DirectoryPanel
+              ref="adminDirectory"
               :active="directoryPanelActive"
               :admin-mode="true"
               :extension-digits="selectedDirectoryExtensionDigits"
               :load-contacts="loadAdminContacts"
               :peek-contacts="peekAdminContacts"
               :load-departments="loadAdminDepartments"
-            />
+            >
+              <template #admin-actions="{ contact }">
+                <button
+                  v-if="contact.uuid && selectedDirectorySite"
+                  type="button"
+                  class="admin-btn-reject admin-user-delete"
+                  :aria-label="t('admin.users.removeName', { name: contact.name })"
+                  :title="t('admin.users.remove')"
+                  :disabled="userSaving"
+                  @click.stop="askToDeleteUser(contact)"
+                >
+                  <UiIcon name="trash" />
+                </button>
+              </template>
+            </DirectoryPanel>
           </div>
         </section>
 
@@ -707,6 +860,8 @@ import { languageTag, t, translateError } from '@/i18n/index.js'
 import {
   approveAdminRegistration,
   approveAdminSiteChange,
+  createAdminUser,
+  deleteAdminUser,
   fetchAdminApprovals,
   fetchAdminDirectoryContacts,
   fetchAdminDirectoryDepartments,
@@ -747,6 +902,106 @@ const activeMainTab = ref('search')
 const adminSites = ref([])
 const selectedDirectorySite = ref('')
 const directorySiteRefreshing = ref(false)
+const adminDirectory = ref(null)
+const addUserButton = ref(null)
+const userDialog = ref(null)
+const userDraft = ref(null)
+const userToDelete = ref(null)
+const userSaving = ref(false)
+const userError = ref(null)
+const userNotice = ref('')
+
+/** Dựng form theo site đang tra cứu rồi mở dialog để trình duyệt đặt focus vào email. */
+async function openUserForm() {
+  if (userSaving.value || userDraft.value) return
+  cancelUserAction()
+  userDraft.value = {
+    site: selectedDirectorySite.value,
+    email: '',
+    firstname: '',
+    lastname: '',
+    department: '',
+    employee_id: '',
+  }
+  const draft = userDraft.value
+  await nextTick()
+  // Phiên có thể đã bị xóa trong lúc chờ Vue dựng form.
+  if (userDraft.value === draft) userDialog.value?.showModal()
+}
+
+/** Đóng form bằng nút Hủy, nút Đóng hoặc Escape khi chưa có yêu cầu tạo đang xử lý. */
+function dismissUserForm() {
+  // Giữ form trên màn hình cho đến khi backend xác nhận hoặc trả lỗi.
+  if (userSaving.value) return
+  cancelUserAction()
+}
+
+/** Chụp lại đúng site và UUID để đổi bộ lọc sau đó vẫn không đổi đối tượng xác nhận. */
+function askToDeleteUser(contact) {
+  cancelUserAction()
+  const site = selectedDirectorySite.value
+  userToDelete.value = {
+    uuid: contact.uuid,
+    site,
+    siteLabel: adminSites.value.find((item) => item.key === site)?.label || site,
+    name: contact.name || contact.number,
+    email: contact.email || '—',
+  }
+}
+
+/** Trả focus về nút mở form khi danh bạ vẫn hoạt động và nút đã được bật lại. */
+function restoreUserFormFocus() {
+  if (active && !userDraft.value && !userSaving.value && activeMainTab.value === 'search') {
+    addUserButton.value?.focus()
+  }
+}
+
+/** Đóng form hoặc xác nhận và xóa thông báo của thao tác trước. */
+function cancelUserAction() {
+  if (userDialog.value?.open) {
+    userDialog.value.close()
+    void nextTick(restoreUserFormFocus)
+  }
+  userDraft.value = null
+  userToDelete.value = null
+  userError.value = null
+  userNotice.value = ''
+}
+
+/** Gửi form Admin, giữ dữ liệu đã nhập nếu thao tác cấp tài khoản thất bại. */
+async function submitAdminUser() {
+  if (!userDraft.value || userSaving.value) return
+  const { site } = userDraft.value
+  await runAdminUserAction(createAdminUser(userDraft.value), site, 'admin.users.created')
+}
+
+/** Gửi lệnh xóa đối tượng đã xác nhận, giữ thông tin để có thể thử lại nếu cần. */
+async function submitAdminUserDelete() {
+  if (!userToDelete.value || userSaving.value) return
+  const { site, uuid } = userToDelete.value
+  await runAdminUserAction(deleteAdminUser(site, uuid), site, 'admin.users.deleted')
+}
+
+/** Chỉ cập nhật giao diện khi phản hồi vẫn thuộc phiên Admin đã gửi thao tác. */
+async function runAdminUserAction(request, site, successKey) {
+  const sessionEpoch = adminSessionEpoch
+  userSaving.value = true
+  userError.value = null
+  try {
+    await request
+    if (!active || sessionEpoch !== adminSessionEpoch) return
+    cancelUserAction()
+    userNotice.value = successKey
+    if (site === selectedDirectorySite.value) adminDirectory.value?.refresh()
+    void refreshApprovals(true)
+    void refreshSiteChanges(true)
+  } catch (error) {
+    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!handleAdminUnauthorized(error)) userError.value = error
+  } finally {
+    if (sessionEpoch === adminSessionEpoch) userSaving.value = false
+  }
+}
 
 const approvalSubTab = ref('pending')
 const selectedApprovalSite = ref('')
@@ -956,6 +1211,8 @@ function formatSiteChangeFailure(detail) {
 /** Xóa toàn bộ dữ liệu nhạy cảm và trạng thái tạm thời của bảng điều khiển quản trị. */
 function resetAdminConsoleState() {
   adminSessionEpoch += 1
+  cancelUserAction()
+  userSaving.value = false
   approvalRequestToken += 1
   siteChangeRequestToken += 1
   directorySwitchToken += 1
@@ -1473,6 +1730,204 @@ onUnmounted(cleanupAdminView)
 </script>
 
 <style scoped>
+.admin-user-confirm {
+  display: grid;
+  gap: 12px;
+  margin: 0 0 16px;
+  padding: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.admin-user-confirm p {
+  margin: 0;
+}
+
+.admin-user-dialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 32px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #dbe5f1;
+  border-radius: 18px;
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 24px 66px #0f172a3d;
+}
+
+.admin-user-dialog::backdrop {
+  background: #0f172a75;
+}
+
+.admin-user-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 19px 22px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.admin-user-dialog-header h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.16rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.admin-user-emblem,
+.admin-user-close {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+}
+
+.admin-user-emblem {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 20px;
+}
+
+.admin-user-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: transparent;
+  color: #475569;
+  font-size: 19px;
+  cursor: pointer;
+}
+
+.admin-user-close:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.admin-user-fields {
+  display: grid;
+  gap: 16px;
+  padding: 20px 22px;
+}
+
+.admin-user-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 14px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.admin-user-form label {
+  display: grid;
+  align-content: end;
+  gap: 6px;
+  min-width: 0;
+  color: #334155;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.admin-user-form label small {
+  color: #64748b;
+  font-size: 0.76rem;
+  font-weight: 400;
+}
+
+.admin-user-form input,
+.admin-user-form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  font-weight: 400;
+}
+
+.admin-user-form :is(input, select):focus {
+  border-color: #2563eb;
+  outline: 2px solid #bfdbfe;
+  outline-offset: 1px;
+}
+
+.admin-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.admin-user-dialog-footer {
+  padding: 14px 22px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.admin-user-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: #1d4ed8;
+  color: #fff;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.admin-user-primary .ui-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.admin-user-primary:hover:not(:disabled) {
+  background: #1e40af;
+}
+
+.admin-user-primary:disabled,
+.admin-user-close:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+  .admin-user-dialog-header,
+  .admin-user-fields,
+  .admin-user-dialog-footer {
+    padding-inline: 16px;
+  }
+
+  .admin-user-form fieldset {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .admin-user-form :is(input, select) {
+    font-size: 1rem;
+  }
+}
+
+.admin-user-delete {
+  flex: 0 0 auto;
+}
+
 .admin-view {
   min-height: 100vh;
   background: #f1f5f9;

@@ -745,6 +745,7 @@ class Store:
         identity="",
         user_uuid="",
         email="",
+        remove_site_assignment=False,
     ) -> dict[str, int]:
         clean_tenant = clean_pg_text(tenant_uuid).strip()
         if not clean_tenant:
@@ -798,4 +799,48 @@ class Store:
                     clean_email,
                 )
                 deleted["sso_registration_requests"] += affected_rows(res_req)
+            if remove_site_assignment:
+                if clean_identity:
+                    res_req = await conn.execute(
+                        f"""DELETE FROM {schema}.sso_registration_requests
+                        WHERE tenant = $1 AND identity = $2""",
+                        clean_tenant, clean_identity,
+                    )
+                    deleted["sso_registration_requests"] += affected_rows(res_req)
+                # Gỡ liên kết site nguồn và đóng yêu cầu đang chờ, giữ lịch sử đã xử lý.
+                await conn.execute(
+                    f"""UPDATE {schema}.site_change_requests AS r
+                    SET status = 'rejected', error_detail = '', updated_at = CURRENT_TIMESTAMP::text
+                    WHERE r.status = 'pending' AND r.identity IN (
+                        SELECT a.identity FROM {schema}.user_site_assignments AS a
+                        WHERE a.tenant_uuid = $1 AND a.user_uuid = $2
+                    )""",
+                    clean_tenant, clean_user_uuid,
+                )
+                await conn.execute(
+                    f"""DELETE FROM {schema}.user_site_assignments
+                    WHERE tenant_uuid = $1 AND user_uuid = $2""",
+                    clean_tenant, clean_user_uuid,
+                )
+                # Gỡ UUID khỏi nhóm của người khác và xóa nhóm còn dưới hai thành viên.
+                await conn.execute(
+                    f"""WITH remaining AS (
+                        SELECT g.id,
+                               jsonb_agg(m.value ORDER BY m.ordinality)
+                                   FILTER (WHERE m.value <> $2) AS members
+                        FROM {schema}.saved_call_groups AS g
+                        CROSS JOIN LATERAL jsonb_array_elements_text(g.members::jsonb)
+                            WITH ORDINALITY AS m(value, ordinality)
+                        WHERE g.tenant = $1
+                        GROUP BY g.id
+                        HAVING bool_or(m.value = $2)
+                    ), removed AS (
+                        DELETE FROM {schema}.saved_call_groups AS g USING remaining AS r
+                        WHERE g.id = r.id AND COALESCE(jsonb_array_length(r.members), 0) < 2
+                    )
+                    UPDATE {schema}.saved_call_groups AS g SET members = r.members::text
+                    FROM remaining AS r
+                    WHERE g.id = r.id AND jsonb_array_length(r.members) >= 2""",
+                    clean_tenant, clean_user_uuid,
+                )
         return deleted

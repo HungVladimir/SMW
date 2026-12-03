@@ -1,5 +1,13 @@
 # Nhật ký refactor SmartCall Web
 
+## Hộp thoại thêm người dùng và phản hồi nhóm gọi
+
+Admin mở hộp thoại thêm người dùng với site đang tra cứu và đặt con trỏ vào email. Khi tạo thất bại, form giữ dữ liệu và hiện lỗi tại chỗ. Màn Gọi nhóm dùng toast chung cho kết quả lưu và xóa đã được backend xác nhận. Toast tự ẩn sau 4 giây mà không làm thay đổi bố cục danh sách.
+
+## Quản lý tài khoản trong Admin
+
+Tab Tìm kiếm cho phép tạo tài khoản theo site và xác nhận xóa ngay trên kết quả. Hai API Admin dùng phiên riêng và CSRF. Khi xóa, backend kiểm tra user và Identity đã biến mất, dọn liên kết và dữ liệu nghiệp vụ theo tenant rồi làm mới danh bạ. Lần đăng nhập Web tiếp theo cần duyệt lại nếu chế độ phê duyệt được bật. Các API App hiện tại tiếp tục dùng luồng cũ.
+
 ## Ngôn ngữ giao diện
 
 03/12/2026. Thêm bộ từ điển Vue I18n dùng chung cho tiếng Việt, Anh và Hàn, lưu lựa chọn theo trình duyệt. Web dịch lỗi theo mã FastAPI và định dạng ngày giờ theo ngôn ngữ đã chọn. Hai bước bắt đầu và hoàn tất Single ID đưa lỗi điều hướng HTML về màn Vue, còn client API vẫn nhận JSON theo hợp đồng hiện tại. `npm run check:i18n` kiểm tra nội dung ba từ điển, cú pháp và chuỗi viết trực tiếp trong template. [Cách cập nhật bản dịch](../HUONG_DAN_FRONTEND_CHO_NGUOI_MOI.md#thêm-hoặc-sửa-chữ-hiển-thị)

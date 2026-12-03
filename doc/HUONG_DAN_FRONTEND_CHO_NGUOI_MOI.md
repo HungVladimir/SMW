@@ -220,6 +220,10 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 
 Trong `AdminView.vue`, nút làm mới danh bạ nằm trong `DirectoryPanel` cạnh ô tìm kiếm hoặc bộ lọc bộ phận. Icon cạnh hai tab Chờ phê duyệt và Đã phê duyệt gọi `refreshApprovals()` để cập nhật danh sách và số đếm mà vẫn giữ tab đang mở.
 
+### Quản lý tài khoản trong Admin
+
+Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên từng kết quả. `AdminView.vue` quản lý form và giữ UUID kèm site khi mở xác nhận. `adminApi.js` gửi `POST /api/admin/users` hoặc `DELETE /api/admin/sites/{site}/users/{uuid}` với cookie phiên quản trị và CSRF. Khi server báo thành công, View làm mới danh bạ và danh sách phê duyệt. Nếu lỗi giữa chừng, giữ thông tin xác nhận để Admin có thể thử lại.
+
 ### Thêm hoặc sửa chữ hiển thị
 
 SmartCall dùng Vue I18n với [tiếng Việt](../frontend/src/locales/vi.json), [tiếng Anh](../frontend/src/locales/en.json) và [tiếng Hàn](../frontend/src/locales/ko.json). Cả ba file có cùng cây key. Muốn sửa một bản dịch, tìm key ở màn hình rồi sửa nội dung của key đó trong file ngôn ngữ tương ứng. Ví dụ, nhãn nút chọn ngôn ngữ dùng `t('common.language')`. Nút chọn lưu lựa chọn trong trình duyệt và cập nhật các chữ đang hiển thị.
@@ -531,7 +535,7 @@ Chọn mic để thử chỉ khởi động lại phép đo. Khi bấm Lưu, `Ph
 
 Khi người dùng tra danh bạ hoặc tạo/sửa một nhóm gọi ở `CallGroupsView`, request đi qua tầng API dùng chung tới backend FastAPI cùng origin (`/api/...`).
 
-Đường đi cụ thể là `CallGroupsView` → `callGroupsService.saveCallGroup` → `requestSmartCall` (`services/common/smartCallApi.js`) → `createSessionFetch` → `fetch` của trình duyệt. Khi response xác nhận `response.ok`, service trả bản ghi đã lưu; view mới cập nhật danh sách và thông báo.
+Đường đi cụ thể là `CallGroupsView` → `callGroupsService.saveCallGroup` → `requestSmartCall` (`services/common/smartCallApi.js`) → `createSessionFetch` → `fetch` của trình duyệt. Khi backend xác nhận lưu hoặc xóa, view cập nhật danh sách và gửi sự kiện `app-toast`. `AppToast.vue` hiển thị thông báo nổi trong 4 giây. Lỗi và lý do không gọi được thành viên vẫn hiển thị trong màn nhóm.
 
 ```javascript
 // Tương ứng cách callGroupsService gọi backend hiện tại
@@ -606,7 +610,7 @@ Ngoài `onEnvelope`, các module giao tiếp chéo bằng `window` `CustomEvent`
 | Sự kiện | Nơi phát hoặc chuyển tiếp | Nơi nhận tiêu biểu |
 | --- | --- | --- |
 | `app-login-success` | `CallbackView.vue` | `App.vue` |
-| `app-toast` | Nhiều service/view (`AppHeader`, `HistoryView`, `CallsView`, ...) | `App.vue` |
+| `app-toast` | Các màn và thành phần giao diện như `AppHeader`, `HistoryView`, `CallsView` và `CallGroupsView` | `AppToast.vue` trong `App.vue` |
 | `smartcall-cdr-updated` | `HistoryService` | `HistoryView.vue` |
 | `smartcall-call-ended` | `CallService` | `CallsView.vue` |
 | `smartcall-directory-reconnect` | `createServices.js` (hook `onConnected`) | `DirectoryPanel.vue` |
@@ -732,6 +736,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [components/call/IncomingCallModal.vue](../frontend/src/components/call/IncomingCallModal.vue) | Thông báo cuộc gọi đến, dọn timer/chuông; phát `accept`/`reject`/`timeout` | Sửa UI nhận cuộc gọi |
 | [components/common/SettingsModal.vue](../frontend/src/components/common/SettingsModal.vue) | Chọn microphone/loa cục bộ, VU meter và thử loa | Sửa phần thiết bị âm thanh trong cài đặt |
 | [components/common/UiIcon.vue](../frontend/src/components/common/UiIcon.vue) | Định nghĩa 31 icon SVG và 24 `iconGlyphs` dùng chung | Thêm hoặc sửa icon trong ứng dụng |
+| [components/common/AppToast.vue](../frontend/src/components/common/AppToast.vue) | Nhận sự kiện `app-toast` và hiển thị thông báo nổi tự ẩn | Đổi vị trí, kiểu hoặc thời gian hiển thị toast |
 | [components/common/UserAvatar.vue](../frontend/src/components/common/UserAvatar.vue) | Hiển thị avatar theo ảnh tổ chức/chữ cái viết tắt và hộp thoại xem ảnh lớn | Sửa hiển thị hoặc preview avatar |
 | [components/contacts/ContactCard.vue](../frontend/src/components/contacts/ContactCard.vue) | Một liên hệ, chấm trạng thái, sao yêu thích và nút gọi/chỉ đọc (`readonlyMode`) | Sửa giao diện một hàng liên hệ |
 | [components/contacts/ContactPresenceDot.vue](../frontend/src/components/contacts/ContactPresenceDot.vue) | Chấm trạng thái xanh/xám (xanh cho `online`/`busy`/`ringing`/`dnd`/`away`) | Sửa quy tắc hiển thị chấm trạng thái |
@@ -771,7 +776,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [utils/contactMapper.js](../frontend/src/utils/contactMapper.js) | Dird/backend items hoặc bảng cột → Contact chuẩn, kiểm tra UUID Wazo | Sửa schema danh bạ |
 | [utils/directorySearch.js](../frontend/src/utils/directorySearch.js) | Kiểm tra độ dài tối thiểu khi tìm theo tên/máy lẻ/email/mã nhân viên | Sửa quy tắc gợi ý tìm kiếm |
 | [utils/userProfile.js](../frontend/src/utils/userProfile.js) | SDK/Confd/Single ID → hồ sơ Web có email và định danh rõ | Sửa cách đọc profile |
-| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`) duyệt tài khoản Single ID và tra cứu danh bạ | Sửa giao diện quản trị |
+| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`) duyệt tài khoản Single ID, tra cứu danh bạ và mở hộp thoại thêm người dùng theo site | Sửa giao diện quản trị |
 | [views/CallbackView.vue](../frontend/src/views/CallbackView.vue) | Hoàn tất đăng nhập Single ID (`/callback`), nạp hồ sơ, xử lý chờ duyệt và tin cậy chứng chỉ | Sửa luồng callback SSO |
 | [views/CallGroupsView.vue](../frontend/src/views/CallGroupsView.vue) | Quản lý danh sách nhóm gọi cá nhân và gọi nhóm nhiều thành viên | Sửa màn hình/tab Gọi nhóm |
 | [views/CallsView.vue](../frontend/src/views/CallsView.vue) | Nối sự kiện của UI gọi điện/danh bạ với router và service; định nghĩa `@keyframes` `.calls-view` | Tìm lệnh từ bàn phím/danh bạ/khung cuộc gọi |

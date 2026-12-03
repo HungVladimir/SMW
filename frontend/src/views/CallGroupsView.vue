@@ -221,7 +221,7 @@ const openingDraft = ref(false)
 const notice = ref(null)
 const error = ref(null)
 
-/** Dịch thông báo lưu, xóa hoặc kết quả kiểm tra nhóm theo ngôn ngữ hiện tại. */
+/** Dịch kết quả kiểm tra thành viên để người dùng đọc và xác nhận trước khi gọi. */
 const noticeText = computed(function buildNoticeText() {
   if (!notice.value) return ''
   const { key, result, missing } = notice.value
@@ -500,6 +500,15 @@ async function perform(action) {
   }
 }
 
+/** Gửi xác nhận đã lưu hoặc xóa nhóm đến toast chung, bên ngoài bố cục danh sách. */
+function notifyGroupSavedOrDeleted(key) {
+  window.dispatchEvent(
+    new CustomEvent('app-toast', {
+      detail: { message: t(key), type: 'success' },
+    }),
+  )
+}
+
 /** Gửi nhóm đang chỉnh sửa lên backend và chỉ cập nhật danh sách khi đã có phản hồi lưu thành công. */
 async function saveDraftGroup(draft, context, viewVersion) {
   const saved = await saveCallGroup(authService.getToken(), draft.id, draft.name, selectedIds.value)
@@ -507,7 +516,7 @@ async function saveDraftGroup(draft, context, viewVersion) {
   groupsLoadVersion += 1
   groups.value = [...groups.value.filter((group) => group.id !== saved.id), saved]
   closeEditor()
-  notice.value = { key: 'groupsUi.saved' }
+  notifyGroupSavedOrDeleted('groupsUi.saved')
 }
 
 /** Thêm hoặc cập nhật danh sách sau ACK từ backend. */
@@ -528,7 +537,7 @@ async function deleteSelectedGroup(group, context, viewVersion) {
   groupsLoadVersion += 1
   groups.value = groups.value.filter((item) => item.id !== group.id)
   if (editor.value?.id === group.id) editor.value = null
-  notice.value = { key: 'groupsUi.deleted' }
+  notifyGroupSavedOrDeleted('groupsUi.deleted')
 }
 
 /** Xóa sau khi người dùng xác nhận đúng nhóm. */

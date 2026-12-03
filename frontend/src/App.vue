@@ -58,11 +58,7 @@
     </div>
 
     <!-- 4. Thông báo Toast nổi -->
-    <transition name="slide-fade">
-      <div v-if="toastMessage" class="toast-notification" :class="toastType">
-        {{ toastMessage }}
-      </div>
-    </transition>
+    <AppToast />
 
     <!-- 5. Modal Cảnh báo Đăng nhập 1 Thiết bị (Single Device Login) -->
     <div v-if="showKickedModal && !isPublicAuthPage && !isAdminPage" class="kicked-modal-overlay">
@@ -90,6 +86,7 @@ import { callState } from '@/state/callState.js'
 import { userSessionState } from '@/state/sessionState.js'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
+import AppToast from '@/components/common/AppToast.vue'
 import SettingsModal from '@/components/common/SettingsModal.vue'
 import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
@@ -143,11 +140,6 @@ const incomingCallData = computed(() => callState.incomingCall)
 const isPublicAuthPage = computed(() => route.path === '/callback')
 /** Nhận biết trang quản trị độc lập để tách hoàn toàn khỏi giao diện và phiên WebRTC. */
 const isAdminPage = computed(() => route.path === '/admin')
-
-// Toast Notification System
-const toastMessage = ref('')
-const toastType = ref('info')
-let toastTimer = null
 
 /** Kiểm tra App đang ở trạng thái chưa đăng nhập trên route cần bảo vệ và chưa bị thu hồi. */
 function isUnauthenticatedProtectedView() {
@@ -222,7 +214,6 @@ async function handleLogout() {
 
 /** Khởi tạo listener ứng dụng và khôi phục phiên Wazo hoặc mở bước chọn site / Single ID khi chưa đăng nhập. */
 async function initializeAppSession() {
-  window.addEventListener('app-toast', handleToastEvent)
   window.addEventListener('app-login-success', handleLoginSuccess)
   window.addEventListener('smartcall-session-kicked', handleSessionKicked)
   window.addEventListener('beforeunload', handleBeforeUnload)
@@ -271,11 +262,9 @@ function handleProtectedRouteNavigation() {
 
 watch(getCurrentRoutePath, handleProtectedRouteNavigation)
 
-/** Gỡ listener, hủy timer toast và ngắt kết nối WebRTC khi App bị unmount. */
+/** Gỡ listener phiên và ngắt kết nối WebRTC khi App bị unmount. */
 function cleanupAppSession() {
   unmounted = true
-  clearTimeout(toastTimer)
-  window.removeEventListener('app-toast', handleToastEvent)
   window.removeEventListener('app-login-success', handleLoginSuccess)
   window.removeEventListener('smartcall-session-kicked', handleSessionKicked)
   window.removeEventListener('beforeunload', handleBeforeUnload)
@@ -329,24 +318,9 @@ const onMissedIncomingCall = (callData) => {
   showToast(t('app.callMissed', { name }), 'warning')
 }
 
-/** Nhận thông báo toàn cục và chuyển nội dung/cấp độ sang toast của App. */
-const handleToastEvent = (event) => {
-  if (event.detail && event.detail.message) {
-    showToast(event.detail.message, event.detail.type || 'info')
-  }
-}
-
-/** Ẩn thông báo toast sau khi hết thời gian hiển thị mặc định. */
-function clearToastMessage() {
-  toastMessage.value = ''
-}
-
-/** Hiển thị thông báo toast nổi ở góc trên bên phải và tự ẩn sau 4 giây. */
-const showToast = (message, type = 'info') => {
-  toastMessage.value = message
-  toastType.value = type
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(clearToastMessage, 4000)
+/** Gửi phản hồi cuộc gọi tới cùng bộ hiển thị toast với các màn khác. */
+function showToast(message, type = 'info') {
+  window.dispatchEvent(new CustomEvent('app-toast', { detail: { message, type } }))
 }
 </script>
 
@@ -455,51 +429,6 @@ body {
   font-size: 0.88rem;
   color: #64748b;
   line-height: 1.45;
-}
-
-/* Toast Notification Animation */
-.toast-notification {
-  position: fixed;
-  top: 70px;
-  right: 24px;
-  padding: 12px 20px;
-  border-radius: 8px;
-  background-color: #1e293b;
-  color: white;
-  font-weight: 500;
-  line-height: 1.45;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
-  z-index: 9999;
-  min-width: 250px;
-  max-width: 440px;
-  font-size: 0.9rem;
-  word-break: break-word;
-}
-
-.toast-notification.info {
-  background-color: #0284c7;
-}
-.toast-notification.success {
-  background-color: #10b981;
-}
-.toast-notification.warning {
-  background-color: #d97706;
-  border: 1px solid #b45309;
-}
-.toast-notification.error {
-  background-color: #ef4444;
-}
-
-.slide-fade-enter-active {
-  transition: all 0.3s ease-out;
-}
-.slide-fade-leave-active {
-  transition: all 0.2s cubic-bezier(1, 0.5, 0.8, 1);
-}
-.slide-fade-enter-from,
-.slide-fade-leave-to {
-  transform: translateX(20px);
-  opacity: 0;
 }
 
 /* Modal Single Device Login Kicked */

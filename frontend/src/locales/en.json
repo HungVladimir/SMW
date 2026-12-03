@@ -23,7 +23,7 @@
     "confirmSiteChange": "Confirm transfer",
     "createdAt": "Created at",
     "department": "Department",
-    "directoryDescription": "View extensions, departments, email addresses, and employee IDs for each site.",
+    "directoryDescription": "Find, add and delete users by site.",
     "directorySiteSelector": "Choose a site to search",
     "directoryTitle": "Employee directory",
     "employeeId": "Employee ID",
@@ -91,7 +91,22 @@
     "updatedAt": "Last updated",
     "username": "Admin username",
     "usernamePlaceholder": "Enter your admin username",
-    "working": "Processing…"
+    "working": "Processing…",
+    "users": {
+      "add": "Add user",
+      "remove": "Delete user",
+      "removeName": "Delete user {name}",
+      "confirmDelete": "Delete the account for {name} ({email}) at {siteLabel}? The next web sign-in will require a new approval request.",
+      "lastName": "Last and middle names",
+      "firstName": "First name",
+      "department": "Department",
+      "employeeId": "Employee ID",
+      "optional": "(optional)",
+      "working": "Processing…",
+      "created": "Account created. The user can sign in with Single ID.",
+      "deleted": "The account and related data were deleted.",
+      "failed": "Could not complete the user management action."
+    }
   },
   "app": {
     "callAccepted": "Answered a call from {name}.",
@@ -308,7 +323,10 @@
       "WAZO_USERNAME_EXISTS": "The username already exists in SmartCall.",
       "WAZO_USERNAME_MISSING": "The SmartCall username could not be found.",
       "WRAPPER_DISABLED": "The test registration API is disabled.",
-      "WRAPPER_KEY_INVALID": "The test key is invalid."
+      "WRAPPER_KEY_INVALID": "The test key is invalid.",
+      "ADMIN_USER_EXISTS": "This email already has an account at this site.",
+      "ADMIN_USER_NOT_FOUND": "The user was not found at this site.",
+      "ADMIN_USER_DELETE_INCOMPLETE": "Account deletion could not be confirmed. Try again."
     },
     "defaultApprovalContact": "your system administrator",
     "generic": "Could not complete the action. Please try again."

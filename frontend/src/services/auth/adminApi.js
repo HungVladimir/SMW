@@ -7,6 +7,19 @@ import {
 
 let adminCsrfToken = ''
 
+/** Gửi thông tin cấp tài khoản bằng phiên Admin và CSRF hiện tại. */
+export function createAdminUser(profile) {
+  return requestAdmin('/users', { method: 'POST', csrf: true, body: profile })
+}
+
+/** Xóa đúng người dùng của site đã xác nhận trên giao diện. */
+export function deleteAdminUser(site, uuid) {
+  return requestAdmin('/sites/' + encodeURIComponent(site) + '/users/' + encodeURIComponent(uuid), {
+    method: 'DELETE',
+    csrf: true,
+  })
+}
+
 const ADMIN_PRESENCE_STATES = new Set(['online', 'offline', 'unknown'])
 
 /** Đọc JSON an toàn từ response quản trị; giữ nguyên mã HTTP nếu proxy trả body rỗng/HTML. */
