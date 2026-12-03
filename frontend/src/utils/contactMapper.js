@@ -39,8 +39,9 @@ function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
   const id = uuid || rawId || `wazo-${index}`
   const firstName = (item.firstname || item.firstName || '').trim()
   const lastName = (item.lastname || item.lastName || '').trim()
+  // Ghép Họ trước Tên để đồng bộ thứ tự hiển thị tiếng Việt trong danh bạ nội bộ.
   const name =
-    [firstName, lastName].filter(Boolean).join(' ') ||
+    [lastName, firstName].filter(Boolean).join(' ') ||
     item.name ||
     item.display_name ||
     item.displayName ||

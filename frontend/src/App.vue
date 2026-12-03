@@ -10,7 +10,11 @@
 
     <!-- 2. Layout ứng dụng chính (Chỉ mount khi đã xác thực đầy đủ) -->
     <div v-else-if="isLoggedIn" class="main-layout">
-      <AppHeader @open-settings="showSettings = true" />
+      <AppHeader
+        :logging-out="loggingOut"
+        @open-settings="showSettings = true"
+        @logout="handleLogout"
+      />
 
       <div class="app-body">
         <AppSidebar />
@@ -93,6 +97,7 @@ const route = useRoute()
 // --- State Management ---
 const isLoggedIn = ref(false)
 const showSettings = ref(false)
+const loggingOut = ref(false)
 const showKickedModal = ref(false)
 const showSiteSelector = ref(false)
 const availableSites = ref([])
@@ -151,8 +156,8 @@ function isUnauthenticatedProtectedView() {
   )
 }
 
-/** Nạp danh mục site trước đăng nhập; chỉ mở SiteSelectorShell khi có từ 2 site trở lên. */
-async function prepareUnauthenticatedLogin() {
+/** Nạp danh mục site trước đăng nhập; chỉ mở SiteSelectorShell khi có từ 2 site trở lên hoặc vừa chủ động đăng xuất. */
+async function prepareUnauthenticatedLogin({ forceSiteSelector = false } = {}) {
   if (!isUnauthenticatedProtectedView()) return
   if (unauthInitPromise) return unauthInitPromise
 
@@ -168,7 +173,7 @@ async function prepareUnauthenticatedLogin() {
       const items = Array.isArray(catalog?.items) ? catalog.items : []
       availableSites.value = items
       defaultSiteKey.value = String(catalog?.default_site || items[0]?.key || '')
-      if (items.length > 1) {
+      if (items.length > 1 || (forceSiteSelector && items.length >= 1)) {
         showSiteSelector.value = true
         return
       }
@@ -189,6 +194,25 @@ async function prepareUnauthenticatedLogin() {
 
   unauthInitPromise = resolveUnauthenticatedFlow()
   return unauthInitPromise
+}
+
+/** Chủ động đăng xuất: thu hồi phiên backend/Wazo, xóa cache/site đã chọn và chuyển về màn hình chọn site. */
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    await authService.logout({ clearSiteSelection: true })
+    if (unmounted) return
+    showSettings.value = false
+    showKickedModal.value = false
+    isLoggedIn.value = false
+    if (route.path !== '/calls') {
+      await router.replace('/calls').catch(ignoreNavigationError)
+    }
+    await prepareUnauthenticatedLogin({ forceSiteSelector: true })
+  } finally {
+    loggingOut.value = false
+  }
 }
 
 /** Khởi tạo listener ứng dụng và khôi phục phiên Wazo hoặc mở bước chọn site / Single ID khi chưa đăng nhập. */

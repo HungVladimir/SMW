@@ -118,10 +118,16 @@ def favorite_contact(row, columns):
     return published_row(dict(contact, id=entry_id, source=source), user_uuid)
 
 
-# Dựng tên hiển thị từ các dạng dữ liệu mà Dird có thể trả.
+# Dựng tên hiển thị từ các dạng dữ liệu mà Dird có thể trả, ghép lastname trước firstname theo chuẩn tiếng Việt.
 def contact_name(row):
-    return str(row.get("name") or row.get("display_name") or row.get("displayName") or
-               " ".join(str(row.get(key) or "") for key in ("firstname", "lastname"))).strip()
+    full_name = str(row.get("name") or row.get("display_name") or row.get("displayName") or "").strip()
+    if full_name:
+        return full_name
+    return " ".join(
+        part
+        for part in (str(row.get("lastname") or "").strip(), str(row.get("firstname") or "").strip())
+        if part
+    )
 
 
 # Ưu tiên máy lẻ và email khớp nguyên giá trị trước các chuỗi chỉ chứa từ khóa.

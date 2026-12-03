@@ -140,6 +140,11 @@
       v-else-if="name === 'office'"
       d="M4 21h16M6 21V5h12v16m-8 0v-4h4v4M9 9h1m4 0h1m-6 4h1m4 0h1"
     />
+    <template v-else-if="name === 'logout-outline'">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </template>
   </svg>
 </template>
 
@@ -215,6 +220,7 @@ const svgIcons = {
   people: compactOutline,
   star: compactOutline,
   office: compactOutline,
+  'logout-outline': compactOutline,
 }
 
 /** Lấy ký tự đã đăng ký và dùng cùng kiểu chữ với giao diện chứa icon. */

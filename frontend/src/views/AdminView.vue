@@ -104,7 +104,7 @@
             :disabled="loggingOut"
             @click="handleLogout"
           >
-            <UiIcon name="logout" class="admin-btn-icon" />
+            <UiIcon name="logout-outline" class="admin-btn-icon" />
             <span>{{ loggingOut ? 'Đang thoát…' : 'Đăng xuất' }}</span>
           </button>
         </div>
@@ -1442,8 +1442,9 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-topbar {
-  height: 58px;
-  padding: 0 24px;
+  min-height: 58px;
+  height: auto;
+  padding: 8px 24px;
   background: #1e293b;
   color: #f8fafc;
   display: flex;
@@ -1457,6 +1458,8 @@ onUnmounted(cleanupAdminView)
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .admin-brand-logo {
@@ -1472,36 +1475,45 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-badge {
+  display: inline-flex;
+  align-items: center;
   padding: 2px 9px;
   border-radius: 999px;
   background: #0284c7;
   color: #ffffff;
   font-size: 0.75rem;
   font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .admin-header-actions {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .admin-user-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
+  height: 34px;
+  padding: 0 12px;
   border-radius: 999px;
   background: #334155;
   color: #e2e8f0;
   font-size: 0.84rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .admin-pill-icon,
 .admin-btn-icon,
 .admin-tab-icon {
+  display: block;
   width: 15px;
   height: 15px;
   flex-shrink: 0;
@@ -1510,11 +1522,15 @@ onUnmounted(cleanupAdminView)
 .admin-btn-danger-outline {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
+  height: 34px;
+  padding: 0 12px;
   border-radius: 8px;
   font-size: 0.84rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
   border: 1px solid #f87171;
   background: transparent;
@@ -1620,6 +1636,7 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-input-icon {
+  display: block;
   width: 18px;
   height: 18px;
   margin-left: 12px;
@@ -1645,6 +1662,14 @@ onUnmounted(cleanupAdminView)
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.admin-toggle-eye :deep(.ui-icon) {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 
 .admin-btn-primary {
@@ -1681,11 +1706,12 @@ onUnmounted(cleanupAdminView)
 .admin-main-tabs {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   padding: 5px;
   border-radius: 12px;
   background: #e2e8f0;
   align-self: flex-start;
+  max-width: 100%;
 }
 
 .admin-main-tab {
@@ -1699,6 +1725,9 @@ onUnmounted(cleanupAdminView)
   color: #475569;
   font-size: 0.9rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1746,6 +1775,11 @@ onUnmounted(cleanupAdminView)
   gap: 12px 18px;
 }
 
+.admin-section-header-row > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
 .admin-section-header h2 {
   font-size: 1.15rem;
   margin-bottom: 4px;
@@ -1761,6 +1795,7 @@ onUnmounted(cleanupAdminView)
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .admin-site-selector-label {
@@ -1769,6 +1804,7 @@ onUnmounted(cleanupAdminView)
   color: #475569;
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 .admin-site-pills,
@@ -1795,6 +1831,9 @@ onUnmounted(cleanupAdminView)
   color: #475569;
   font-size: 0.82rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1830,7 +1869,7 @@ onUnmounted(cleanupAdminView)
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 10px 14px;
   border-bottom: 1px solid #e2e8f0;
   padding-bottom: 12px;
 }
@@ -1838,8 +1877,9 @@ onUnmounted(cleanupAdminView)
 .admin-toolbar-right {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  margin-left: auto;
 }
 
 .admin-sub-tabs {
@@ -1849,15 +1889,18 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-approval-refresh {
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
   flex: 0 0 38px;
-  min-height: 38px;
   padding: 0;
   border: 1px solid #cbd5e1;
   border-radius: 50%;
   background: #fff;
   color: #475569;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -1877,6 +1920,9 @@ onUnmounted(cleanupAdminView)
   color: #475569;
   font-size: 0.86rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1923,6 +1969,7 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-alert-icon {
+  display: block;
   width: 18px;
   height: 18px;
   flex-shrink: 0;
@@ -1957,13 +2004,15 @@ onUnmounted(cleanupAdminView)
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px 16px;
 }
 
 .approval-identity {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  flex: 1 1 260px;
+  min-width: 0;
   gap: 8px 10px;
 }
 
@@ -1974,19 +2023,27 @@ onUnmounted(cleanupAdminView)
 
 .approval-site-badge,
 .site-route-badge {
+  display: inline-flex;
+  align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
   background: #e0f2fe;
   color: #0369a1;
   font-size: 0.74rem;
   font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .approval-status-badge {
+  display: inline-flex;
+  align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 0.74rem;
   font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .approval-status-badge.is-pending {
@@ -2009,25 +2066,47 @@ onUnmounted(cleanupAdminView)
   color: #991b1b;
 }
 
-.approval-actions,
+.approval-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 .reject-confirm-group,
 .site-change-confirm-group {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+}
+
+.reject-confirm-group {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.site-change-confirm-group {
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
 }
 
 .reject-confirm-label {
   font-size: 0.82rem;
   font-weight: 600;
   color: #b91c1c;
+  white-space: nowrap;
 }
 
 .site-change-confirm-note {
   font-size: 0.82rem;
   font-weight: 600;
   color: #9a3412;
+  line-height: 1.35;
 }
 
 .admin-inline-reason-input {
@@ -2051,10 +2130,16 @@ onUnmounted(cleanupAdminView)
 .admin-btn-reject-confirm,
 .admin-btn-retry,
 .admin-btn-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 7px 13px;
   border-radius: 8px;
   font-size: 0.84rem;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -2133,6 +2218,10 @@ onUnmounted(cleanupAdminView)
     flex-wrap: wrap;
   }
 
+  .admin-header-actions {
+    flex-wrap: wrap;
+  }
+
   .admin-main {
     width: calc(100% - 20px);
     margin: 14px auto;
@@ -2140,6 +2229,16 @@ onUnmounted(cleanupAdminView)
 
   .admin-section {
     padding: 14px;
+  }
+
+  .admin-toolbar-right {
+    flex-wrap: wrap;
+    margin-left: 0;
+  }
+
+  .approval-actions {
+    margin-left: 0;
+    width: 100%;
   }
 }
 </style>

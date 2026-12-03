@@ -22,8 +22,9 @@ export function mapUserProfile(session, confdUser = {}, username = '') {
   } catch {
     /* SDK có thể chưa có line. */
   }
-  const sdkName = [sdkProfile.firstName, sdkProfile.lastName].filter(Boolean).join(' ').trim()
-  const confdName = [confdUser.firstname, confdUser.lastname].filter(Boolean).join(' ').trim()
+  // Ghép Họ trước Tên theo chuẩn hiển thị tiếng Việt (lastname là Họ/Tên đệm, firstname là Tên).
+  const sdkName = [sdkProfile.lastName, sdkProfile.firstName].filter(Boolean).join(' ').trim()
+  const confdName = [confdUser.lastname, confdUser.firstname].filter(Boolean).join(' ').trim()
   let displayName = ''
   try {
     displayName =

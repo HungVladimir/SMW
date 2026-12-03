@@ -247,9 +247,14 @@ export class AuthService {
   }
 
   /** Xóa toàn bộ khóa phiên trong storage và đưa userSessionState về trạng thái rỗng sạch. */
-  _clearPersistedSessionData() {
+  _clearPersistedSessionData({ clearSiteSelection = false } = {}) {
     for (const key of CLEARABLE_SESSION_KEYS) {
       localStorage.removeItem(key)
+    }
+    if (clearSiteSelection) {
+      localStorage.removeItem(SESSION_STORAGE_KEYS.selectedSite)
+      localStorage.removeItem(SESSION_STORAGE_KEYS.host)
+      this.host = import.meta.env?.VITE_WAZO_HOST || DEFAULT_WAZO_HOST
     }
     this._clearTabSessionStorage()
     clearFailedAvatars()
@@ -696,7 +701,7 @@ export class AuthService {
   }
 
   /** Kết thúc phiên, ngắt kết nối và yêu cầu các dịch vụ dọn state. */
-  logout({ revoked = false, preserveSingleId = false } = {}) {
+  logout({ revoked = false, preserveSingleId = false, clearSiteSelection = false } = {}) {
     // Kiểm tra sự tồn tại phiên Single ID trước khi xóa localStorage để giữ đúng cờ thu hồi cookie.
     const shouldEndSingleId =
       !preserveSingleId &&
@@ -751,7 +756,10 @@ export class AuthService {
       .logout(sdkNeedsCleanup)
       .catch(onSdkLogoutRejected)
 
-    this._clearPersistedSessionData()
+    if (clearSiteSelection) {
+      this.contactService.clearRecentContacts?.()
+    }
+    this._clearPersistedSessionData({ clearSiteSelection })
     this.clientId = ''
     this.stopSessionHealthCheck()
     this.mySessionId = ''
@@ -1205,11 +1213,12 @@ export class AuthService {
     }
   }
 
-  /** Lấy tên hiển thị từ hồ sơ SDK hoặc dữ liệu nhận diện đã xác nhận. */
+  /** Lấy tên hiển thị từ hồ sơ SDK hoặc dữ liệu nhận diện đã xác nhận (Họ trước Tên). */
   getCurrentDisplayName() {
     try {
-      if (this.session?.profile?.firstName) {
-        return `${this.session.profile.firstName} ${this.session.profile.lastName || ''}`.trim()
+      const profile = this.session?.profile
+      if (profile?.lastName || profile?.firstName) {
+        return [profile.lastName, profile.firstName].filter(Boolean).join(' ').trim()
       }
     } catch {
       /* Dự phòng nếu getter hồ sơ SDK chưa sẵn sàng. */

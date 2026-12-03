@@ -50,6 +50,18 @@
       <button class="btn-settings-header" title="Cài đặt hệ thống" @click="$emit('open-settings')">
         <UiIcon name="settings" /> <span class="header-btn-text">SETTINGS</span>
       </button>
+
+      <!-- Nút Đăng xuất thu hồi phiên và quay lại chọn site -->
+      <button
+        type="button"
+        class="btn-logout-header"
+        title="Đăng xuất và quay về chọn site"
+        :disabled="loggingOut"
+        @click="$emit('logout')"
+      >
+        <UiIcon name="logout-outline" class="header-btn-icon" />
+        <span class="header-btn-text">{{ loggingOut ? 'Đang thoát…' : 'Đăng xuất' }}</span>
+      </button>
     </div>
   </header>
 </template>
@@ -64,7 +76,10 @@ import { userSessionState } from '@/state/sessionState.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 
 const router = useRouter()
-defineEmits(['open-settings'])
+defineProps({
+  loggingOut: { type: Boolean, default: false },
+})
+defineEmits(['open-settings', 'logout'])
 
 const presenceState = ref('available')
 let confirmedPresence = presenceState.value
@@ -353,6 +368,40 @@ const updatePresence = async () => {
   border-color: #64b5f6;
 }
 
+.btn-logout-header {
+  background: transparent;
+  border: 1px solid #f87171;
+  color: #fecaca;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition: all 0.2s;
+}
+
+.btn-logout-header:hover:not(:disabled) {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: white;
+}
+
+.btn-logout-header:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.header-btn-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex-shrink: 0;
+}
+
 @media (max-width: 768px) {
   .app-header {
     height: 50px;
@@ -381,7 +430,8 @@ const updatePresence = async () => {
     display: none;
   }
 
-  .btn-settings-header {
+  .btn-settings-header,
+  .btn-logout-header {
     padding: 5px 8px;
     font-size: 0.9rem;
   }
