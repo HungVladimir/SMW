@@ -1492,12 +1492,69 @@ class WazoClient:
             except (HTTPException, httpx.HTTPError) as error:
                 logger.warning("Không thu hồi được refresh token Wazo Auth (%s).", type(error).__name__)
 
-    # Gỡ sạch tài khoản Wazo và tài nguyên line/SIP/extension ở site cũ để trả máy lẻ về pool và giải phóng auth_email/auth_user toàn cục.
+    # Tìm và xóa các Auth Identity mồ côi thuộc đúng tenant nguồn theo email hoặc username sau khi Confd user đã mất.
+    async def _cleanup_orphaned_auth_users_by_email(self, email: str, admin_token: str, *, site=None) -> list[str]:
+        resolved_site = self._resolve_site(site)
+        clean_email = str(email or "").strip().casefold()
+        if not clean_email or not resolved_site.tenant_uuid:
+            return []
+        expected_username = ""
+        if "@" in clean_email:
+            expected_username = clean_email.rpartition("@")[0]
+
+        deleted_uuids = []
+        seen_uuids = set()
+        for needle in tuple(dict.fromkeys(item for item in (clean_email, expected_username) if item)):
+            payload = await self.request(
+                "GET",
+                "/api/auth/0.1/users",
+                token=admin_token,
+                allow_not_found=True,
+                site=resolved_site,
+                params={"search": needle, "limit": 100},
+            )
+            items = (payload or {}).get("items") if isinstance(payload, dict) else None
+            if not isinstance(items, list):
+                continue
+            for auth_user in items:
+                if not isinstance(auth_user, dict):
+                    continue
+                auth_uuid = str(auth_user.get("uuid") or "").strip()
+                # Chỉ được xóa Identity nằm đúng tenant nguồn để tránh động nhầm tài khoản ở site khác.
+                if not auth_uuid or auth_uuid in seen_uuids or auth_user.get("tenant_uuid") != resolved_site.tenant_uuid:
+                    continue
+                auth_username = str(auth_user.get("username") or "").strip().casefold()
+                email_matches = any(
+                    isinstance(entry, dict) and str(entry.get("address") or "").strip().casefold() == clean_email
+                    for entry in (auth_user.get("emails") or [])
+                )
+                if not email_matches and (not expected_username or auth_username != expected_username):
+                    continue
+                seen_uuids.add(auth_uuid)
+                await self._revoke_all_user_auth_sessions(quote(auth_uuid, safe=""), admin_token, site=resolved_site)
+                delete_res = await self.request(
+                    "DELETE",
+                    f"/api/auth/0.1/users/{quote(auth_uuid, safe='')}",
+                    token=admin_token,
+                    allow_not_found=True,
+                    site=resolved_site,
+                )
+                if delete_res is not None:
+                    deleted_uuids.append(auth_uuid)
+        return deleted_uuids
+
+    # Gỡ sạch tài khoản Wazo (cả Confd user lẫn Auth Identity) và line/SIP/extension ở site cũ để giải phóng máy lẻ và auth_email/username.
     async def deprovision_user_in_site(self, site, user_uuid: str, admin_token: str) -> dict:
         resolved_site = self._resolve_site(site)
         clean_uuid = str(user_uuid or "").strip()
         if not clean_uuid:
-            return {"deleted_user": False, "line_ids": [], "sip_uuids": [], "extension_ids": []}
+            return {
+                "deleted_user": False,
+                "deleted_auth_user": False,
+                "line_ids": [],
+                "sip_uuids": [],
+                "extension_ids": [],
+            }
         quoted_uuid = quote(clean_uuid, safe="")
 
         # Bước 1: Thu hồi best-effort các phiên và refresh token đang mở của user trên Wazo Auth.
@@ -1511,42 +1568,56 @@ class WazoClient:
             allow_not_found=True,
             site=resolved_site,
         )
-        if not isinstance(user_record, dict):
-            return {"deleted_user": False, "line_ids": [], "sip_uuids": [], "extension_ids": []}
+        deleted_user = False
+        line_ids = []
+        sip_uuids = []
+        extension_ids = []
+        if isinstance(user_record, dict):
+            line_ids, sip_uuids, extension_ids = _collect_confd_resource_ids(user_record)
 
-        line_ids, sip_uuids, extension_ids = _collect_confd_resource_ids(user_record)
+            # Bước 3: Xóa user Confd rồi dọn line -> SIP endpoint -> extension dư thừa.
+            confd_delete_res = await self.request(
+                "DELETE",
+                f"/api/confd/1.1/users/{quoted_uuid}",
+                token=admin_token,
+                allow_not_found=True,
+                site=resolved_site,
+            )
+            deleted_user = confd_delete_res is not None
+            for line_id in line_ids:
+                await self._delete_confd_resource_best_effort(
+                    f"/api/confd/1.1/lines/{quote(line_id, safe='')}",
+                    admin_token,
+                    site=resolved_site,
+                    label="line Wazo",
+                )
+            for sip_uuid in sip_uuids:
+                await self._delete_confd_resource_best_effort(
+                    f"/api/confd/1.1/endpoints/sip/{quote(sip_uuid, safe='')}",
+                    admin_token,
+                    site=resolved_site,
+                    label="SIP endpoint Wazo",
+                )
+            for ext_id in extension_ids:
+                await self._delete_confd_resource_best_effort(
+                    f"/api/confd/1.1/extensions/{quote(ext_id, safe='')}",
+                    admin_token,
+                    site=resolved_site,
+                    label="extension Wazo",
+                )
 
-        # Bước 3: Xóa user Confd (kéo theo giải phóng auth_user/auth_email toàn cục) rồi dọn line -> SIP endpoint -> extension dư thừa.
-        await self.request(
+        # Bước 4: Xóa tường minh Auth Identity (Credentials -> Identities) kể cả khi Confd user đã mất trước đó.
+        auth_delete_res = await self.request(
             "DELETE",
-            f"/api/confd/1.1/users/{quoted_uuid}",
+            f"/api/auth/0.1/users/{quoted_uuid}",
             token=admin_token,
             allow_not_found=True,
             site=resolved_site,
         )
-        for line_id in line_ids:
-            await self._delete_confd_resource_best_effort(
-                f"/api/confd/1.1/lines/{quote(line_id, safe='')}",
-                admin_token,
-                site=resolved_site,
-                label="line Wazo",
-            )
-        for sip_uuid in sip_uuids:
-            await self._delete_confd_resource_best_effort(
-                f"/api/confd/1.1/endpoints/sip/{quote(sip_uuid, safe='')}",
-                admin_token,
-                site=resolved_site,
-                label="SIP endpoint Wazo",
-            )
-        for ext_id in extension_ids:
-            await self._delete_confd_resource_best_effort(
-                f"/api/confd/1.1/extensions/{quote(ext_id, safe='')}",
-                admin_token,
-                site=resolved_site,
-                label="extension Wazo",
-            )
+        deleted_auth_user = auth_delete_res is not None
         return {
-            "deleted_user": True,
+            "deleted_user": deleted_user,
+            "deleted_auth_user": deleted_auth_user,
             "line_ids": line_ids,
             "sip_uuids": sip_uuids,
             "extension_ids": extension_ids,
@@ -1677,13 +1748,18 @@ class WazoClient:
                         emp_map = await self.store.employee_ids(from_site.tenant_uuid)
                         employee_id = str(emp_map.get(old_user_uuid) or "").strip()
 
+                    deleted_auth_user = False
                     if old_user_uuid:
                         deprov_result = await self.deprovision_user_in_site(from_site, old_user_uuid, from_token)
+                        deleted_auth_user = bool(deprov_result.get("deleted_auth_user"))
                         # Nếu UUID cũ đã không còn trên Wazo nhưng vẫn còn user trùng email tại site cũ, dọn nốt để giải phóng auth_email.
                         if not deprov_result["deleted_user"] and email:
                             fallback_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
                             if fallback_old and fallback_old.get("uuid") and fallback_old["uuid"] != old_user_uuid:
-                                await self.deprovision_user_in_site(from_site, fallback_old["uuid"], from_token)
+                                fallback_res = await self.deprovision_user_in_site(from_site, fallback_old["uuid"], from_token)
+                                deleted_auth_user = deleted_auth_user or bool(fallback_res.get("deleted_auth_user"))
+                    if email and not deleted_auth_user:
+                        await self._cleanup_orphaned_auth_users_by_email(email, from_token, site=from_site)
 
                 await self.store.purge_tenant_user_data(
                     from_site.tenant_uuid,
