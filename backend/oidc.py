@@ -130,8 +130,16 @@ class OidcClient:
             if header.get("alg") != "RS256" or not header.get("kid"):
                 reject_id_token(request_id, "invalid_algorithm_or_key_id", "Thuật toán/kid ID token không hợp lệ.")
             key = await self.signing_key(header["kid"])
-            claims = jwt.decode(id_token, key, algorithms=["RS256"], audience=settings.idp_client_id,
-                                issuer=settings.idp_issuer, options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]})
+            # Cho phép sai lệch đồng hồ tối đa 15 giây giữa máy chủ IdP và backend để tránh lỗi ImmatureSignatureError.
+            claims = jwt.decode(
+                id_token,
+                key,
+                algorithms=["RS256"],
+                audience=settings.idp_client_id,
+                issuer=settings.idp_issuer,
+                leeway=15,
+                options={"require": ["exp", "iat", "iss", "aud", "sub", "nonce"]},
+            )
         except httpx.HTTPError as error:
             log_oidc_failure(request_id, "jwks", type(error).__name__)
             raise
