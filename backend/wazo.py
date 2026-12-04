@@ -1224,6 +1224,46 @@ class WazoClient:
         summary = result.pop("user") or {}
         return {**result, **summary, "created": True}
 
+    # Giữ hợp đồng Android v1 và chỉ tìm tài khoản trong tổng đài đơn do nhóm biến WAZO cũ cấu hình.
+    async def login_user_v1(self, raw_email, *, password=None, client_id="smartcall-app"):
+        site = self.settings.legacy_site_config()
+        self._ensure_admin_configured(site=site)
+        email = self._normalize_allowed_email(raw_email)
+        async with self.admin_token_scope("smartcall-check-email", expiration=60, site=site) as admin_token:
+            user = await self.find_email(email, admin_token, site=site)
+            if user is None:
+                return {"created": False}
+            summary, authenticated, token, refresh_token, reason = await self._resolve_existing_user_session(
+                user, email, admin_token, password=password, client_id=client_id, site=site,
+            )
+        return {
+            **self._legacy_account_fields(summary),
+            "created": True,
+            "exists": True,
+            "authenticated": authenticated,
+            "reason": reason,
+            "token": token,
+            "refresh_token": refresh_token,
+        }
+
+    # Bỏ ba trường được thêm khi hỗ trợ đa site để giữ nguyên JSON phẳng của Android v1.
+    @staticmethod
+    def _legacy_account_fields(result):
+        return {
+            key: value for key, value in result.items()
+            if key not in ("site", "site_label", "extension_digits")
+        }
+
+    # Cấp tài khoản v1 trong tenant cũ, bỏ qua việc tìm và phân bổ tài khoản giữa các site mới.
+    async def register_user_v1(self, payload):
+        if not self.settings.wazo_provisioning_enabled:
+            fail("WAZO_DISABLED", "Cấp tài khoản Wazo đang tắt trong cấu hình backend.", 409)
+        site = self.settings.legacy_site_config()
+        self._ensure_admin_configured(site=site)
+        email = self._normalize_allowed_email(payload.email)
+        result = await self._register_user_in_site(payload, email, site, check_other_sites=False)
+        return {**self._legacy_account_fields(result), "created": True}
+
     # Kiểm tra email trên Wazo tại site đích (hoặc site mặc định): nếu chưa có thì tạo mới + trả token; nếu lệch site chỉ định thì báo 409 SITE_CHANGE_REQUIRED.
     async def register_user(self, payload, *, site_key=""):
         settings = self.settings
@@ -1239,10 +1279,6 @@ class WazoClient:
         self._ensure_admin_configured(site=explicit_site)
 
         email = self._normalize_allowed_email(payload.email)
-        firstname = " ".join(payload.firstname.split())
-        lastname = " ".join(payload.lastname.split())
-        department = " ".join(payload.department.split())
-        effective_password = settings.wazo_default_password if payload.password is None else payload.password
         sites = settings.get_sites()
 
         assignment = await self.store.get_site_assignment_by_email(email)
@@ -1277,6 +1313,16 @@ class WazoClient:
         else:
             target_site = settings.default_site_config()
 
+        return await self._register_user_in_site(
+            payload, email, target_site, check_other_sites=len(sites) > 1, assignment=assignment,
+        )
+
+    # Tìm hoặc cấp tài khoản tại tenant đã chọn và giữ khóa kho số tới khi xác minh phiên.
+    async def _register_user_in_site(self, payload, email, target_site, *, check_other_sites, assignment=None):
+        firstname = " ".join(payload.firstname.split())
+        lastname = " ".join(payload.lastname.split())
+        department = " ".join(payload.department.split())
+        effective_password = self.settings.wazo_default_password if payload.password is None else payload.password
         lock = self.store.redis.lock(
             self.store.key("provision", target_site.tenant_uuid),
             timeout=180,
@@ -1290,9 +1336,9 @@ class WazoClient:
                     email,
                     admin_token,
                     site=target_site,
-                    allow_other_tenant=len(sites) > 1,
+                    allow_other_tenant=check_other_sites,
                 )
-                if not existing_user and len(sites) > 1:
+                if not existing_user and check_other_sites:
                     matched_site, _, other_tenant_uuid = await self.find_email_across_sites(
                         email, admin_token, token_site=target_site,
                     )

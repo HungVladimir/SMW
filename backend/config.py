@@ -309,8 +309,8 @@ class Settings(BaseSettings):
             sites.append(site)
         return tuple(sites)
 
-    # Dựng động một SiteConfig dự phòng từ các trường wazo_* hiện hành để giữ tương thích test/triển khai đơn site.
-    def _build_fallback_site(self) -> SiteConfig:
+    # Dựng site từ cấu hình tổng đài đơn cũ để dùng cho API v1 và triển khai chưa khai báo nhiều site.
+    def legacy_site_config(self) -> SiteConfig:
         clean_default = str(self.default_site or "").strip().lower()
         key = clean_default if clean_default and _SITE_KEY_RE.fullmatch(clean_default) else "default"
         label = clean_default.upper() if clean_default else "Mặc định"
@@ -342,7 +342,7 @@ class Settings(BaseSettings):
             self._cached_sites_raw = raw
             self._cached_sites = parsed
             return parsed
-        return (self._build_fallback_site(),)
+        return (self.legacy_site_config(),)
 
     # Tìm cấu hình site theo key (không phân biệt hoa thường và khoảng trắng); trả None nếu không có hoặc key rỗng.
     def site_by_key(self, key: str) -> SiteConfig | None:

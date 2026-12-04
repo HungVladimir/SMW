@@ -32,7 +32,6 @@ class CheckRegisterEmailRequest(BaseModel):
     email: str = Field(min_length=3, max_length=256)
     password: str | None = Field(default=None, min_length=1, max_length=128)
     client_id: str = Field(default="smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
-    site: str = Field(default="", max_length=64)
 
 
 class RegisterUserRequest(BaseModel):
@@ -45,6 +44,15 @@ class RegisterUserRequest(BaseModel):
     department: str = Field(default="", max_length=256)
     password: str | None = Field(default=None, min_length=1, max_length=128)
     client_id: str = Field(default="smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
+
+
+class SiteLoginRequest(CheckRegisterEmailRequest):
+    """Mở rộng đầu vào App bằng khóa site tùy chọn cho API đa site."""
+    site: str = Field(default="", max_length=64)
+
+
+class SiteRegisterUserRequest(RegisterUserRequest):
+    """Mở rộng đầu vào cấp tài khoản bằng khóa site tùy chọn cho API đa site."""
     site: str = Field(default="", max_length=64)
 
 
@@ -103,7 +111,7 @@ class AdminSiteChangeRejectRequest(BaseModel):
 
 
 sites_router = APIRouter(tags=["sites"])
-app_sites_router = APIRouter(prefix="/api/v1/me", tags=["app_sites"])
+app_sites_router = APIRouter(prefix="/api/v2/me", tags=["app_sites"])
 register_router = APIRouter(tags=["register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -243,8 +251,11 @@ async def protect_response(request: Request, call_next):
                 "/api/register/check-email",
                 "/api/v1/register",
                 "/api/v1/login",
+                "/api/v2/login",
+                "/api/v2/register",
+                "/api/v2/register/check-email",
                 "/api/call-groups",
-                "/api/v1/me/site-change-requests",
+                "/api/v2/me/site-change-requests",
             )
         )
         or (
@@ -405,6 +416,7 @@ async def health():
 
 # Công bố danh mục site và site mặc định để Web/App chọn tổng đài trước khi đăng nhập.
 @sites_router.get("/api/sites")
+@sites_router.get("/api/v2/sites")
 async def list_public_sites(request: Request):
     settings = request.app.state.settings
     return {
@@ -463,6 +475,7 @@ async def read_avatar(
 
 # Kiểm tra email đã tồn tại trên Wazo chưa (hỗ trợ cả GET query không tự đổi mật khẩu và POST JSON cho App/Web/Postman).
 @register_router.get("/api/register/check-email")
+@register_router.get("/api/v2/register/check-email")
 async def check_register_email_query(
     request: Request,
     email: str = Query(..., min_length=3, max_length=256),
@@ -480,8 +493,9 @@ async def check_register_email_query(
 
 # Biến thể POST JSON của check-email để không đưa địa chỉ email lên query URL log.
 @register_router.post("/api/register/check-email")
+@register_router.post("/api/v2/register/check-email")
 async def check_register_email_body(
-    body: CheckRegisterEmailRequest,
+    body: SiteLoginRequest,
     request: Request,
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
@@ -492,10 +506,23 @@ async def check_register_email_body(
     )
 
 
-# Giữ cấu trúc đăng nhập Android v1, chỉ cấp token sau khi khóa thử nghiệm hợp lệ.
+# Đăng nhập Android v1 theo cấu hình tenant cũ và giữ JSON gốc của App.
 @register_router.post("/api/v1/login")
 async def login_account_v1(
     body: CheckRegisterEmailRequest,
+    request: Request,
+    x_smartcall_test_key: str = Header("", max_length=256),
+):
+    require_register_key(request, x_smartcall_test_key)
+    return await request.app.state.wazo.login_user_v1(
+        body.email, password=body.password, client_id=body.client_id,
+    )
+
+
+# Đăng nhập đa site cho Android v2 bằng khóa thử nghiệm hiện có.
+@register_router.post("/api/v2/login")
+async def login_account_v2(
+    body: SiteLoginRequest,
     request: Request,
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
@@ -509,7 +536,7 @@ async def login_account_v1(
 # Tìm theo email hoặc tạo tài khoản mới cho Web/Android bằng quyền quản trị rồi trả thông tin và token khi đăng nhập được.
 @register_router.post("/api/register")
 async def register_account(
-    body: RegisterUserRequest,
+    body: SiteRegisterUserRequest,
     request: Request,
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
@@ -522,6 +549,17 @@ async def register_account(
 @register_router.post("/api/v1/register")
 async def register_account_v1(
     body: RegisterUserRequest,
+    request: Request,
+    x_smartcall_test_key: str = Header("", max_length=256),
+):
+    require_register_key(request, x_smartcall_test_key)
+    return await request.app.state.wazo.register_user_v1(body)
+
+
+# Giữ cách đọc cờ created của Android khi dùng đăng ký đa site v2.
+@register_router.post("/api/v2/register")
+async def register_account_v2(
+    body: SiteRegisterUserRequest,
     request: Request,
     x_smartcall_test_key: str = Header("", max_length=256),
 ):
@@ -1017,7 +1055,7 @@ async def admin_directory_departments(
 # Lọc nguồn mà user được đọc trước khi cắt trang cố định.
 @directory_router.get("/contacts")
 @app_directory_router.get("/user", name="app_users")
-@app_directory_router.get("/v1/users", name="app_users_v1")
+@app_directory_router.get("/v2/users", name="app_users_v2")
 async def directory_contacts(
     request: Request,
     source: UUID | None = None,
@@ -1165,9 +1203,27 @@ async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
     return {"items": await directory.favorites(token, key, site=site)}
 
 
+# Đọc toàn bộ danh bạ tenant cũ theo hợp đồng Android v1, chỉ khi có khóa thử nghiệm hợp lệ.
+@app_directory_router.get("/v1/users", name="app_users_v1")
+async def app_users_v1(request: Request, x_smartcall_test_key: str = Header("", max_length=256)):
+    if not request.app.state.settings.wazo_wrapper_test_key:
+        fail("WRAPPER_DISABLED", "API danh bạ thử nghiệm chưa được bật.", 404)
+    require_register_key(request, x_smartcall_test_key)
+    users = await request.app.state.directory_db.get_all_users()
+    return {"status": "ok", "count": len(users), "data": users}
+
+
+# Tìm kiếm theo query v1 của Android, chỉ dùng tenant tổng đài cũ từ cấu hình server.
+@app_directory_router.get("/v1/search", name="app_search_v1")
+async def app_search_v1(request: Request, keyword: str = Query(..., min_length=1, max_length=100)):
+    tenant = request.app.state.settings.wazo_tenant_uuid
+    results = await request.app.state.directory_db.search_users(tenant, keyword) if tenant else []
+    return {"status": "ok", "count": len(results), "query": keyword, "data": results}
+
+
 # Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant của site token.
-@app_directory_router.get("/v1/search", name="app_search")
-async def app_search(
+@app_directory_router.get("/v2/search", name="app_search_v2")
+async def app_search_v2(
     request: Request,
     keyword: str = Query(..., min_length=1, max_length=100),
     x_auth_token: str = Header(""),
@@ -1186,9 +1242,19 @@ async def app_search(
     return {"status": "ok", "count": len(results), "query": keyword, "data": results}
 
 
-# Dùng lại danh sách của chủ token và bọc kết quả theo cấu trúc Android v1.
+# Đọc mục yêu thích v1 của chủ phiên trên đúng host và tenant tổng đài cũ.
 @app_directory_router.get("/v1/favorite/user")
 async def app_favorite_users_v1(request: Request, x_auth_token: str = Header("")):
+    site = request.app.state.settings.legacy_site_config()
+    directory = request.app.state.directory
+    _, token, key = await directory.actor(x_auth_token, site=site)
+    favorites = await directory.favorites(token, key, site=site)
+    return {"status": "ok", "count": len(favorites), "data": favorites}
+
+
+# Đọc mục yêu thích của chủ phiên từ site đã xác minh theo token Android v2.
+@app_directory_router.get("/v2/favorite/user")
+async def app_favorite_users_v2(request: Request, x_auth_token: str = Header("")):
     result = await app_favorite_users(request, x_auth_token)
     favorites = result["items"]
     return {"status": "ok", "count": len(favorites), "data": favorites}

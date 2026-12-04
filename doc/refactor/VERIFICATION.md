@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tương thích Android v1 và v2
+
+- Unittest backend đạt 161 ca. Kiểm tra ASGI mô phỏng xác nhận v1 dùng tenant tổng đài cũ dù cấu hình đa site chọn tenant mặc định khác. Kiểm tra JSON login khi email chưa có, đăng ký tài khoản cũ/mới, khóa danh bạ, tìm kiếm và yêu thích.
+- Kiểm tra đa site chạy ở các path v2, gồm cô lập danh bạ theo token và theo dõi yêu cầu bằng token mới sau khi Admin duyệt. Chưa đối chiếu response danh bạ với Android đang triển khai ở công ty. File đối chiếu chỉ cung cấp handler gọi `get_all_users()`, nên trường trong từng phần tử `data` dùng cấu trúc truy vấn Android hiện có.
+
 ## Kiểm chứng API site cho App
 
 - Unittest backend đạt 160 ca. Ca ASGI mới kiểm tra cả ba route, gửi lại cùng tuyến, từ chối đọc yêu cầu của người khác và dùng token site đích đọc trạng thái sau khi chuyển. Luồng kiểm thử cũng xác nhận tài khoản chỉ dùng App có thể liên kết Single ID sau khi được chuyển.

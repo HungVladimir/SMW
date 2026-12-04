@@ -21,7 +21,7 @@ Hiện nay Backend SmartCall đã chuyển toàn bộ lưu trữ nghiệp vụ k
 
 ### 1.2. Đánh giá mức độ cần thiết của từng nhóm API trên Backend
 
-Phần 2 liệt kê các API App và Postman được hướng dẫn trong tài liệu này. Sáu API Android v1 trước đó có hướng dẫn riêng. Danh sách route đang chạy có thể kiểm tra tại `/openapi.json` của backend. [API v1 cho Android](TAI_LIEU_API_V1_CHO_APP.md) · [backend/main.py](../backend/main.py)
+Phần 2 liệt kê các API App và Postman được hướng dẫn trong tài liệu này. Sáu API Android v1 trước đó có hướng dẫn riêng. Danh sách route đang chạy có thể kiểm tra tại `/openapi.json` của backend. [API v1 cho Android](TAI_LIEU_API_V1_CHO_APP.md) · [API v2 đa site](#app-v2) · [backend/main.py](../backend/main.py)
 
 | Nhóm route | Số lượng | Tình trạng & Đánh giá cần thiết khi đã đọc/ghi DB trực tiếp |
 | --- | --- | --- |
@@ -78,9 +78,9 @@ Phần 2 liệt kê các API App và Postman được hướng dẫn trong tài 
 | 15 | Nhóm gọi | `PUT /api/call-groups/{group}` | `X-Auth-Token` | Cập nhật tên/thành viên nhóm gọi | **Khuyên dùng** |
 | 16 | Nhóm gọi | `DELETE /api/call-groups/{group}` | `X-Auth-Token` | Xóa nhóm gọi | **Khuyên dùng** |
 | 17 | Site | `GET /api/sites` | Không cần | Lấy danh mục site để người dùng chọn site đích | **Khuyên dùng** |
-| 18 | Site | `GET /api/v1/me/site` | `X-Auth-Token` | Xác định site hiện tại của chủ token | **Khuyên dùng** |
-| 19 | Site | `POST /api/v1/me/site-change-requests` | `X-Auth-Token` | Gửi yêu cầu chuyển site để Admin duyệt | **Khuyên dùng** |
-| 20 | Site | `GET /api/v1/me/site-change-requests/{request_id}` | `X-Auth-Token` | Theo dõi trạng thái yêu cầu của chủ token | **Khuyên dùng** |
+| 18 | Site | `GET /api/v2/me/site` | `X-Auth-Token` | Xác định site hiện tại của chủ token | **Khuyên dùng** |
+| 19 | Site | `POST /api/v2/me/site-change-requests` | `X-Auth-Token` | Gửi yêu cầu chuyển site để Admin duyệt | **Khuyên dùng** |
+| 20 | Site | `GET /api/v2/me/site-change-requests/{request_id}` | `X-Auth-Token` | Theo dõi trạng thái yêu cầu của chủ token | **Khuyên dùng** |
 
 > **Lưu ý về 2 route Wrapper cũ đã gỡ:** `GET /api/wrapper/contexts` và `POST /api/wrapper` **đã được gỡ bỏ** khỏi `backend/main.py` và `backend/wazo.py`, không còn mở trên Backend.
 
@@ -95,7 +95,7 @@ Phần 2 liệt kê các API App và Postman được hướng dẫn trong tài 
    - Nhóm `/api/register*`: truyền `X-SmartCall-Test-Key: <SMARTCALL_WAZO_WRAPPER_TEST_KEY>`. *(Hai route `/api/wrapper*` cũ đã gỡ bỏ).*
    - Nhóm `/api/user`, `/api/department`, `/api/department/user`, `/api/favorite/user`, `/api/directory/*`, `/api/call-groups*` nhận `X-Auth-Token: <wazo_user_token>`. Lấy chuỗi token từ response đăng ký thử nghiệm hoặc một phiên Wazo user hợp lệ. ID token và access token của Single ID có phạm vi khác.
 3. **Quy tắc header `Origin` (Middleware `protect_response`):**
-   - Các client native (App Android/iOS, Postman, `curl`) **không cần gửi header `Origin`**. Các endpoint ghi dành cho native, gồm `POST /api/v1/me/site-change-requests` và các route đăng ký, đăng nhập v1, nhóm gọi được khai báo trong `protect_response`, chấp nhận yêu cầu không có `Origin`.
+   - Các client native (App Android/iOS, Postman, `curl`) **không cần gửi header `Origin`**. Các endpoint ghi dành cho native, gồm `POST /api/v2/me/site-change-requests` và các route đăng ký, đăng nhập v1, nhóm gọi được khai báo trong `protect_response`, chấp nhận yêu cầu không có `Origin`.
    - Tuyệt đối **không tự gắn header `Origin` giả** sai với `SMARTCALL_PUBLIC_ORIGIN`, nếu sai sẽ nhận `403`:
      ```json
      {"detail": {"code": "ORIGIN_INVALID", "message": "Origin không hợp lệ."}}
@@ -634,11 +634,30 @@ Ví dụ response `200`. Dùng `id` trả về để gọi `PUT /api/call-groups
 
 ---
 
+<a id="app-v2"></a>
+
+#### Android v2 — Đăng nhập và danh bạ theo site
+
+Android đang chạy trên tenant cũ tiếp tục dùng [sáu API v1](TAI_LIEU_API_V1_CHO_APP.md). Khi chuyển Android sang V1/V3, dùng nhóm URL dưới đây. Khóa site `v1` là khu vực, còn `/api/v1` là phiên bản API.
+
+| API | Header | Dữ liệu gửi và kết quả |
+| --- | --- | --- |
+| `GET /api/v2/sites` | — | Trả danh sách `items` và `default_site`. Dùng `items[].key` để gửi trường `site` hoặc `to_site`. |
+| `GET /api/v2/register/check-email` | `X-SmartCall-Test-Key` | Query `email`, `site` tùy chọn. Trả `exists`, `authenticated`, `reason` và thông tin site. |
+| `POST /api/v2/register/check-email` | `X-SmartCall-Test-Key` | JSON gồm `email`, `site` tùy chọn, kèm các trường ở phần 3. |
+| `POST /api/v2/login` | `X-SmartCall-Test-Key` | JSON ví dụ `{"email":"an.nguyen@example.com","site":"v3"}`. Khi đăng nhập thành công lấy `token` và `site` ở cấp gốc. |
+| `POST /api/v2/register` | `X-SmartCall-Test-Key` | JSON ví dụ `{"email":"an.nguyen@example.com","firstname":"An","lastname":"Nguyễn Văn","site":"v3"}`. Đọc `exists` để phân biệt tài khoản đã có và tài khoản vừa tạo. |
+| `GET /api/v2/users` | `X-Auth-Token` | Cùng tham số và cấu trúc phân trang với `GET /api/user`. |
+| `GET /api/v2/search?keyword=10003` | `X-Auth-Token` | Trả `status`, `count`, `query`, `data` theo tenant và quyền đọc nguồn nội bộ. |
+| `GET /api/v2/favorite/user` | `X-Auth-Token` | Trả `status`, `count`, `data` gồm các liên hệ yêu thích của chủ token. |
+
+Nếu user thuộc site khác site đã chọn, check-email và login trả `authenticated: false`, `reason: "SITE_CHANGE_REQUIRED"`, `site` hiện tại và `requested_site`. Register từ chối bằng `409 SITE_CHANGE_REQUIRED`. Muốn gửi yêu cầu từ app, đăng nhập đúng site nguồn trước để lấy token. Ảnh đại diện vẫn dùng `GET /api/v1/avatar`.
+
 <a id="chuyen-site-app"></a>
 
-#### 11) `GET /api/v1/me/site` — Đọc site đang đăng nhập
+#### 11) `GET /api/v2/me/site` — Đọc site đang đăng nhập
 
-- **Headers:** `X-Auth-Token: <wazo_user_token>`. Lấy trường `token` từ phiên đăng nhập App thành công, ví dụ response của `POST /api/v1/login`.
+- **Headers:** `X-Auth-Token: <wazo_user_token>`. Lấy trường `token` từ phiên đăng nhập App thành công, ví dụ response của `POST /api/v2/login`.
 - **Query / Body:** Không có. Backend xác minh token và lấy site từ tenant của phiên.
 - **Response `200 OK`:**
 
@@ -648,7 +667,7 @@ Ví dụ response `200`. Dùng `id` trả về để gọi `PUT /api/call-groups
 
 - `key` dùng để đối chiếu với `items[].key` của `GET /api/sites`. `label` dùng để hiển thị. `extension_digits` là số chữ số máy lẻ cấu hình cho site hiện tại.
 
-#### 12) `POST /api/v1/me/site-change-requests` — Gửi yêu cầu chuyển site
+#### 12) `POST /api/v2/me/site-change-requests` — Gửi yêu cầu chuyển site
 
 - **Headers:** `X-Auth-Token: <wazo_user_token>`, `Content-Type: application/json`.
 - **Body:**
@@ -678,10 +697,10 @@ Ví dụ response `200`. Dùng `id` trả về để gọi `PUT /api/call-groups
 
 - Lưu `request.id` để tra cứu sau. Nếu cùng tuyến còn đang chờ, gửi lại trả cùng ID và `created: false`. Yêu cầu xuất hiện trong tab **Chuyển site** của Admin. User tiếp tục dùng site hiện tại trong lúc chờ. Với `SITE_CHANGE_REQUIRED` khi đăng nhập site đích, dùng token còn hợp lệ ở site nguồn để gửi yêu cầu.
 
-#### 13) `GET /api/v1/me/site-change-requests/{request_id}` — Theo dõi trạng thái
+#### 13) `GET /api/v2/me/site-change-requests/{request_id}` — Theo dõi trạng thái
 
 - **Headers:** `X-Auth-Token: <wazo_user_token>`. **Path:** `request_id` là UUID lấy từ `request.id` ở bước trên. Không cần body.
-- **Ví dụ:** `GET /api/v1/me/site-change-requests/90568446-faf6-41d4-9bff-cd2e821fe921`.
+- **Ví dụ:** `GET /api/v2/me/site-change-requests/90568446-faf6-41d4-9bff-cd2e821fe921`.
 - **Response `200 OK`:** Trả `{"request": {...}}` với cùng các trường `id`, `from_site`, `from_site_label`, `to_site`, `to_site_label`, `status`, `created_at`, `updated_at` như phần 12.
 
   | `request.status` | Cách hiển thị |
@@ -893,9 +912,9 @@ Ví dụ response `200`. Dùng `id` trả về để gọi `PUT /api/call-groups
 
 ### 3.3. Test luồng chuyển site trên Postman
 
-1. Đăng nhập tài khoản test ở V1 bằng `POST {{backend_base}}/api/v1/login`; lưu trường `token` thành `wazo_user_token`. Gửi `GET {{backend_base}}/api/v1/me/site` với header `X-Auth-Token: {{wazo_user_token}}`, kiểm tra `site.key = v1`.
-2. Gửi `POST {{backend_base}}/api/v1/me/site-change-requests` với cùng header, `Content-Type: application/json` và body `{"to_site":"v3","reason":"Kiểm thử chuyển site"}`. Trong tab **Scripts → Post-response**, lưu ID bằng `pm.environment.set('site_change_request_id', pm.response.json().request.id)`.
-3. Gửi `GET {{backend_base}}/api/v1/me/site-change-requests/{{site_change_request_id}}` với token V1. Kiểm tra `request.status = pending`. Gửi lại POST cùng tuyến để kiểm tra trả cùng ID và `created: false`.
+1. Đăng nhập tài khoản test ở V1 bằng `POST {{backend_base}}/api/v2/login` với `"site": "v1"`; lưu trường `token` thành `wazo_user_token`. Gửi `GET {{backend_base}}/api/v2/me/site` với header `X-Auth-Token: {{wazo_user_token}}`, kiểm tra `site.key = v1`.
+2. Gửi `POST {{backend_base}}/api/v2/me/site-change-requests` với cùng header, `Content-Type: application/json` và body `{"to_site":"v3","reason":"Kiểm thử chuyển site"}`. Trong tab **Scripts → Post-response**, lưu ID bằng `pm.environment.set('site_change_request_id', pm.response.json().request.id)`.
+3. Gửi `GET {{backend_base}}/api/v2/me/site-change-requests/{{site_change_request_id}}` với token V1. Kiểm tra `request.status = pending`. Gửi lại POST cùng tuyến để kiểm tra trả cùng ID và `created: false`.
 4. Dùng token của tài khoản test khác với cùng ID để kiểm tra `404 SITE_CHANGE_NOT_FOUND`. Sau đó dùng Admin duyệt yêu cầu trên tenant test, đăng nhập V3 và dùng token V3 mới đọc lại cùng ID. Kết quả mong đợi là `approved` khi tổng đài đã tạo xong tài khoản đích. Duyệt trên Admin sẽ xóa tài khoản và dữ liệu SmartCall ở site nguồn theo luồng chuyển site.
 
 ## Phần 4. Mẫu tích hợp Android Java
@@ -1171,7 +1190,7 @@ Trong bảng dưới, `api` là `SmartCallHttp`, `token` là `session.token`, `t
 **Luồng site trên Android.** Dùng helper `SmartCallHttp` trên luồng nền. `token` lấy từ phiên đang đăng nhập, còn `selectedSiteKey` là khóa người dùng chọn từ `GET /api/sites`. Lưu `requestId` cùng tài khoản đang dùng để đọc lại sau khi đăng nhập site đích.
 
 ```java
-JSONObject site = api.json("GET", "/api/v1/me/site", token, null, null)
+JSONObject site = api.json("GET", "/api/v2/me/site", token, null, null)
         .getJSONObject("site");
 String currentSite = site.getString("key");
 
@@ -1179,12 +1198,12 @@ String currentSite = site.getString("key");
 JSONObject body = new JSONObject()
         .put("to_site", selectedSiteKey)
         .put("reason", "Chuyển nơi làm việc");
-JSONObject response = api.json("POST", "/api/v1/me/site-change-requests", token, null, body);
+JSONObject response = api.json("POST", "/api/v2/me/site-change-requests", token, null, body);
 String requestId = response.getJSONObject("request").getString("id");
 
 // Dùng token mới nếu người dùng đã đăng nhập lại tại site đích.
 JSONObject tracked = api.json(
-        "GET", "/api/v1/me/site-change-requests/" + requestId, token, null, null);
+        "GET", "/api/v2/me/site-change-requests/" + requestId, token, null, null);
 String status = tracked.getJSONObject("request").getString("status");
 ```
 

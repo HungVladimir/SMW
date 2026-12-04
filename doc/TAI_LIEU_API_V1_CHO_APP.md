@@ -1,17 +1,17 @@
 # Sáu API SmartCall v1 cho Android
 
-Các ví dụ dùng đường dẫn tương đối. Đặt base URL SmartCall của môi trường chạy trong App hoặc biến `{{backend_base}}` trên Postman. Host Wazo trả trong response đăng nhập dùng cho Wazo SDK.
+Các ví dụ dùng đường dẫn tương đối. Đặt base URL SmartCall của môi trường chạy trong App hoặc biến `{{backend_base}}` trên Postman. Host Wazo trả trong response đăng nhập dùng cho Wazo SDK. V1 sử dụng nhóm cấu hình tổng đài đơn `SMARTCALL_WAZO_*`. Luồng nhiều tenant dùng [API Android v2](TAI_LIEU_API_PUBLIC_CHO_APP.md#app-v2), với `site` là khóa khu vực như `v1` hoặc `v3`.
 
 | API | Header | Nguồn dữ liệu |
 | --- | --- | --- |
 | `POST /api/v1/login` | `X-SmartCall-Test-Key` | Wazo Confd tìm tài khoản theo email. Wazo Auth xác thực và cấp token. |
 | `POST /api/v1/register` | `X-SmartCall-Test-Key` | Wazo Confd cấp tài khoản và máy lẻ khi email chưa có. Wazo Auth cấp token. |
 | `GET /api/v1/avatar` | — | Máy chủ ảnh nội bộ qua SmartCall. |
-| `GET /api/v1/users` | `X-Auth-Token` | Danh bạ dùng chung với Web, chọn Dird hoặc PostgreSQL theo cấu hình. |
-| `GET /api/v1/search` | `X-Auth-Token` | SQL trực tiếp trên PostgreSQL Wazo sau khi kiểm tra quyền nguồn Dird nội bộ. |
+| `GET /api/v1/users` | `X-SmartCall-Test-Key` | Đọc toàn bộ danh bạ tenant cũ từ PostgreSQL. |
+| `GET /api/v1/search` | — | Tìm trong tenant cũ từ PostgreSQL. |
 | `GET /api/v1/favorite/user` | `X-Auth-Token` | Wazo Dird đọc dấu sao. Backend có thể tra thêm hồ sơ từ PostgreSQL. |
 
-Hai API ghi nhận `Content-Type: application/json`. Khóa thử nghiệm lấy từ môi trường test được quản trị viên cấp. API đăng ký và đăng nhập trả token Wazo ở trường `token`. Dùng giá trị đó cho `X-Auth-Token` ở các API danh bạ và Yêu thích. [Route và xác thực](../backend/main.py)
+Hai API ghi nhận `Content-Type: application/json`. Khóa thử nghiệm lấy từ môi trường test được quản trị viên cấp. API đăng ký và đăng nhập trả token Wazo ở trường `token`. Dùng giá trị đó cho `X-Auth-Token` ở API Yêu thích. [Route và xác thực](../backend/main.py)
 
 ## 1. Đăng nhập
 
@@ -76,16 +76,20 @@ GET /api/v1/avatar?id=an.nguyen%40example.com&size=md
 ## 4. Danh bạ
 
 ```http
-GET /api/v1/users?limit=30&offset=0
-X-Auth-Token: {{token}}
+GET /api/v1/users
+X-SmartCall-Test-Key: {{test_key}}
 ```
 
-`limit` mặc định 30 và tối đa 50. Dùng `total` và `offset` để tải trang tiếp. Route dùng chung handler với `/api/directory/contacts` và cũng nhận `term` cùng các bộ lọc của route đó.
+Route trả một lượt danh bạ đang hoạt động trong tenant cấu hình bằng `SMARTCALL_WAZO_TENANT_UUID`. Kết quả gồm `status`, `count` và `data`. Để phân trang theo tenant của token, dùng `GET /api/v2/users`.
 
 ```json
 {
-  "items": [{"uuid":"22222222-2222-4222-8222-222222222222","name":"Lê Việt Dũng","number":"1003","department":"QA"}],
-  "total": 1, "offset": 0, "refresh_state": "cached"
+  "status": "ok", "count": 1,
+  "data": [{
+    "id": 42, "uuid": "22222222-2222-4222-8222-222222222222",
+    "firstname": "Dũng", "lastname": "Lê Việt", "email": "dung.le@example.com",
+    "description": "QA", "department": "QA", "number": "1003", "source": "wazo_user"
+  }]
 }
 ```
 
@@ -93,12 +97,11 @@ X-Auth-Token: {{token}}
 
 ```http
 GET /api/v1/search?keyword=1003
-X-Auth-Token: {{token}}
 ```
 
 `keyword` lấy từ ô tìm kiếm, bắt buộc và dài 1–100 ký tự. Truy vấn dùng `ILIKE` theo họ tên, email, bộ phận hoặc máy lẻ của user hoạt động trong tenant. Dấu tiếng Việt được giữ nguyên, vì vậy dùng từ khóa có dấu đúng như dữ liệu nếu tìm tên đầy đủ. Ví dụ tìm chính xác tên có dấu có thể gửi `keyword=L%C3%AA%20Vi%E1%BB%87t%20D%C5%A9ng`.
 
-Backend yêu cầu token còn hiệu lực và nguồn nội bộ `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` mà token được quyền đọc. Route này truy vấn PostgreSQL trực tiếp. Cấu hình PostgreSQL và UUID nguồn cần có trên môi trường chạy.
+V1 giữ cách gọi cũ chỉ có `keyword` và truy vấn PostgreSQL theo `SMARTCALL_WAZO_TENANT_UUID`. Route trả thông tin danh bạ nội bộ theo hợp đồng hiện hành. V2 xác minh `X-Auth-Token` và quyền đọc nguồn trước khi tìm trong tenant của phiên.
 
 ```json
 {
@@ -111,7 +114,7 @@ Backend yêu cầu token còn hiệu lực và nguồn nội bộ `SMARTCALL_WAZ
 }
 ```
 
-Khi không khớp, `count` bằng 0 và `data` là mảng rỗng. Dùng `/api/v1/users?term=...` nếu App cần tìm theo mã nhân viên, hỗ trợ không dấu hoặc phân trang. [Truy vấn SQL](../backend/wazo_directory_db.py)
+Khi không khớp, `count` bằng 0 và `data` là mảng rỗng. Dùng `/api/v2/users?term=...` nếu App cần dùng bộ lọc và phân trang của Web. [Truy vấn SQL](../backend/wazo_directory_db.py)
 
 ## 6. Yêu thích
 
@@ -139,7 +142,7 @@ Khi chưa có dấu sao, trả `{"status":"ok","count":0,"data":[]}`. [Xử lý 
 
 1. Đặt `backend_base` và `test_key` theo môi trường thử nghiệm.
 2. Gọi login với tài khoản test. Nếu nhận `created: false`, gọi register. Lưu `token` khi `authenticated: true`.
-3. Gọi users, search và favorite với `X-Auth-Token`. Kiểm tra search bằng tên có dấu và máy lẻ.
-4. Gọi avatar và kiểm tra `Content-Type`. Gọi lại search bằng token trống để kiểm tra backend từ chối request.
+3. Gọi users với `X-SmartCall-Test-Key`, search với `keyword` và favorite với `X-Auth-Token`. Kiểm tra search bằng tên có dấu và máy lẻ.
+4. Gọi avatar và kiểm tra `Content-Type`. Gọi lại users không có test key để kiểm tra backend từ chối request.
 
 Các route cũ tiếp tục phục vụ client đang tích hợp. [Tài liệu API và mẫu Java hiện có](TAI_LIEU_API_PUBLIC_CHO_APP.md)

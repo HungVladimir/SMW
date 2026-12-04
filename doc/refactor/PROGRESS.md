@@ -2,7 +2,9 @@
 
 ## API site cho Android
 
-Thêm ba route `/api/v1/me` xác minh token người dùng để đọc site hiện tại, gửi và theo dõi yêu cầu chuyển site. Yêu cầu vào hàng chờ chuyển site hiện hành của Admin. Với tài khoản chỉ dùng App, định danh phục vụ chuyển site được tách khỏi liên kết Single ID. Sau khi cấp tài khoản đích, App đăng nhập lại để lấy token site mới và đọc trạng thái bằng ID cũ. [Hợp đồng API cho App](../TAI_LIEU_API_PUBLIC_CHO_APP.md#chuyen-site-app)
+Ba route `/api/v2/me` xác minh token người dùng để đọc site hiện tại, gửi và theo dõi yêu cầu chuyển site. Yêu cầu vào hàng chờ chuyển site hiện hành của Admin. Với tài khoản chỉ dùng App, định danh phục vụ chuyển site được tách khỏi liên kết Single ID. Sau khi cấp tài khoản đích, App đăng nhập lại để lấy token site mới và đọc trạng thái bằng ID cũ. [Hợp đồng API cho App](../TAI_LIEU_API_PUBLIC_CHO_APP.md#chuyen-site-app)
+
+Các API Android `/api/v1` giữ hợp đồng tổng đài đơn của bản công ty. Login, đăng ký, danh bạ, tìm kiếm và yêu thích theo site có đường dẫn riêng dưới `/api/v2`. [So sánh các route](../TAI_LIEU_API_PUBLIC_CHO_APP.md#app-v2)
 
 ## Hộp thoại thêm người dùng và phản hồi nhóm gọi
 
