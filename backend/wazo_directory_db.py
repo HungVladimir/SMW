@@ -29,7 +29,7 @@ WHERE u.tenant_uuid = $1
 ORDER BY u.id ASC, l.id ASC, e.id ASC;
 """.strip()
 
-# Đọc tenant cố định, mỗi user một máy lẻ hoạt động. Mẫu NULL chỉ dùng khi liệt kê v1.
+# Tìm trong tenant đã xác minh, chọn một máy lẻ hoạt động phù hợp cho mỗi user.
 SEARCH_USERS_SQL = """
 SELECT DISTINCT ON (u.id)
     u.id,
@@ -49,8 +49,7 @@ JOIN extensions e ON le.extension_id = e.id
 WHERE u.tenant_uuid = $1
     AND u.commented = 0
     AND (
-        $2::text IS NULL
-        OR u.firstname ILIKE $2
+        u.firstname ILIKE $2
         OR u.lastname ILIKE $2
         OR CONCAT_WS(' ', u.firstname, u.lastname) ILIKE $2
         OR CONCAT_WS(' ', u.lastname, u.firstname) ILIKE $2
@@ -416,7 +415,7 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         return resolve_directory_rows(records, source_name=source_name)
 
     # Tìm bằng mẫu tham số hóa và trả các trường Android cần, kèm tên nguồn nếu có.
-    async def search_users(self, tenant_uuid: str, keyword: str, *, source_name: str = "wazo_user") -> list[dict]:
+    async def search_users(self, tenant_uuid: str, keyword: str, *, source_name: str) -> list[dict]:
         tenant = _clean_text(tenant_uuid)
         term = _clean_text(keyword)
         # Từ khóa rỗng không được biến thành truy vấn trả toàn bộ tenant.
@@ -424,18 +423,7 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
             return []
         # Giữ %, _ và dấu gạch chéo của đầu vào ở dạng ký tự thường trong mẫu ILIKE.
         escaped_term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return await self._read_android_contacts(tenant, f"%{escaped_term}%", source_name)
-
-    # Liệt kê toàn bộ danh bạ tenant cũ cho v1, độc lập với danh sách site mới.
-    async def get_all_users(self) -> list[dict]:
-        tenant = _clean_text(self.settings.wazo_tenant_uuid)
-        if not tenant:
-            return []
-        return await self._read_android_contacts(tenant, None, "wazo_user")
-
-    # Chuẩn hóa cùng một cấu trúc danh bạ cho thao tác liệt kê và tìm kiếm Android.
-    async def _read_android_contacts(self, tenant: str, pattern: str | None, source_name: str) -> list[dict]:
-        records = await self._fetch_records(SEARCH_USERS_SQL, tenant, pattern)
+        records = await self._fetch_records(SEARCH_USERS_SQL, tenant, f"%{escaped_term}%")
         contacts = []
         for record in records:
             department = _clean_text(record.get("description"))

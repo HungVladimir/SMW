@@ -72,7 +72,7 @@ class Store:
         )
         self.pg = pg_db or PostgresAppDB(settings, pool_factory=pg_pool_factory)
 
-    # Mở pool PostgreSQL và đảm bảo 6 bảng nghiệp vụ sẵn sàng khi khởi động ứng dụng.
+    # Mở pool PostgreSQL và đảm bảo các bảng nghiệp vụ sẵn sàng khi khởi động.
     async def start(self) -> None:
         await self.pg.start()
 
@@ -104,6 +104,21 @@ class Store:
     # Mọi dữ liệu phiên đều có thời hạn; không tạo key sống vô hạn.
     async def put(self, resource, identifier, value, ttl):
         await self.redis.set(self.key(resource, identifier), json.dumps(value), ex=max(1, int(ttl)))
+
+    # Giữ dấu payload đã dùng giữa các worker, trước khi gọi bất kỳ thao tác ghi nào lên tổng đài.
+    async def consume_mobile_nonce(self, nonce_hash, ttl):
+        return bool(await self.redis.set(self.key("mobile_nonce", nonce_hash), "1", nx=True, ex=ttl))
+
+    # Đọc mapping từ cơ sở dữ liệu, khớp chính xác package và không dùng site mặc định khi thiếu.
+    async def site_for_package(self, package_name):
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT site_key
+            FROM {schema}.app_package_sites
+            WHERE package_name = $1""",
+            package_name,
+        )
+        return row["site_key"] if row else ""
 
     # Xóa phiên server khi đăng xuất; không đụng mapping tài khoản.
     async def delete(self, resource, identifier):

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "7f6b9a10-2611-4026-9801-smartcall0001",
     "name": "SmartCall - Open Ports & Wrapper Suite",
-    "description": "Bộ test Postman cho các cổng và đầu API đang mở (không bị chặn) trên SmartCall Backend (port 8801 hoặc qua Vite proxy port 8800): /api/health, /api/wrapper/contexts, /api/register, toàn bộ 5 nhóm Wazo trong POST /api/wrapper (confd, dird, chatd, calld, call-logd) và các API User Token (/api/directory/*, /api/call-groups).",
+    "description": "Bộ request SmartCall để kiểm tra health, Android v1 và các route danh bạ/nhóm gọi của Web.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -30,8 +30,13 @@
             "header": [],
             "url": {
               "raw": "{{backend_base}}/api/health",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "health"]
+              "host": [
+                "{{backend_base}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ]
             },
             "description": "Kiểm tra trực tiếp tiến trình FastAPI ở {{backend_base}} (mặc định http://127.0.0.1:8801). Không cần key hay token."
           }
@@ -57,8 +62,13 @@
             "header": [],
             "url": {
               "raw": "{{public_origin}}/api/health",
-              "host": ["{{public_origin}}"],
-              "path": ["api", "health"]
+              "host": [
+                "{{public_origin}}"
+              ],
+              "path": [
+                "api",
+                "health"
+              ]
             },
             "description": "Kiểm tra cổng Frontend Vite (http://localhost:8800) chuyển tiếp /api sang backend 8801. Chỉ chạy được khi đã bật npm run dev."
           }
@@ -66,656 +76,77 @@
       ]
     },
     {
-      "name": "1. Wrapper Admin & Register (Port 8801 / 8800, chỉ cần X-SmartCall-Test-Key)",
+      "name": "Android v1",
       "item": [
         {
-          "name": "1.1 Pilot - GET /api/wrapper/contexts",
+          "name": "Đăng nhập bằng payload mới",
           "event": [
             {
               "listen": "test",
               "script": {
+                "type": "text/javascript",
                 "exec": [
-                  "pm.test('Đọc danh sách context thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  const data = pm.response.json();",
-                  "  pm.expect(data.items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
+                  "if (pm.response.code === 200) {",
+                  "  const result = pm.response.json();",
+                  "  if (result.authenticated && result.token) pm.environment.set('wazo_user_token', result.token);",
+                  "}"
+                ]
               }
             }
           ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payload\": \"{{mobile_payload}}\"\n}"
+            },
+            "url": "{{backend_base}}/api/v1/auth",
+            "description": "Lấy payload mới từ Android cho đúng site trước mỗi lần gửi."
+          }
+        },
+        {
+          "name": "Danh bạ",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Accept", "value": "application/json" }
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
+              }
             ],
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper/contexts?limit=30&offset=0",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper", "contexts"],
-              "query": [
-                { "key": "limit", "value": "30" },
-                { "key": "offset", "value": "0" }
-              ]
-            },
-            "description": "Endpoint đọc context bản thử đầu tiên. Yêu cầu X-SmartCall-Test-Key."
+            "url": "{{backend_base}}/api/v1/users?limit=30&offset=0"
           }
         },
         {
-          "name": "1.2 Confd - Đọc danh sách user (lấy target_user_uuid)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Wrapper Confd GET /users thành công và đã lọc secret', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  const data = pm.response.json();",
-                  "  pm.expect(data.items).to.be.an('array');",
-                  "  if (data.items.length > 0) {",
-                  "    pm.expect(data.items[0]).to.not.have.property('auth');",
-                  "    pm.expect(data.items[0]).to.not.have.property('userfield');",
-                  "  }",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/confd/1.1/users\",\n  \"query\": {\n    \"limit\": 10,\n    \"offset\": 0,\n    \"recurse\": false\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Chạy bước này đầu tiên để lấy uuid của một user bất kỳ trong items[].uuid gán vào biến môi trường {{target_user_uuid}}."
-          }
-        },
-        {
-          "name": "1.3 Confd - Đọc hồ sơ + description của user khác theo UUID",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc hồ sơ user qua Wrapper thành công và không lộ trường nhạy cảm', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  const data = pm.response.json();",
-                  "  pm.expect(data).to.have.property('uuid');",
-                  "  pm.expect(data).to.not.have.property('auth');",
-                  "  pm.expect(data).to.not.have.property('password');",
-                  "  pm.expect(data).to.not.have.property('userfield');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/confd/1.1/users/{{target_user_uuid}}\",\n  \"query\": {\n    \"view\": \"directory\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Ca kiểm chứng chính: user thường gọi trực tiếp Wazo bị từ chối quyền, gọi qua /api/wrapper lấy được description và thông tin công khai của user khác."
-          }
-        },
-        {
-          "name": "1.4 Confd - Cập nhật description cho user (PUT)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Cập nhật description thành công (204 -> 200 ok)', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().ok).to.eql(true);",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"PUT\",\n  \"path\": \"/api/confd/1.1/users/{{target_user_uuid}}\",\n  \"body\": {\n    \"description\": \"{{test_department}}\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Nên dùng UUID của tài khoản thử để tránh ghi đè dữ liệu người thật."
-          }
-        },
-        {
-          "name": "1.5 Confd - Đọc contexts qua POST /api/wrapper",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc contexts qua POST /api/wrapper thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/confd/1.1/contexts\",\n  \"query\": {\n    \"limit\": 30,\n    \"offset\": 0\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Riêng GET /api/confd/1.1/contexts qua wrapper chỉ nhận đúng 2 tham số query kiểu số nguyên: limit (1..50) và offset (0..10000)."
-          }
-        },
-        {
-          "name": "1.6 Confd - Đọc SIP templates (nhánh endpoints/sip duy nhất được mở)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc SIP templates được phép qua Wrapper', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/confd/1.1/endpoints/sip/templates\",\n  \"query\": {\n    \"limit\": 20,\n    \"offset\": 0,\n    \"recurse\": false\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Trong các đường dẫn /endpoints/sip, wrapper chỉ cho phép GET /api/confd/1.1/endpoints/sip/templates và /templates/..."
-          }
-        },
-        {
-          "name": "1.7 Confd - Đọc danh sách extensions & infos",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc extensions qua Wrapper thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/confd/1.1/extensions\",\n  \"query\": {\n    \"limit\": 20,\n    \"offset\": 0,\n    \"recurse\": false\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Đọc danh sách máy lẻ qua /api/confd/1.1/extensions. Có thể đổi path thành /api/confd/1.1/infos (bỏ query) để xem phiên bản Wazo."
-          }
-        },
-        {
-          "name": "1.8 Dird - Lấy nguồn danh bạ Wazo (lấy source_uuid)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc danh sách nguồn danh bạ Wazo thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/dird/0.1/backends/wazo/sources\",\n  \"query\": {\n    \"limit\": 20,\n    \"offset\": 0\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Endpoint quản trị (dird.backends.wazo.sources.read). Copy items[0].uuid vào biến {{source_uuid}} để dùng ở bước 1.9."
-          }
-        },
-        {
-          "name": "1.9 Dird - Đọc danh bạ từ nguồn Wazo theo source_uuid",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc danh bạ nguồn Dird qua Wrapper thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/dird/0.1/backends/wazo/sources/{{source_uuid}}/contacts\",\n  \"query\": {\n    \"limit\": 20,\n    \"offset\": 0\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Cần điền {{source_uuid}} lấy từ bước 1.8."
-          }
-        },
-        {
-          "name": "1.10 Dird - Tra cứu theo từ khóa / máy lẻ (lookup)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Tra cứu Dird qua Wrapper thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/dird/0.1/directories/lookup/default\",\n  \"query\": {\n    \"term\": \"{{lookup_term}}\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Bắt buộc truyền query.term (ví dụ số máy lẻ hoặc tên)."
-          }
-        },
-        {
-          "name": "1.11 Chatd - Trạng thái dịch vụ & Presence user",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc presence qua Chatd Wrapper thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/chatd/1.0/users/presences\",\n  \"query\": {\n    \"user_uuid\": \"{{target_user_uuid}}\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Đọc trạng thái online/busy/dnd của user bất kỳ theo {{target_user_uuid}}. Hoặc đổi path thành /api/chatd/1.0/status (bỏ query) để kiểm tra tình trạng wazo-chatd."
-          }
-        },
-        {
-          "name": "1.12 Calld - Danh sách cuộc gọi đang diễn ra trong tenant",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc danh sách cuộc gọi Calld (quyền admin) thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/calld/1.0/calls\",\n  \"query\": {\n    \"recurse\": false\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "User thường không có ACL calld.calls.read để đọc toàn bộ cuộc gọi; gọi qua Wrapper sẽ trả về các cuộc gọi đang chạy trong tenant."
-          }
-        },
-        {
-          "name": "1.13 Call-Logd - Lịch sử cuộc gọi (CDR) toàn tenant",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Đọc CDR toàn tenant qua Call-Logd Wrapper thành công', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  pm.expect(pm.response.json().items).to.be.an('array');",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"method\": \"GET\",\n  \"path\": \"/api/call-logd/1.0/cdr\",\n  \"query\": {\n    \"limit\": 10,\n    \"offset\": 0,\n    \"order\": \"start\",\n    \"direction\": \"desc\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/wrapper",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "wrapper"]
-            },
-            "description": "Đọc lịch sử CDR toàn tenant (call-logd.cdr.read) mà token user thường không đọc được. Có thể đổi path thành /api/call-logd/1.0/users/{{target_user_uuid}}/cdr để xem riêng 1 user."
-          }
-        },
-        {
-          "name": "1.14 Check Email tồn tại chưa (POST /api/register/check-email)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Check email POST trả 200 OK, kèm token nếu email đã tồn tại và không lộ secret', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  const data = pm.response.json();",
-                  "  pm.expect(data).to.have.property('exists');",
-                  "  pm.expect(data).to.have.property('authenticated');",
-                  "  if (data.exists && data.user) {",
-                  "    pm.expect(data.user).to.not.have.property('auth');",
-                  "    pm.expect(data.user).to.not.have.property('password');",
-                  "    pm.expect(data.user).to.not.have.property('userfield');",
-                  "    pm.environment.set('target_user_uuid', data.user.user_uuid);",
-                  "  }",
-                  "  if (data.token) {",
-                  "    pm.environment.set('wazo_user_token', data.token);",
-                  "  }",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"{{test_email}}\",\n  \"client_id\": \"postman-lab\"\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/register/check-email",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "register", "check-email"]
-            },
-            "description": "Kiểm tra email đã tồn tại trên Wazo chưa. Nếu chưa có -> trả {exists: false, authenticated: false, token: '', user: null}. Nếu đã có -> trả {exists: true, authenticated: true, token, refresh_token, user: {...}} để đăng nhập ngay."
-          }
-        },
-        {
-          "name": "1.15 Check Email tồn tại chưa (GET /api/register/check-email)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Check email GET trả 200 OK và lưu token nếu có', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  const data = pm.response.json();",
-                  "  pm.expect(data).to.have.property('exists');",
-                  "  if (data.exists && data.user) {",
-                  "    pm.environment.set('target_user_uuid', data.user.user_uuid);",
-                  "  }",
-                  "  if (data.token) {",
-                  "    pm.environment.set('wazo_user_token', data.token);",
-                  "  }",
-                  "});"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
+          "name": "Tìm kiếm",
           "request": {
             "method": "GET",
             "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Accept", "value": "application/json" }
-            ],
-            "url": {
-              "raw": "{{backend_base}}/api/register/check-email?email={{test_email}}&client_id=postman-lab",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "register", "check-email"],
-              "query": [
-                { "key": "email", "value": "{{test_email}}" },
-                { "key": "client_id", "value": "postman-lab" }
-              ]
-            },
-            "description": "Biến thể GET trên URL của /api/register/check-email; nếu email đã tồn tại cũng trả luôn token và refresh_token."
-          }
-        },
-        {
-          "name": "1.16 Register - Tìm hoặc Tạo user + nhận token (POST /api/register)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "pm.test('Register trả 200 OK (tạo mới hoặc trả thông tin tài khoản đã có)', function () {",
-                  "  pm.response.to.have.status(200);",
-                  "  const data = pm.response.json();",
-                  "  pm.expect(data).to.have.property('user_uuid');",
-                  "  pm.expect(data).to.have.property('created');",
-                  "  pm.expect(data).to.have.property('exists');",
-                  "  pm.environment.set('target_user_uuid', data.user_uuid);",
-                  "  if (data.token) {",
-                  "    pm.environment.set('wazo_user_token', data.token);",
-                  "  }",
-                  "});"
-                ],
-                "type": "text/javascript"
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
               }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              { "key": "X-SmartCall-Test-Key", "value": "{{wrapper_test_key}}" },
-              { "key": "Content-Type", "value": "application/json" }
             ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"firstname\": \"Test\",\n  \"lastname\": \"User 01\",\n  \"username\": \"postman.test01\",\n  \"email\": \"{{test_email}}\",\n  \"department\": \"{{test_department}}\",\n  \"client_id\": \"postman-lab\"\n}"
-            },
-            "url": {
-              "raw": "{{backend_base}}/api/register",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "register"]
-            },
-            "description": "Nếu {{test_email}} chưa tồn tại: tạo user thật trên Wazo (chiếm 1 máy lẻ trống) và trả created=true, exists=false, authenticated=true, token. Nếu {{test_email}} đã tồn tại: KHÔNG lỗi 409 mà trả 200 OK với created=false, exists=true, thông tin user hiện có (và token mới nếu tài khoản cho phép đăng nhập)."
-          }
-        }
-      ]
-    },
-    {
-      "name": "API danh bạ cho App",
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('API trả danh sách thành công', function () {",
-              "  pm.response.to.have.status(200);",
-              "  pm.expect(pm.response.json().items).to.be.an('array');",
-              "});"
-            ]
-          }
-        }
-      ],
-      "item": [
-        {
-          "name": "Danh sách người dùng",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
-            "url": {
-              "raw": "{{backend_base}}/api/user?limit=50&offset=0",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "user"],
-              "query": [{ "key": "limit", "value": "50" }, { "key": "offset", "value": "0" }]
-            },
-            "description": "Đọc danh bạ theo quyền của token. Tăng offset thêm 50 cho tới khi đã lấy đủ total."
+            "url": "{{backend_base}}/api/v1/search?keyword={{lookup_term}}"
           }
         },
         {
-          "name": "Danh sách bộ phận",
+          "name": "Yêu thích",
           "request": {
             "method": "GET",
-            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
-            "url": {
-              "raw": "{{backend_base}}/api/department",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "department"]
-            },
-            "description": "Lấy tên bộ phận từ items để dùng cho request Người dùng thuộc bộ phận."
-          }
-        },
-        {
-          "name": "Người dùng thuộc bộ phận",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
-            "url": {
-              "raw": "{{backend_base}}/api/department/user?department={{test_department}}",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "department", "user"],
-              "query": [{ "key": "department", "value": "{{test_department}}" }]
-            },
-            "description": "Đặt test_department theo tên trả về từ API bộ phận. Dùng __unassigned__ để đọc mục chưa khai báo khi có has_unassigned."
-          }
-        },
-        {
-          "name": "Người dùng yêu thích của tài khoản",
-          "request": {
-            "method": "GET",
-            "header": [{ "key": "X-Auth-Token", "value": "{{wazo_user_token}}" }],
-            "url": {
-              "raw": "{{backend_base}}/api/favorite/user",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "favorite", "user"]
-            },
-            "description": "Trả items từ Yêu thích Wazo Dird của chủ token. Dùng cùng backend_base ở cả chế độ dird và postgres."
+            "header": [
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
+              }
+            ],
+            "url": "{{backend_base}}/api/v1/favorite/user"
           }
         }
       ]
@@ -742,13 +173,25 @@
           "request": {
             "method": "GET",
             "header": [
-              { "key": "X-Auth-Token", "value": "{{wazo_user_token}}" },
-              { "key": "Accept", "value": "application/json" }
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
             ],
             "url": {
               "raw": "{{backend_base}}/api/directory/departments",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "directory", "departments"]
+              "host": [
+                "{{backend_base}}"
+              ],
+              "path": [
+                "api",
+                "directory",
+                "departments"
+              ]
             },
             "description": "Không truyền source thì backend tự lấy nguồn Wazo đầu tiên trong profile của token."
           }
@@ -772,17 +215,38 @@
           "request": {
             "method": "GET",
             "header": [
-              { "key": "X-Auth-Token", "value": "{{wazo_user_token}}" },
-              { "key": "Accept", "value": "application/json" }
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
             ],
             "url": {
               "raw": "{{backend_base}}/api/directory/contacts?term=a&limit=20&offset=0",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "directory", "contacts"],
+              "host": [
+                "{{backend_base}}"
+              ],
+              "path": [
+                "api",
+                "directory",
+                "contacts"
+              ],
               "query": [
-                { "key": "term", "value": "a" },
-                { "key": "limit", "value": "20" },
-                { "key": "offset", "value": "0" }
+                {
+                  "key": "term",
+                  "value": "a"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
               ]
             },
             "description": "Tìm chung theo tên/máy lẻ/email/mã nhân viên/bộ phận bằng {{wazo_user_token}}."
@@ -807,13 +271,24 @@
           "request": {
             "method": "GET",
             "header": [
-              { "key": "X-Auth-Token", "value": "{{wazo_user_token}}" },
-              { "key": "Accept", "value": "application/json" }
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
             ],
             "url": {
               "raw": "{{backend_base}}/api/call-groups",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "call-groups"]
+              "host": [
+                "{{backend_base}}"
+              ],
+              "path": [
+                "api",
+                "call-groups"
+              ]
             },
             "description": "Đọc các nhóm gọi của chủ token trong SQLite."
           }
@@ -837,9 +312,18 @@
           "request": {
             "method": "POST",
             "header": [
-              { "key": "X-Auth-Token", "value": "{{wazo_user_token}}" },
-              { "key": "Origin", "value": "{{public_origin}}" },
-              { "key": "Content-Type", "value": "application/json" }
+              {
+                "key": "X-Auth-Token",
+                "value": "{{wazo_user_token}}"
+              },
+              {
+                "key": "Origin",
+                "value": "{{public_origin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
             ],
             "body": {
               "mode": "raw",
@@ -847,8 +331,13 @@
             },
             "url": {
               "raw": "{{backend_base}}/api/call-groups",
-              "host": ["{{backend_base}}"],
-              "path": ["api", "call-groups"]
+              "host": [
+                "{{backend_base}}"
+              ],
+              "path": [
+                "api",
+                "call-groups"
+              ]
             },
             "description": "Khác với /api/wrapper và /api/register, các POST ngoài wrapper bắt buộc phải gửi header Origin bằng {{public_origin}} (http://localhost:8800), nếu thiếu sẽ bị 403 ORIGIN_INVALID. Cần điền 2 UUID khác nhau (và khác chính mình) vào {{member_a}}, {{member_b}}."
           }

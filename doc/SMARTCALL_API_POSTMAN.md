@@ -1,6 +1,6 @@
 # Tài liệu API SmartCall & Hướng dẫn Test chi tiết trên Postman
 
-Tài liệu đối chiếu trực tiếp mã nguồn nhánh `codex/refactor-architecture` (bao gồm các cổng mở `/api/wrapper`, `/api/register`, `/api/directory`, `/api/call-groups`, `/api/avatar`, chuẩn hóa `employeeNumber` và lớp đọc danh bạ chỉ đọc từ PostgreSQL Wazo).
+**Hợp đồng Android hiện hành:** dùng [Tài liệu API Public cho Android](TAI_LIEU_API_PUBLIC_CHO_APP.md), [collection cập nhật](postman/SmartCall_Open_Endpoints.postman_collection.json) và [environment](postman/SmartCall_Local.postman_environment.json). Các ví dụ về wrapper và đăng ký bằng test key bên dưới thuộc luồng đã gỡ. Những phần còn lại cung cấp tham chiếu tổng đài và Web.
 
 Tài liệu được tách rạch ròi theo **5 phần chính** để người mới đọc có thể hiểu ngay và mở Postman test theo từng bước:
 1. **Phần 0 — Chuẩn bị Postman & Cách lấy từng biến đầu vào từ số 0**

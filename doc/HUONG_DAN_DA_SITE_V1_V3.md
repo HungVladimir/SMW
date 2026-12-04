@@ -1,6 +1,6 @@
 # Hướng dẫn kiến trúc, luồng chạy và cấu hình đa khu vực V1 / V3
 
-Hướng dẫn này dành cho người vận hành Web, Admin, tổng đài và cơ sở dữ liệu. Đội Android xem hợp đồng, mẫu Java và cách test Postman tại [Tài liệu API App, mục chuyển site](TAI_LIEU_API_PUBLIC_CHO_APP.md#chuyen-site-app).
+Hướng dẫn này dành cho người vận hành Web, Admin, tổng đài và cơ sở dữ liệu. Đội Android xem hợp đồng, mẫu Java và cách test Postman tại [Tài liệu API App, mục chuyển site](TAI_LIEU_API_PUBLIC_CHO_APP.md#hop-dong-api).
 
 Tài liệu này tổng hợp toàn bộ thay đổi sau đợt triển khai hỗ trợ **đa khu vực (multi-site: V1 / V3, máy lẻ 5 chữ số)** trên `Smart_Call_Web_Refactor` (nhánh `codex/refactor-architecture`), kèm hướng dẫn chỉnh `.env`, ví dụ JSON trực quan và bảng đối chiếu trạng thái toàn bộ API để bạn nghiệm thu trực tiếp.
 
@@ -16,7 +16,7 @@ Tài liệu này tổng hợp toàn bộ thay đổi sau đợt triển khai h�
 | `v3` | **V3** | `9162a1d7-53b2-46d4-b3d0-1ffe0a313e27` | `ctx-v3-internal-2ddfd3aa-e6b8-4a05-9717-265df2ddd70e` | `30001`–`60000` (**5 số**) | `e94c8d58-493c-4146-bff9-2f88eb333db5` |
 
 ### 1.2. Cấu trúc Database PostgreSQL (`schema smartcall`)
-**Không tách 2 database hay nhân đôi bảng V1/V3.** Các bảng cũ (`identities`, `directory_employee_ids`, `sso_registration_requests`, `saved_call_groups`) đều đã có sẵn cột `tenant`. Hệ thống bổ sung thêm **2 bảng mới** trong [backend/postgres_store.py](../backend/postgres_store.py):
+**Không tách 2 database hay nhân đôi bảng V1/V3.** Các bảng cũ (`identities`, `directory_employee_ids`, `sso_registration_requests`, `saved_call_groups`) đều đã có sẵn cột `tenant`. Hệ thống bổ sung thêm **các bảng đa site** trong [backend/postgres_store.py](../backend/postgres_store.py):
 
 | Bảng mới | Khóa & Ràng buộc | Lưu gì & dùng để làm gì? |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ flowchart LR
 Hiện tôi đã điền sẵn cấu hình `V1` và `V3` theo kết quả SQL của bạn vào cuối file [backend/.env](../backend/.env):
 
 ```dotenv
-# Site mặc định khi client App bỏ trống trường site hoặc khi Web chưa nhận ?site=...
+# Site mặc định cho các luồng Web hoặc Admin khi không có site cụ thể.
 SMARTCALL_DEFAULT_SITE=v1
 
 # Danh sách toàn bộ khu vực (hỗ trợ 2, 3+ site mà không cần sửa code)
@@ -136,14 +136,12 @@ SMARTCALL_SITES_JSON='[{"key":"v1","label":"V1","wazo_url":"https://107.126.11.1
 | **Hệ thống & Site** | `GET /api/health` | **Giữ nguyên** | Không đổi (`{"status": "ok"}`). |
 | **Hệ thống & Site** | `GET /api/sites` | **Mới (Public)** | Trả danh sách site (`key`, `label`, `wazo_url`, `extension_digits`) và `default_site`. |
 | **Ảnh đại diện** | `GET /api/avatar`, `GET /api/v1/avatar` | **Giữ nguyên** | Không đổi. |
-| **App Đăng ký / Kiểm tra** | `GET /api/register/check-email`, `POST /api/register/check-email` | Khóa thử nghiệm | `site` là tùy chọn. Nếu tìm thấy tài khoản ở site khác site đã chọn, phản hồi `200` có `reason: "SITE_CHANGE_REQUIRED"` và `authenticated: false`. |
-| **App Đăng ký / Login đa site** | `POST /api/v2/login`, `POST /api/v2/register` | Khóa thử nghiệm | Khi chọn sai site, login trả `200` với `reason: "SITE_CHANGE_REQUIRED"`, còn register trả `409 SITE_CHANGE_REQUIRED`. Đăng ký email mới mà bỏ `site` sẽ dùng site mặc định. |
-| **App & Web Danh bạ** | `GET /api/user`, `GET /api/department`, `GET /api/department/user`, `GET /api/favorite/user`, `GET /api/directory/contacts`, `GET /api/directory/members`, `GET /api/directory/departments`, `GET /api/v2/users`, `GET /api/v2/search`, `GET /api/v2/favorite/user` | `X-Auth-Token` | Backend xác minh tenant từ token và giới hạn dữ liệu theo site của phiên. |
+| **Android đăng nhập** | `POST /api/v1/auth` | Payload mã hóa | Tra package để cấp phiên, tạo tài khoản hoặc tự chuyển sang site được cấp. |
+| **Android danh bạ** | `GET /api/v1/users`, `GET /api/v1/search`, `GET /api/v1/favorite/user` | `X-Auth-Token` | Đọc dữ liệu theo tenant đã xác minh từ token. |
+| **Web danh bạ** | `GET /api/directory/contacts`, `GET /api/directory/members`, `GET /api/directory/departments` | `X-Auth-Token` | Web dùng route hiện có để đọc dữ liệu theo site của phiên. |
 | **App & Web Nhóm gọi** | `GET / POST /api/call-groups`, `PUT / DELETE /api/call-groups/{group}` | **Hoạt động & Không đổi đầu vào** | Tự động lưu và lọc theo `site.tenant_uuid` suy ra từ `X-Auth-Token`. |
 | **Web SSO** | `GET /api/auth/login`, `GET /api/auth/callback`, `GET /api/auth/user_info`, `POST /api/auth/wazo-session`, `POST /api/auth/logout` | **Hoạt động (có mở rộng)** | `login` nhận `?site=...` (tùy chọn); `user_info` trả thêm `selected_site`, `assigned_site`, `site`; `wazo-session` nhận `site` tùy chọn, trả thêm `site` hoặc `409 SITE_CHANGE_REQUIRED` nếu lệch site. |
 | **Web Chuyển site** | `POST /api/auth/site-change-request` | **Mới (Web Session + CSRF)** | Tạo yêu cầu chuyển từ site hiện tại sang `to_site` kèm `reason`. |
-| **App Chuyển site** | Nhóm `/api/v2/me/*` | `X-Auth-Token` | Đọc site hiện tại, gửi và theo dõi yêu cầu của chính chủ token. Admin duyệt ở cùng tab **Chuyển site**. [Hợp đồng API App](TAI_LIEU_API_PUBLIC_CHO_APP.md#chuyen-site-app) |
-| **App phiên bản cũ** | Nhóm `/api/v1/*` | Theo từng API | Login, register, users, search và favorite dùng lại cấu hình tổng đài đơn `SMARTCALL_WAZO_*` theo hợp đồng Android v1. [Hợp đồng API v1](TAI_LIEU_API_V1_CHO_APP.md) |
 | **Admin** | `GET /api/admin/sites`, `GET /api/admin/site-changes`, `POST /api/admin/site-changes/{id}/approve`, `POST /api/admin/site-changes/{id}/reject` | **Mới (Admin Session)** | Quản lý và duyệt chuyển site. |
 | **Admin phê duyệt và danh bạ** | `GET /api/admin/approvals`, `POST /api/admin/approvals/approve`, `POST /api/admin/approvals/reject`, `GET /api/admin/directory/contacts`, `GET /api/admin/directory/departments` | Phiên Admin | Dùng `?site=` trên các route đọc để lọc/chọn site. Thẻ phê duyệt có `site_key` và `site_label`. |
 
@@ -230,37 +228,11 @@ SMARTCALL_SITES_JSON='[{"key":"v1","label":"V1","wazo_url":"https://107.126.11.1
   }
   ```
 
-#### 4) App kiểm tra email không truyền `site` (tự dò site cho đội App): `POST /api/register/check-email`
-- **Headers:** `X-SmartCall-Test-Key: <key>`
-- **Request (tối giản như cũ, không truyền `site`):**
-  ```json
-  {
-    "email": "nhanvien@samsung.com",
-    "client_id": "smartcall-android"
-  }
-  ```
-- **Response `200 OK` (nếu user đang ở V3):**
-  ```json
-  {
-    "exists": true,
-    "email": "nhanvien@samsung.com",
-    "authenticated": true,
-    "reason": "",
-    "token": "<wazo_user_token_cua_v3>",
-    "refresh_token": "<refresh_token>",
-    "host": "https://107.126.11.126:9443",
-    "tenant_uuid": "9162a1d7-53b2-46d4-b3d0-1ffe0a313e27",
-    "site": "v3",
-    "site_label": "V3",
-    "extension_digits": 5,
-    "user": {
-      "user_uuid": "...",
-      "username": "nhanvien",
-      "extension": "34567"
-    }
-  }
-  ```
-- Sau khi có `token`, App gọi tiếp `GET /api/user`, `GET /api/department`, `GET /api/favorite/user`, `GET /api/call-groups` với `X-Auth-Token: <token>` **y hệt trước đây**, backend tự động trả đúng danh bạ và nhóm gọi của **V3**.
+#### 4) Android theo site đã được cấp
+
+Android gửi `POST /api/v1/auth` với một `payload` mới. Backend xác minh tính toàn vẹn và thời hạn, tra bảng `smartcall.app_package_sites` để tìm site đích, rồi đối chiếu tài khoản hiện tại. Nếu khác site trong cấu hình, backend dùng quy trình xóa nguồn và cấp đích ở mục 2.2, ghi nhận người xử lý là `smartcall-android`. App nhận token site đích sau khi cấp phiên thành công. Web tiếp tục gửi yêu cầu để Admin duyệt.
+
+Hai hàng mapping mặc định do backend khởi tạo là `com.display.launchv1 → v1` và `com.display.launchv3 → v3`. Có thể cập nhật `site_key` cho một package trong PostgreSQL. Thay đổi mapping sẽ áp dụng cho lần đăng nhập Android tiếp theo. Backend yêu cầu `SMARTCALL_SITES_JSON` chứa site đích, đồng thời cần `SMARTCALL_AUTH_AES_KEY_BASE64` và payload có hạn phù hợp. [Hợp đồng Android và test Postman](TAI_LIEU_API_PUBLIC_CHO_APP.md)
 
 ---
 

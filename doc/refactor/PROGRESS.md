@@ -1,10 +1,8 @@
 # Nhật ký refactor SmartCall Web
 
-## API site cho Android
+## API Android v1 theo package
 
-Ba route `/api/v2/me` xác minh token người dùng để đọc site hiện tại, gửi và theo dõi yêu cầu chuyển site. Yêu cầu vào hàng chờ chuyển site hiện hành của Admin. Với tài khoản chỉ dùng App, định danh phục vụ chuyển site được tách khỏi liên kết Single ID. Sau khi cấp tài khoản đích, App đăng nhập lại để lấy token site mới và đọc trạng thái bằng ID cũ. [Hợp đồng API cho App](../TAI_LIEU_API_PUBLIC_CHO_APP.md#chuyen-site-app)
-
-Các API Android `/api/v1` giữ hợp đồng tổng đài đơn của bản công ty. Login, đăng ký, danh bạ, tìm kiếm và yêu thích theo site có đường dẫn riêng dưới `/api/v2`. [So sánh các route](../TAI_LIEU_API_PUBLIC_CHO_APP.md#app-v2)
+Android gửi payload AES-GCM ngắn hạn qua `POST /api/v1/auth`. PostgreSQL lưu mapping package V1/V3, Redis chặn dùng lại payload và khóa xử lý theo email. Backend cấp mới, đăng nhập hoặc dùng luồng chuyển site hiện có để cấp ở site đích. App dùng token mới cho ba API danh bạ v1. Luồng chuyển site Web vẫn qua phê duyệt Admin. Các route Android tạm thời đã được gỡ. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)
 
 ## Hộp thoại thêm người dùng và phản hồi nhóm gọi
 

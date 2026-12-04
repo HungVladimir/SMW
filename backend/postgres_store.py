@@ -168,6 +168,16 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         )""".strip(),
         f"CREATE INDEX IF NOT EXISTS user_site_assignments_tenant_email ON {valid_schema}.user_site_assignments (tenant_uuid, email)",
         f"CREATE INDEX IF NOT EXISTS user_site_assignments_site_key ON {valid_schema}.user_site_assignments (site_key)",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.app_package_sites (
+            package_name TEXT PRIMARY KEY,
+            site_key TEXT NOT NULL
+        )""".strip(),
+        f"""INSERT INTO {valid_schema}.app_package_sites (package_name, site_key)
+            VALUES ('com.display.launchv1', 'v1')
+            ON CONFLICT (package_name) DO NOTHING""".strip(),
+        f"""INSERT INTO {valid_schema}.app_package_sites (package_name, site_key)
+            VALUES ('com.display.launchv3', 'v3')
+            ON CONFLICT (package_name) DO NOTHING""".strip(),
         f"""CREATE TABLE IF NOT EXISTS {valid_schema}.site_change_requests (
             id TEXT PRIMARY KEY,
             identity TEXT NOT NULL,

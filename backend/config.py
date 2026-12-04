@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent
@@ -173,7 +173,8 @@ class Settings(BaseSettings):
     database_path: Path = ROOT / "data" / "identity.sqlite3"
     tls_ca_file: str = ""
     wazo_url: str = "https://107.126.11.126:9443"
-    wazo_wrapper_test_key: str = ""
+    auth_aes_key_base64: SecretStr = SecretStr("")
+    auth_payload_max_ttl_seconds: int = Field(default=60, ge=1, le=300)
     wazo_admin_username: str = ""
     wazo_admin_password: str = ""
     wazo_tenant_uuid: str = ""

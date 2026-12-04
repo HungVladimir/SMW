@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng Android v1 đăng nhập theo package
+
+- Unittest backend đạt 154 ca sau khi thay các ca thuộc API Android đã gỡ bằng các ca payload, reset và chuyển site. Kiểm tra mapping V1/V3, reject package lạ hoặc tenant ngoài cấu hình, payload sai tag, quá hạn, gửi lại, đăng nhập lại, bảo vệ tài khoản nguồn khi đích hết số và hoàn tất khi lần cấp ở site đích đầu tiên bị lỗi. Ca mô phỏng kiểm tra Web Single ID dùng được tài khoản Android sau chuyển site.
+- Lint, kiến trúc, 559 key bản dịch, 256 test frontend và build đều đạt. Vite vẫn cảnh báo kích thước chunk production. Chưa chạy payload thật hoặc thao tác ghi lên tenant công ty.
+
 ## Kiểm chứng tương thích Android v1 và v2
 
 - Unittest backend đạt 161 ca. Kiểm tra ASGI mô phỏng xác nhận v1 dùng tenant tổng đài cũ dù cấu hình đa site chọn tenant mặc định khác. Kiểm tra JSON login khi email chưa có, đăng ký tài khoản cũ/mới, khóa danh bạ, tìm kiếm và yêu thích.

@@ -5,7 +5,6 @@ import logging
 import re
 import secrets
 from urllib.parse import quote
-from uuid import UUID
 from fastapi import HTTPException
 import httpx
 from httpx import BasicAuth
@@ -15,15 +14,6 @@ from postgres_store import encode_identity, normalize_pg_identity, split_identit
 
 logger = logging.getLogger(__name__)
 APP_SITE_IDENTITY_ISSUER = "smartcall:app"
-
-
-# So khớp phân bổ với đúng user và tenant từ token đã xác minh.
-def owns_site_assignment(assignment, user_uuid, site):
-    return bool(
-        assignment and assignment.get("status") == "active"
-        and assignment.get("tenant_uuid") == site.tenant_uuid
-        and assignment.get("user_uuid") == user_uuid
-    )
 
 
 # Chuẩn hóa bản tóm tắt site công khai phục vụ phiên đăng nhập và phản hồi lỗi chuyển site.
@@ -982,478 +972,154 @@ class WazoClient:
                 site=resolved_site,
             )
 
-    # Xác thực tài khoản hiện có trên site đích để cấp user token; chỉ đặt lại mật khẩu khi allow_reset=True.
-    async def _resolve_existing_user_session(
-        self,
-        existing_user,
-        email,
-        admin_token,
-        *,
-        department="",
-        password=None,
-        client_id="smartcall-app",
-        sync_department=False,
-        allow_reset=True,
-        revoke_other_sessions=True,
-        site=None,
-    ):
-        resolved_site = self._resolve_site(site)
-        record, existing_username = await self._read_user_detail(existing_user, admin_token, site=resolved_site)
-        summary = self._build_public_user_summary(record, existing_username, email, site=resolved_site)
-        # Chặn đăng nhập và không đồng bộ mật khẩu khi tài khoản trên tổng đài đang bị khóa.
-        if record.get("enabled") is False:
-            return summary, False, "", "", "WAZO_USER_DISABLED"
-        # Không thể gọi Wazo Auth nếu chưa đọc được username của tài khoản hiện có.
-        if not existing_username:
-            return summary, False, "", "", "WAZO_USERNAME_MISSING"
-
-        effective_password = self.settings.wazo_default_password if password is None else password
-        try:
-            user_token = await self._login_or_reset_user(
-                existing_username,
-                effective_password,
-                client_id,
-                record["uuid"],
-                admin_token,
-                allow_reset=allow_reset,
-                revoke_other_sessions=revoke_other_sessions,
-                site=resolved_site,
-            )
-        except HTTPException as error:
-            detail = error.detail if isinstance(error.detail, dict) else {}
-            # GET check-email là thao tác chỉ đọc nên không tự đổi mật khẩu; vẫn trả hồ sơ công khai kèm lý do.
-            if not allow_reset and detail.get("code") == "WAZO_CREDENTIALS_REQUIRED":
-                return summary, False, "", "", "WAZO_CREDENTIALS_REQUIRED"
-            raise
-
-        authenticated = True
-        token_value = user_token["token"]
-        refresh_value = user_token.get("refresh_token", "")
-        reason = ""
-
-        # Chỉ ghi đè description sau khi token đăng nhập vừa cấp đã xác minh khớp đúng UUID của user.
-        if sync_department and department:
-            await self._sync_description_or_rollback(
-                record,
-                {"department": department},
-                admin_token,
-                record["uuid"],
-                token_value,
-                client_id,
-                site=resolved_site,
-            )
-            summary = self._build_public_user_summary(record, existing_username, email, site=resolved_site)
-
-        return summary, authenticated, token_value, refresh_value, reason
-
-    # Đọc hồ sơ công khai (không cấp token) khi phát hiện user thuộc site khác trong luồng check-email của App.
-    async def _build_cross_site_check_response(
-        self,
-        email: str,
-        actual_site,
-        requested_site,
-        existing_user=None,
-        *,
-        user_uuid: str = "",
-    ) -> dict:
-        summary = None
-        if existing_user is not None or user_uuid:
-            async with self.admin_token_scope("smartcall-check-email", expiration=60, site=actual_site) as actual_token:
-                target_record = existing_user
-                if target_record is None and user_uuid:
-                    target_record = await self.request(
-                        "GET",
-                        f"/api/confd/1.1/users/{quote(str(user_uuid), safe='')}",
-                        token=actual_token,
-                        allow_not_found=True,
-                        site=actual_site,
-                    )
-                if isinstance(target_record, dict):
-                    record, existing_username = await self._read_user_detail(target_record, actual_token, site=actual_site)
-                    summary = self._build_public_user_summary(record, existing_username, email, site=actual_site)
-        return {
-            "exists": True,
-            "email": email,
-            "authenticated": False,
-            "reason": "SITE_CHANGE_REQUIRED",
-            "token": "",
-            "refresh_token": "",
-            "host": actual_site.wazo_url,
-            "tenant_uuid": actual_site.tenant_uuid,
-            "site": actual_site.key,
-            "site_label": actual_site.label,
-            "extension_digits": actual_site.extension_digits,
-            "requested_site": requested_site.key,
-            "requested_site_label": requested_site.label,
-            "user": summary,
-        }
-
-    # Kiểm tra email đã tồn tại trên Wazo (tự dò site nếu bỏ trống site_key, hoặc báo SITE_CHANGE_REQUIRED nếu lệch site chỉ định).
-    async def check_register_email(
-        self,
-        raw_email,
-        *,
-        password=None,
-        client_id="smartcall-app",
-        allow_reset=True,
-        site_key="",
-    ):
-        clean_site_key = str(site_key or "").strip()
-        requested_site = self._resolve_site(clean_site_key) if clean_site_key else None
-        self._ensure_admin_configured(site=requested_site)
-        email = self._normalize_allowed_email(raw_email)
-        sites = self.settings.get_sites()
-
-        assignment = await self.store.get_site_assignment_by_email(email)
-        assigned_site = (
-            self.settings.site_by_key(assignment["site_key"])
-            if assignment and assignment.get("site_key")
-            else None
+    # Kiểm tra UUID và email Auth trước khi được phép reset mật khẩu hoặc xóa user.
+    async def _require_mobile_account(self, user, email, site, admin_token):
+        user_uuid = str(user.get("uuid") or "")
+        if not user_uuid or user.get("tenant_uuid") not in (None, site.tenant_uuid) or user.get("enabled") is False:
+            fail("WAZO_USER_UNAVAILABLE", "Tài khoản bị khóa hoặc không thuộc site xác thực.", 403)
+        auth_user = await self.request(
+            "GET", f"/api/auth/0.1/users/{quote(user_uuid, safe='')}", token=admin_token,
+            allow_not_found=True, site=site,
         )
-
-        # Khi App chỉ định rõ site mà user đã thuộc site khác trong hệ thống, từ chối đăng nhập thẳng và báo SITE_CHANGE_REQUIRED.
-        if requested_site is not None and assigned_site is not None and assigned_site.key != requested_site.key:
-            return await self._build_cross_site_check_response(
-                email,
-                assigned_site,
-                requested_site,
-                user_uuid=str(assignment.get("user_uuid") or ""),
+        # Email liên hệ trong Confd không đủ để chứng minh quyền đối với Identity tổng đài.
+        if (
+            not isinstance(auth_user, dict) or auth_user.get("uuid") != user_uuid
+            or auth_user.get("tenant_uuid") != site.tenant_uuid or auth_user.get("enabled") is False
+            or not any(
+                isinstance(entry, dict) and str(entry.get("address") or "").strip().casefold() == email
+                for entry in (auth_user.get("emails") or [])
             )
+        ):
+            fail("WAZO_IDENTITY_MISMATCH", "Email xác thực không khớp tài khoản tổng đài.", 409)
+        return user_uuid
 
-        initial_site = requested_site or assigned_site or self.settings.default_site_config()
-        target_site = initial_site
-        existing_user = None
-
-        async with self.admin_token_scope("smartcall-check-email", expiration=60, site=initial_site) as admin_token:
-            if requested_site is not None or assigned_site is not None or len(sites) == 1:
-                existing_user = await self.find_email(
-                    email,
-                    admin_token,
-                    site=initial_site,
-                    allow_other_tenant=len(sites) > 1,
-                )
-            if not existing_user and len(sites) > 1:
-                matched_site, matched_user, other_tenant_uuid = await self.find_email_across_sites(
-                    email, admin_token, token_site=initial_site,
-                )
-                if other_tenant_uuid:
-                    fail(
-                        "WAZO_EMAIL_OTHER_TENANT",
-                        "Email tồn tại ở tenant khác. Kiểm tra tenant đích; không tự liên kết hoặc tạo trùng.",
-                        409,
-                    )
-                if matched_site is not None and matched_user is not None:
-                    if requested_site is not None and matched_site.key != requested_site.key:
-                        return await self._build_cross_site_check_response(
-                            email, matched_site, requested_site, existing_user=matched_user,
-                        )
-                    target_site = matched_site
-                    existing_user = matched_user
-
-            if not existing_user:
-                return {
-                    "exists": False,
-                    "email": email,
-                    "authenticated": False,
-                    "reason": "",
-                    "token": "",
-                    "refresh_token": "",
-                    "host": target_site.wazo_url,
-                    "tenant_uuid": target_site.tenant_uuid,
-                    "site": target_site.key,
-                    "site_label": target_site.label,
-                    "extension_digits": target_site.extension_digits,
-                    "user": None,
-                }
-
-            # Nếu site tìm thấy khác host của initial_site (tự dò đa máy chủ), mở admin token đúng host của target_site.
-            if target_site.wazo_url != initial_site.wazo_url:
-                async with self.admin_token_scope("smartcall-check-email", expiration=60, site=target_site) as target_token:
-                    summary, authenticated, token_value, refresh_value, reason = await self._resolve_existing_user_session(
-                        existing_user,
-                        email,
-                        target_token,
-                        password=password,
-                        client_id=client_id,
-                        sync_department=False,
-                        allow_reset=allow_reset,
-                        revoke_other_sessions=allow_reset,
-                        site=target_site,
-                    )
-            else:
-                summary, authenticated, token_value, refresh_value, reason = await self._resolve_existing_user_session(
-                    existing_user,
-                    email,
-                    admin_token,
-                    password=password,
-                    client_id=client_id,
-                    sync_department=False,
-                    allow_reset=allow_reset,
-                    revoke_other_sessions=allow_reset,
-                    site=target_site,
-                )
-
-            return {
-                "exists": True,
-                "email": email,
-                "authenticated": authenticated,
-                "reason": reason,
-                "token": token_value,
-                "refresh_token": refresh_value,
-                "host": target_site.wazo_url,
-                "tenant_uuid": target_site.tenant_uuid,
-                "site": target_site.key,
-                "site_label": target_site.label,
-                "extension_digits": target_site.extension_digits,
-                "user": summary,
-            }
-
-    # Trả hồ sơ phẳng theo hợp đồng Android; cờ created ở đây báo đã tìm thấy tài khoản.
-    async def login_user(self, raw_email, *, password=None, client_id="smartcall-app", site_key=""):
-        result = await self.check_register_email(
-            raw_email, password=password, client_id=client_id, site_key=site_key,
-        )
-        if not result["exists"]:
-            return {
-                "created": False,
-                "site": result["site"],
-                "site_label": result["site_label"],
-                "extension_digits": result["extension_digits"],
-                "tenant_uuid": result["tenant_uuid"],
-            }
-        summary = result.pop("user") or {}
-        return {**result, **summary, "created": True}
-
-    # Giữ hợp đồng Android v1 và chỉ tìm tài khoản trong tổng đài đơn do nhóm biến WAZO cũ cấu hình.
-    async def login_user_v1(self, raw_email, *, password=None, client_id="smartcall-app"):
-        site = self.settings.legacy_site_config()
-        self._ensure_admin_configured(site=site)
-        email = self._normalize_allowed_email(raw_email)
-        async with self.admin_token_scope("smartcall-check-email", expiration=60, site=site) as admin_token:
-            user = await self.find_email(email, admin_token, site=site)
-            if user is None:
-                return {"created": False}
-            summary, authenticated, token, refresh_token, reason = await self._resolve_existing_user_session(
-                user, email, admin_token, password=password, client_id=client_id, site=site,
+    # Cấp phiên cho Android, chỉ reset nếu tổng đài xác nhận sai credential người dùng.
+    async def _login_mobile_account(self, user, email, client_id, site, *, created, exists):
+        async with self.admin_token_scope("smartcall-mobile-login", site=site) as admin_token:
+            user_uuid = await self._require_mobile_account(user, email, site, admin_token)
+            record, username = await self._read_user_detail(user, admin_token, site=site)
+            if not username:
+                fail("WAZO_USERNAME_MISSING", "Không lấy được username tài khoản tổng đài.", 409)
+            session = await self._login_or_reset_user(
+                username, self.settings.wazo_default_password, client_id, user_uuid, admin_token,
+                allow_reset=True, site=site,
             )
         return {
-            **self._legacy_account_fields(summary),
-            "created": True,
-            "exists": True,
-            "authenticated": authenticated,
-            "reason": reason,
-            "token": token,
-            "refresh_token": refresh_token,
+            **self._build_public_user_summary(record, username, email, site=site),
+            "created": created,
+            "exists": exists,
+            "authenticated": True,
+            "reason": "",
+            "token": session["token"],
+            "refresh_token": session.get("refresh_token", ""),
         }
 
-    # Bỏ ba trường được thêm khi hỗ trợ đa site để giữ nguyên JSON phẳng của Android v1.
-    @staticmethod
-    def _legacy_account_fields(result):
-        return {
-            key: value for key, value in result.items()
-            if key not in ("site", "site_label", "extension_digits")
-        }
-
-    # Cấp tài khoản v1 trong tenant cũ, bỏ qua việc tìm và phân bổ tài khoản giữa các site mới.
-    async def register_user_v1(self, payload):
-        if not self.settings.wazo_provisioning_enabled:
-            fail("WAZO_DISABLED", "Cấp tài khoản Wazo đang tắt trong cấu hình backend.", 409)
-        site = self.settings.legacy_site_config()
-        self._ensure_admin_configured(site=site)
-        email = self._normalize_allowed_email(payload.email)
-        result = await self._register_user_in_site(payload, email, site, check_other_sites=False)
-        return {**self._legacy_account_fields(result), "created": True}
-
-    # Kiểm tra email trên Wazo tại site đích (hoặc site mặc định): nếu chưa có thì tạo mới + trả token; nếu lệch site chỉ định thì báo 409 SITE_CHANGE_REQUIRED.
-    async def register_user(self, payload, *, site_key=""):
-        settings = self.settings
-        if not settings.wazo_provisioning_enabled:
-            fail("WAZO_DISABLED", "Cấp tài khoản Wazo đang tắt trong cấu hình backend.", 409)
-
-        clean_site_key = (
-            str(site_key or "").strip()
-            or str(getattr(payload, "site", "") or "").strip()
-            or str(getattr(payload, "site_key", "") or "").strip()
-        )
-        explicit_site = self._resolve_site(clean_site_key) if clean_site_key else None
-        self._ensure_admin_configured(site=explicit_site)
-
-        email = self._normalize_allowed_email(payload.email)
-        sites = settings.get_sites()
-
-        assignment = await self.store.get_site_assignment_by_email(email)
-        assigned_site = (
-            settings.site_by_key(assignment["site_key"])
-            if assignment and assignment.get("site_key")
-            else None
-        )
-
-        if explicit_site is not None:
-            if assigned_site is not None and assigned_site.key != explicit_site.key:
-                pending_req = (
-                    await self.store.get_open_site_change_request(assignment["identity"])
-                    if assignment.get("identity")
-                    else None
-                )
-                raise HTTPException(409, detail=_build_site_change_conflict_detail(assigned_site, explicit_site, pending_req))
-            target_site = explicit_site
-        elif assigned_site is not None:
-            target_site = assigned_site
-        elif len(sites) > 1:
-            # Chưa có phân bổ site và App không truyền site: dò trước xem email đã tồn tại ở site nào để đăng nhập đúng site, nếu chưa có thì cấp vào site mặc định.
-            async with self.admin_token_scope("smartcall-register-lookup", expiration=60) as lookup_token:
-                matched_site, _, other_tenant_uuid = await self.find_email_across_sites(email, lookup_token)
-            if other_tenant_uuid:
-                fail(
-                    "WAZO_EMAIL_OTHER_TENANT",
-                    "Email tồn tại ở tenant khác. Kiểm tra tenant đích; không tự liên kết hoặc tạo trùng.",
-                    409,
-                )
-            target_site = matched_site or settings.default_site_config()
-        else:
-            target_site = settings.default_site_config()
-
-        return await self._register_user_in_site(
-            payload, email, target_site, check_other_sites=len(sites) > 1, assignment=assignment,
-        )
-
-    # Tìm hoặc cấp tài khoản tại tenant đã chọn và giữ khóa kho số tới khi xác minh phiên.
-    async def _register_user_in_site(self, payload, email, target_site, *, check_other_sites, assignment=None):
-        firstname = " ".join(payload.firstname.split())
-        lastname = " ".join(payload.lastname.split())
-        department = " ".join(payload.department.split())
-        effective_password = self.settings.wazo_default_password if payload.password is None else payload.password
-        lock = self.store.redis.lock(
-            self.store.key("provision", target_site.tenant_uuid),
-            timeout=180,
-            blocking_timeout=0,
-        )
+    # Cấp mới tại site đã cấu hình, kiểm tra lại trùng email/username trong khóa kho số.
+    async def _create_mobile_account(self, profile, site):
+        lock = self.store.redis.lock(self.store.key("provision", site.tenant_uuid), timeout=180, blocking_timeout=0)
         if not await lock.acquire(blocking=False):
-            fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác. Vui lòng thử lại sau.", 409)
+            fail("WAZO_PROVISION_BUSY", "Site đang cấp phát tài khoản. Vui lòng thử lại.", 409)
         try:
-            async with self.admin_token_scope("smartcall-register", expiration=60, site=target_site) as admin_token:
-                existing_user = await self.find_email(
-                    email,
-                    admin_token,
-                    site=target_site,
-                    allow_other_tenant=check_other_sites,
-                )
-                if not existing_user and check_other_sites:
-                    matched_site, _, other_tenant_uuid = await self.find_email_across_sites(
-                        email, admin_token, token_site=target_site,
-                    )
-                    if matched_site is not None and matched_site.key != target_site.key:
-                        raise HTTPException(
-                            409,
-                            detail=_build_site_change_conflict_detail(matched_site, target_site),
-                        )
-                    if other_tenant_uuid:
-                        fail(
-                            "WAZO_EMAIL_OTHER_TENANT",
-                            "Email tồn tại ở tenant khác. Kiểm tra tenant đích; không tự liên kết hoặc tạo trùng.",
-                            409,
-                        )
-
-                if existing_user:
-                    # Tài khoản bị khóa hoặc khác tenant phải bị từ chối thay vì trả thông tin hay cấp phiên.
-                    if (
-                        existing_user.get("tenant_uuid") not in (None, target_site.tenant_uuid)
-                        or existing_user.get("enabled") is False
-                    ):
-                        fail("WAZO_USER_UNAVAILABLE", "Tài khoản Wazo bị khóa hoặc không thuộc tenant cấu hình.", 403)
-
-                    summary, authenticated, token_value, refresh_value, reason = await self._resolve_existing_user_session(
-                        existing_user,
-                        email,
-                        admin_token,
-                        department=department,
-                        password=payload.password,
-                        client_id=payload.client_id,
-                        sync_department=True,
-                        site=target_site,
-                    )
-                    if reason == "WAZO_USERNAME_MISSING":
-                        fail("WAZO_USERNAME_MISSING", "Không lấy được username Wazo của tài khoản hiện có.", 409)
-
-                    return {
-                        "created": False,
-                        "exists": True,
-                        "authenticated": authenticated,
-                        "reason": reason,
-                        **summary,
-                        "token": token_value,
-                        "refresh_token": refresh_value,
-                    }
-
-                if not firstname or not lastname:
-                    fail("REGISTER_NAME_INVALID", "Cần nhập đầy đủ firstname và lastname để tạo tài khoản mới.", 422)
-
-                username = self.username_from_email(email) if payload.username is None else payload.username.strip().casefold()
-                if not re.fullmatch(r"[a-z0-9][a-z0-9._+-]{0,255}", username) or username.endswith(".") or ".." in username:
-                    fail("REGISTER_USERNAME_INVALID", "Username chỉ được dùng chữ thường, số và . _ + -.", 422)
-
-                if await self.find_username(username, admin_token, site=target_site):
-                    fail("WAZO_USERNAME_EXISTS", "Username đã tồn tại trên tổng đài Wazo.", 409)
-
-                profile = {
-                    "firstname": firstname,
-                    "lastname": lastname,
-                    "email": email,
-                    "department": department,
-                }
+            async with self.admin_token_scope("smartcall-mobile-create", site=site) as admin_token:
+                email = profile["email"]
+                username = self.username_from_email(email)
+                if await self.find_email(email, admin_token, site=site) or await self.find_username(
+                    username, admin_token, site=site,
+                ):
+                    fail("WAZO_USERNAME_EXISTS", "Tài khoản vừa thay đổi. Vui lòng đăng nhập lại.", 409)
                 marker = "smartcall:register:" + hashlib.sha256(email.encode()).hexdigest()
-                user, assigned_extension = await self._create_user_with_extension(
-                    profile,
-                    username,
-                    marker,
-                    admin_token,
-                    lock,
-                    password=effective_password,
-                    site=target_site,
+                user, _ = await self._create_user_with_extension(
+                    profile, username, marker, admin_token, lock, site=site,
                 )
-                if not user.get("uuid"):
-                    fail("WAZO_RESPONSE_INVALID", "Wazo chưa trả UUID user sau khi đăng ký.", 502)
-
-            user_token = await self._login_verified_user(
-                username,
-                effective_password,
-                payload.client_id,
-                user["uuid"],
-                site=target_site,
-            )
-            if assignment and assignment.get("identity") and assignment.get("site_key") == target_site.key:
-                await self.store.upsert_site_assignment(
-                    assignment["identity"],
-                    email,
-                    target_site.key,
-                    target_site.tenant_uuid,
-                    user["uuid"],
-                    status="active",
-                )
-            return {
-                "created": True,
-                "exists": False,
-                "authenticated": True,
-                "reason": "",
-                "user_uuid": user["uuid"],
-                "username": username,
-                "email": email,
-                "firstname": firstname,
-                "lastname": lastname,
-                "department": department,
-                "description": department,
-                "extension": assigned_extension,
-                "enabled": bool(user.get("enabled", True)),
-                "host": target_site.wazo_url,
-                "tenant_uuid": target_site.tenant_uuid,
-                "site": target_site.key,
-                "site_label": target_site.label,
-                "extension_digits": target_site.extension_digits,
-                "token": user_token["token"],
-                "refresh_token": user_token.get("refresh_token", ""),
-            }
+                return user
         finally:
             await self._release_lock_best_effort(lock)
+
+    # Tạo bản ghi chuyển site bằng UUID đã xác minh để dùng lại cơ chế phục hồi của Web/Admin.
+    async def _prepare_mobile_transfer(self, profile, user, from_site, to_site, assignment):
+        email = profile["email"]
+        async with self.admin_token_scope("smartcall-mobile-transfer-check", site=from_site) as admin_token:
+            user_uuid = await self._require_mobile_account(user, email, from_site, admin_token)
+        # Không đổi liên kết hiện hành nếu phân bổ trong DB thuộc một tài khoản khác.
+        if assignment and (assignment.get("tenant_uuid"), assignment.get("user_uuid")) != (
+            from_site.tenant_uuid, user_uuid,
+        ):
+            fail("SITE_CHANGE_CONFLICT", "Phân bổ site không khớp tài khoản hiện hành.", 409)
+        mapping = await self.store.user_mapping(from_site.tenant_uuid, user_uuid)
+        identity = (mapping or assignment or {}).get("identity") or encode_identity(APP_SITE_IDENTITY_ISSUER, email)
+        if not assignment or assignment["identity"] != identity:
+            await self.store.upsert_site_assignment(identity, email, from_site.key, from_site.tenant_uuid, user_uuid)
+        request, _ = await self.store.create_or_get_site_change_request(
+            identity, profile, from_site.key, to_site.key, "Chuyển theo package Android đã cấp",
+        )
+        return request
+
+    # Mở phiên từ payload đã xác minh, tuần tự hóa theo email để hai điện thoại không chuyển đồng thời.
+    async def authenticate_mobile_user(self, mobile, target_site, invalidate_tenant):
+        if not self.settings.wazo_provisioning_enabled:
+            fail("WAZO_DISABLED", "Cấp tài khoản tổng đài đang tắt.", 409)
+        self._ensure_admin_configured(site=target_site)
+        email = self._normalize_allowed_email(mobile.email)
+        profile = {
+            "email": email,
+            # Launcher gửi họ và tên đệm trong first_name, tên gọi trong last_name.
+            "firstname": mobile.last_name,
+            "lastname": mobile.first_name,
+            "name": f"{mobile.first_name} {mobile.last_name}",
+            "department": mobile.department_name,
+        }
+        lock_key = hashlib.sha256(email.encode()).hexdigest()
+        lock = self.store.redis.lock(self.store.key("mobile_auth", lock_key), timeout=600, blocking_timeout=0)
+        if not await lock.acquire(blocking=False):
+            fail("APP_AUTH_BUSY", "Tài khoản đang được xử lý. Vui lòng thử lại.", 409)
+        try:
+            return await self._authenticate_mobile_account(
+                profile, mobile.client_id, target_site, invalidate_tenant,
+            )
+        finally:
+            await self._release_lock_best_effort(lock)
+
+    # Phân biệt tài khoản mới, cùng site và chuyển site, kể cả lần thử lại sau lỗi cấp tài khoản đích.
+    async def _authenticate_mobile_account(self, profile, client_id, target_site, invalidate_tenant):
+        email = profile["email"]
+        assignment = await self.store.get_site_assignment_by_email(email)
+        pending = await self.store.get_open_site_change_request(assignment["identity"]) if assignment else None
+        async with self.admin_token_scope("smartcall-mobile-lookup", site=target_site) as admin_token:
+            current_site, user, foreign_tenant = await self.find_email_across_sites(
+                email, admin_token, token_site=target_site,
+            )
+        if foreign_tenant:
+            fail("WAZO_EMAIL_OTHER_TENANT", "Tài khoản thuộc tenant chưa được cấu hình cho Android.", 409)
+
+        resuming_transfer = pending and (pending["status"] == "migration_partial" or not user)
+        if resuming_transfer or (current_site and current_site.key != target_site.key):
+            if resuming_transfer:
+                if pending["to_site"] != target_site.key:
+                    fail("SITE_CHANGE_CONFLICT", "Đang chuyển tài khoản sang site khác.", 409)
+                transfer = pending
+                old_uuid = assignment.get("user_uuid") or ""
+            else:
+                transfer = await self._prepare_mobile_transfer(profile, user, current_site, target_site, assignment)
+                old_uuid = user["uuid"]
+            try:
+                await self.execute_site_change(transfer["id"], "smartcall-android", expected_source_uuid=old_uuid)
+            finally:
+                source_site = self.settings.site_by_key(transfer["from_site"])
+                if source_site:
+                    invalidate_tenant(source_site.tenant_uuid)
+                invalidate_tenant(target_site.tenant_uuid)
+            async with self.admin_token_scope("smartcall-mobile-read-target", site=target_site) as admin_token:
+                user = await self.find_email(email, admin_token, site=target_site)
+            if not user:
+                fail("WAZO_RESPONSE_INVALID", "Chưa tìm thấy tài khoản tại site đích.", 502)
+            return await self._login_mobile_account(user, email, client_id, target_site, created=True, exists=True)
+
+        if user:
+            return await self._login_mobile_account(user, email, client_id, target_site, created=False, exists=True)
+
+        user = await self._create_mobile_account(profile, target_site)
+        invalidate_tenant(target_site.tenant_uuid)
+        return await self._login_mobile_account(user, email, client_id, target_site, created=True, exists=False)
 
     # Thu hồi token/refresh mới cấp trên đúng site nếu phiên backend bị hủy trước khi giao cho Web.
     async def revoke_session(self, result, client_id, *, site=None):
@@ -1892,76 +1558,8 @@ class WazoClient:
                 await self.store.remember_employee_id(to_site.tenant_uuid, to_user["uuid"], employee_id)
             return to_user["uuid"], resolved_username
 
-    # Tạo yêu cầu từ tài khoản App đã xác minh, đọc hồ sơ và email xác thực trên đúng site nguồn.
-    async def request_app_site_change(self, user_uuid, from_site, to_site, reason):
-        try:
-            user_uuid = str(UUID(str(user_uuid)))
-        except ValueError:
-            fail("SITE_ASSIGNMENT_NOT_FOUND", "Không tìm thấy tài khoản đang hoạt động tại site nguồn.", 404)
-        self._ensure_admin_configured(site=from_site)
-        async with self.admin_token_scope("smartcall-app-site-change", expiration=60, site=from_site) as token:
-            confd_user = await self.request(
-                "GET", f"/api/confd/1.1/users/{user_uuid}", token=token,
-                allow_not_found=True, site=from_site,
-            )
-            auth_user = await self.request(
-                "GET", f"/api/auth/0.1/users/{user_uuid}", token=token,
-                allow_not_found=True, site=from_site,
-            )
-        # Tránh dùng email liên hệ có thể khác email xác thực, hoặc tạo yêu cầu từ tài khoản đã bị khóa.
-        if (
-            not confd_user or not auth_user or confd_user.get("uuid") != user_uuid
-            or auth_user.get("uuid") != user_uuid or auth_user.get("tenant_uuid") != from_site.tenant_uuid
-            or confd_user.get("tenant_uuid") not in (None, from_site.tenant_uuid)
-            or confd_user.get("enabled") is False or auth_user.get("enabled") is False
-        ):
-            fail("SITE_ASSIGNMENT_NOT_FOUND", "Không tìm thấy tài khoản đang hoạt động tại site nguồn.", 404)
-        emails = [
-            entry for entry in (auth_user.get("emails") or [])
-            if isinstance(entry, dict) and str(entry.get("address") or "").strip()
-        ]
-        email_entry = next((entry for entry in emails if entry.get("main")), None)
-        if email_entry is None and len(emails) == 1:
-            email_entry = emails[0]
-        if email_entry is None:
-            fail("SITE_CHANGE_EMAIL_REQUIRED", "Tài khoản chưa có email xác thực chính.", 409)
-        email = self._normalize_allowed_email(email_entry["address"])
-        assignment = await self.store.get_site_assignment_by_email(email)
-        identity = assignment["identity"] if assignment else encode_identity(APP_SITE_IDENTITY_ISSUER, email)
-        lock = self.store.redis.lock(self.store.key("site_change", identity), timeout=30, blocking_timeout=0)
-        if not await lock.acquire(blocking=False):
-            fail("SITE_CHANGE_BUSY", "Đang xử lý chuyển site cho tài khoản này. Vui lòng thử lại sau.", 409)
-        try:
-            current_assignment = await self.store.get_site_assignment_by_email(email)
-            # Đọc lại sau khi giữ khóa để token site cũ không ghi đè phân bổ vừa được Admin chuyển.
-            if current_assignment:
-                if current_assignment["identity"] != identity or not owns_site_assignment(
-                    current_assignment, user_uuid, from_site,
-                ):
-                    fail("SITE_CHANGE_CONFLICT", "Phân bổ site đã thay đổi. Vui lòng đăng nhập lại.", 409)
-            elif assignment:
-                fail("SITE_CHANGE_CONFLICT", "Phân bổ site đã thay đổi. Vui lòng đăng nhập lại.", 409)
-            else:
-                await self.store.upsert_site_assignment(
-                    identity, email, from_site.key, from_site.tenant_uuid, user_uuid,
-                )
-            firstname = str(confd_user.get("firstname") or "").strip()
-            lastname = str(confd_user.get("lastname") or "").strip()
-            profile = {
-                "email": email,
-                "firstname": firstname,
-                "lastname": lastname,
-                "name": " ".join(part for part in (lastname, firstname) if part),
-                "department": str(confd_user.get("description") or "").strip(),
-            }
-            return await self.store.create_or_get_site_change_request(
-                identity, profile, from_site.key, to_site.key, reason.strip(),
-            )
-        finally:
-            await self._release_lock_best_effort(lock)
-
     # Thực thi chuyển site có khóa phân tán và trạng thái trung gian để thử lại bước cấp tài khoản đích.
-    async def execute_site_change(self, request_id: str, reviewer_username: str) -> dict:
+    async def execute_site_change(self, request_id: str, reviewer_username: str, *, expected_source_uuid=None) -> dict:
         if not self.settings.wazo_provisioning_enabled:
             fail("WAZO_DISABLED", "Cấp tài khoản Wazo đang tắt trong cấu hình backend.", 409)
         req = await self.store.get_site_change_request(request_id)
@@ -2009,6 +1607,19 @@ class WazoClient:
                     if old_mapping and old_mapping.get("user_uuid"):
                         old_user_uuid = str(old_mapping["user_uuid"]).strip()
 
+                if expected_source_uuid is not None:
+                    # Android chỉ được xóa UUID đã đối chiếu, kể cả khi Web xử lý song song.
+                    if not expected_source_uuid or old_user_uuid != expected_source_uuid:
+                        fail("SITE_CHANGE_CONFLICT", "Tài khoản site nguồn đã thay đổi.", 409)
+                    # Phát hiện sớm site đích hết số hoặc sai cấu hình khi tài khoản nguồn vẫn còn dùng được.
+                    async with self.admin_token_scope("smartcall-mobile-preflight", site=to_site) as to_token:
+                        username = self.username_from_email(email)
+                        if await self.find_username(username, to_token, site=to_site):
+                            fail("WAZO_USERNAME_EXISTS", "Username đã tồn tại trên tổng đài site đích.", 409)
+                        context = await self.load_provisioning_context(to_token, site=to_site)
+                        await self.load_sip_templates(to_token, site=to_site)
+                        await self.choose_extension_number(context, to_token, site=to_site)
+
                 async with self.admin_token_scope("smartcall-site-change-deprovision", expiration=120, site=from_site) as from_token:
                     if not old_user_uuid and email:
                         found_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
@@ -2024,12 +1635,12 @@ class WazoClient:
                         deprov_result = await self.deprovision_user_in_site(from_site, old_user_uuid, from_token)
                         deleted_auth_user = bool(deprov_result.get("deleted_auth_user"))
                         # Nếu UUID cũ đã không còn trên Wazo nhưng vẫn còn user trùng email tại site cũ, dọn nốt để giải phóng auth_email.
-                        if not deprov_result["deleted_user"] and email:
+                        if expected_source_uuid is None and not deprov_result["deleted_user"] and email:
                             fallback_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
                             if fallback_old and fallback_old.get("uuid") and fallback_old["uuid"] != old_user_uuid:
                                 fallback_res = await self.deprovision_user_in_site(from_site, fallback_old["uuid"], from_token)
                                 deleted_auth_user = deleted_auth_user or bool(fallback_res.get("deleted_auth_user"))
-                    if email and not deleted_auth_user:
+                    if expected_source_uuid is None and email and not deleted_auth_user:
                         await self._cleanup_orphaned_auth_users_by_email(email, from_token, site=from_site)
 
                 await self.store.purge_tenant_user_data(
@@ -2334,7 +1945,7 @@ class WazoClient:
                 auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
                 can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
                 userfield = str(user.get("userfield") or "") if user else ""
-                # Tài khoản tạo từ App (/api/register) mang tiền tố smartcall:register: cũng thuộc SmartCall quản lý nên Web SSO được liên kết thẳng.
+                # Tài khoản Android do SmartCall cấp mang tiền tố smartcall:register:, cho phép Web SSO liên kết.
                 was_originally_managed = (
                     bool(mapping and mapping["managed"])
                     or userfield in legacy_markers

@@ -8,7 +8,8 @@ from urllib.parse import urlencode
 from uuid import UUID
 import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
-from fastapi.exception_handlers import http_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
@@ -18,42 +19,13 @@ from call_groups import CallGroupInput, call_groups
 from config import Settings
 from directory import Directory, department_name, normalize, search_contacts, search_page
 from oidc import OidcClient, fail, log_oidc_failure
+from payload_crypto import EncryptedPayloadRequest, decode_mobile_payload
 from postgres_store import StorageConflictError, StorageDatabaseUnavailable
 from store import Store
-from wazo import WazoClient, owns_site_assignment
+from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
 logger = logging.getLogger(__name__)
-
-
-class CheckRegisterEmailRequest(BaseModel):
-    """Email cần kiểm tra tồn tại trên tổng đài Wazo cho Web và Android."""
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    email: str = Field(min_length=3, max_length=256)
-    password: str | None = Field(default=None, min_length=1, max_length=128)
-    client_id: str = Field(default="smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
-
-
-class RegisterUserRequest(BaseModel):
-    """Thông tin tạo tài khoản mới hoặc lấy phiên tài khoản Wazo đã tồn tại theo email cho Web và Android."""
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    firstname: str = Field(default="", max_length=128)
-    lastname: str = Field(default="", max_length=128)
-    username: str | None = Field(default=None, min_length=1, max_length=256)
-    email: str = Field(min_length=3, max_length=256)
-    department: str = Field(default="", max_length=256)
-    password: str | None = Field(default=None, min_length=1, max_length=128)
-    client_id: str = Field(default="smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
-
-
-class SiteLoginRequest(CheckRegisterEmailRequest):
-    """Mở rộng đầu vào App bằng khóa site tùy chọn cho API đa site."""
-    site: str = Field(default="", max_length=64)
-
-
-class SiteRegisterUserRequest(RegisterUserRequest):
-    """Mở rộng đầu vào cấp tài khoản bằng khóa site tùy chọn cho API đa site."""
-    site: str = Field(default="", max_length=64)
 
 
 class WazoSessionRequest(BaseModel):
@@ -111,8 +83,6 @@ class AdminSiteChangeRejectRequest(BaseModel):
 
 
 sites_router = APIRouter(tags=["sites"])
-app_sites_router = APIRouter(prefix="/api/v2/me", tags=["app_sites"])
-register_router = APIRouter(tags=["register"])
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 admin_router = APIRouter(prefix="/api/admin", tags=["admin"])
 directory_router = APIRouter(prefix="/api/directory", tags=["directory"])
@@ -155,13 +125,6 @@ def _resolve_requested_site(settings, raw_site: str = "", *, allow_empty_default
     return matched
 
 
-# Phân giải khóa site tùy chọn cho API App; giữ chuỗi rỗng khi client không truyền để WazoClient tự dò site.
-def _optional_site_key(settings, raw_site: str = "") -> str:
-    if not str(raw_site or "").strip():
-        return ""
-    return _resolve_requested_site(settings, raw_site, allow_empty_default=False).key
-
-
 # Xác định site đích cho thao tác phê duyệt/từ chối từ site key, tenant UUID hoặc site mặc định.
 def _resolve_approval_site(settings, body: AdminApprovalEmailRequest):
     if body.site.strip():
@@ -192,18 +155,6 @@ def _enrich_site_change_item(settings, item: dict) -> dict:
         **item,
         "from_site_label": from_site.label if from_site else str(item.get("from_site") or ""),
         "to_site_label": to_site.label if to_site else str(item.get("to_site") or ""),
-    }
-
-
-# Chỉ trả phần trạng thái cần cho App, giữ hồ sơ và chi tiết vận hành ở API Admin.
-def _app_site_change_item(settings, item: dict) -> dict:
-    enriched = _enrich_site_change_item(settings, item)
-    return {
-        field: enriched[field]
-        for field in (
-            "id", "from_site", "from_site_label", "to_site", "to_site_label",
-            "status", "created_at", "updated_at",
-        )
     }
 
 
@@ -241,21 +192,14 @@ async def lifespan(app: FastAPI):
 async def protect_response(request: Request, call_next):
     settings = request.app.state.settings
     origin = request.headers.get("origin")
-    # Client native (Android/Postman) xác thực bằng key hoặc X-Auth-Token nên không gửi Origin;
+    # Client native (Android/Postman) xác thực bằng payload hoặc X-Auth-Token nên không gửi Origin;
     # trình duyệt gửi Origin khác public_origin vẫn phải bị từ chối để ngăn CSRF.
     native_client_route = (
         (
             request.method == "POST"
             and request.url.path in (
-                "/api/register",
-                "/api/register/check-email",
-                "/api/v1/register",
-                "/api/v1/login",
-                "/api/v2/login",
-                "/api/v2/register",
-                "/api/v2/register/check-email",
+                "/api/v1/auth",
                 "/api/call-groups",
-                "/api/v2/me/site-change-requests",
             )
         )
         or (
@@ -398,17 +342,6 @@ async def require_admin_session(request: Request, csrf: bool = False):
     return session
 
 
-# Xác thực key trước khi thực hiện các endpoint đăng ký App (/api/register*) sang Wazo.
-def require_register_key(request: Request, supplied_key: str):
-    configured_key = request.app.state.settings.wazo_wrapper_test_key
-    # Chặn toàn bộ endpoint đăng ký App khi key chưa bật để tránh lộ bề mặt cấp phát không xác thực.
-    if not configured_key:
-        fail("WRAPPER_DISABLED", "API đăng ký thử nghiệm chưa được bật.", 404)
-    # So sánh theo byte UTF-8 để từ chối an toàn cả khi client gửi ký tự ngoài ASCII.
-    if not secrets.compare_digest(supplied_key.encode("utf-8"), configured_key.encode("utf-8")):
-        fail("WRAPPER_KEY_INVALID", "Key thử nghiệm không hợp lệ.", 401)
-
-
 # Kiểm tra tiến trình; không tiết lộ cấu hình/credential.
 async def health():
     return {"status": "ok"}
@@ -416,7 +349,6 @@ async def health():
 
 # Công bố danh mục site và site mặc định để Web/App chọn tổng đài trước khi đăng nhập.
 @sites_router.get("/api/sites")
-@sites_router.get("/api/v2/sites")
 async def list_public_sites(request: Request):
     settings = request.app.state.settings
     return {
@@ -425,41 +357,34 @@ async def list_public_sites(request: Request):
     }
 
 
-# Đọc site hiện tại trực tiếp từ tenant của token người dùng đã xác minh.
-@app_sites_router.get("/site")
-async def read_app_current_site(request: Request, x_auth_token: str = Header("")):
-    _, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
-    return {"site": {"key": site.key, "label": site.label, "extension_digits": site.extension_digits}}
-
-
-# Gửi yêu cầu của chủ token vào hàng chờ chuyển site chung với Web.
-@app_sites_router.post("/site-change-requests")
-async def create_app_site_change(body: SiteChangeRequestBody, request: Request, x_auth_token: str = Header("")):
-    user_uuid, _, _, current_site = await request.app.state.directory.actor_with_site(x_auth_token)
+# Xác minh payload Android trước khi tra package, lấy quyền dùng một lần và cấp phiên.
+@app_directory_router.post("/v1/auth", name="app_auth_v1")
+async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
     settings = request.app.state.settings
-    target_site = _resolve_requested_site(settings, body.to_site, allow_empty_default=False)
-    if current_site.key == target_site.key:
-        fail("SITE_ALREADY_ASSIGNED", f"Tài khoản hiện đã thuộc site {target_site.label}.", 409)
-    try:
-        item, created = await request.app.state.wazo.request_app_site_change(
-            user_uuid, current_site, target_site, body.reason,
-        )
-    except StorageConflictError:
-        fail("SITE_CHANGE_CONFLICT", "Tài khoản đã có yêu cầu chuyển site đang xử lý.", 409)
-    return {"request": _app_site_change_item(settings, item), "created": created}
-
-
-# Chỉ trả trạng thái cho chủ yêu cầu, kiểm tra UUID mới sau khi chuyển site hoàn tất.
-@app_sites_router.get("/site-change-requests/{request_id}")
-async def read_app_site_change(request_id: UUID, request: Request, x_auth_token: str = Header("")):
-    user_uuid, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    profile, nonce_hash, replay_ttl = decode_mobile_payload(body.payload, settings)
+    # Không ánh xạ package V1 vào cấu hình một tenant dự phòng chỉ vì trùng site key.
+    if not settings.sites_json.strip():
+        fail("APP_AUTH_UNAVAILABLE", "Chưa cấu hình site Android.", 503)
     store = request.app.state.store
-    item = await store.get_site_change_request(str(request_id))
-    assignment = await store.get_site_assignment(item["identity"]) if item else None
-    # Trả cùng lỗi cho mã không tồn tại và mã của người khác để không tiết lộ yêu cầu.
-    if not owns_site_assignment(assignment, user_uuid, site):
-        fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
-    return {"request": _app_site_change_item(request.app.state.settings, item)}
+    site_key = await store.site_for_package(profile.package_name)
+    site = settings.site_by_key(site_key)
+    if site is None:
+        fail("APP_PACKAGE_FORBIDDEN", "Package chưa được cấp quyền vào site SmartCall.", 403)
+    if not await store.consume_mobile_nonce(nonce_hash, replay_ttl):
+        fail("APP_PAYLOAD_REPLAYED", "Payload đã được sử dụng. Vui lòng đăng nhập lại.", 409)
+    return await request.app.state.wazo.authenticate_mobile_user(
+        profile, site, request.app.state.directory.invalidate_tenant,
+    )
+
+
+# Giữ mã lỗi chuẩn của FastAPI ở các route khác, tránh phản hồi lại payload hoặc trường body sai.
+async def hide_mobile_payload_input(request: Request, error: RequestValidationError):
+    if request.url.path == "/api/v1/auth":
+        return JSONResponse(
+            {"detail": {"code": "APP_PAYLOAD_INVALID", "message": "Body cần có đúng một trường payload hợp lệ."}},
+            status_code=422,
+        )
+    return await request_validation_exception_handler(request, error)
 
 
 # Proxy ảnh đại diện nội bộ theo idKnox (tách từ email) và size cho Web/App không qua Mixed Content.
@@ -471,100 +396,6 @@ async def read_avatar(
     size: str = Query("sm", max_length=16),
 ):
     return await fetch_avatar(request.app.state.avatar_client, request.app.state.settings, id, size)
-
-
-# Kiểm tra email đã tồn tại trên Wazo chưa (hỗ trợ cả GET query không tự đổi mật khẩu và POST JSON cho App/Web/Postman).
-@register_router.get("/api/register/check-email")
-@register_router.get("/api/v2/register/check-email")
-async def check_register_email_query(
-    request: Request,
-    email: str = Query(..., min_length=3, max_length=256),
-    client_id: str = Query("smartcall-app", min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$"),
-    site: str = Query("", max_length=64),
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_register_key(request, x_smartcall_test_key)
-    site_key = _optional_site_key(request.app.state.settings, site)
-    # Request GET chỉ đọc, tuyệt đối không tự động reset mật khẩu trên Wazo.
-    return await request.app.state.wazo.check_register_email(
-        email, client_id=client_id, allow_reset=False, site_key=site_key,
-    )
-
-
-# Biến thể POST JSON của check-email để không đưa địa chỉ email lên query URL log.
-@register_router.post("/api/register/check-email")
-@register_router.post("/api/v2/register/check-email")
-async def check_register_email_body(
-    body: SiteLoginRequest,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_register_key(request, x_smartcall_test_key)
-    site_key = _optional_site_key(request.app.state.settings, body.site)
-    return await request.app.state.wazo.check_register_email(
-        body.email, password=body.password, client_id=body.client_id, allow_reset=True, site_key=site_key,
-    )
-
-
-# Đăng nhập Android v1 theo cấu hình tenant cũ và giữ JSON gốc của App.
-@register_router.post("/api/v1/login")
-async def login_account_v1(
-    body: CheckRegisterEmailRequest,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_register_key(request, x_smartcall_test_key)
-    return await request.app.state.wazo.login_user_v1(
-        body.email, password=body.password, client_id=body.client_id,
-    )
-
-
-# Đăng nhập đa site cho Android v2 bằng khóa thử nghiệm hiện có.
-@register_router.post("/api/v2/login")
-async def login_account_v2(
-    body: SiteLoginRequest,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_register_key(request, x_smartcall_test_key)
-    site_key = _optional_site_key(request.app.state.settings, body.site)
-    return await request.app.state.wazo.login_user(
-        body.email, password=body.password, client_id=body.client_id, site_key=site_key,
-    )
-
-
-# Tìm theo email hoặc tạo tài khoản mới cho Web/Android bằng quyền quản trị rồi trả thông tin và token khi đăng nhập được.
-@register_router.post("/api/register")
-async def register_account(
-    body: SiteRegisterUserRequest,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_register_key(request, x_smartcall_test_key)
-    site_key = _optional_site_key(request.app.state.settings, body.site)
-    return await request.app.state.wazo.register_user(body, site_key=site_key)
-
-
-# Android v1 đọc cờ created để phân biệt tài khoản có sẵn qua trường exists.
-@register_router.post("/api/v1/register")
-async def register_account_v1(
-    body: RegisterUserRequest,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    require_register_key(request, x_smartcall_test_key)
-    return await request.app.state.wazo.register_user_v1(body)
-
-
-# Giữ cách đọc cờ created của Android khi dùng đăng ký đa site v2.
-@register_router.post("/api/v2/register")
-async def register_account_v2(
-    body: SiteRegisterUserRequest,
-    request: Request,
-    x_smartcall_test_key: str = Header("", max_length=256),
-):
-    result = await register_account(body, request, x_smartcall_test_key)
-    return {**result, "created": True}
 
 
 # Chuyển cửa sổ tới authorization endpoint, gắn cookie giao dịch và site đã chọn cho browser.
@@ -1055,7 +886,6 @@ async def admin_directory_departments(
 # Lọc nguồn mà user được đọc trước khi cắt trang cố định.
 @directory_router.get("/contacts")
 @app_directory_router.get("/user", name="app_users")
-@app_directory_router.get("/v2/users", name="app_users_v2")
 async def directory_contacts(
     request: Request,
     source: UUID | None = None,
@@ -1203,27 +1033,31 @@ async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
     return {"items": await directory.favorites(token, key, site=site)}
 
 
-# Đọc toàn bộ danh bạ tenant cũ theo hợp đồng Android v1, chỉ khi có khóa thử nghiệm hợp lệ.
+# Trả danh bạ Android theo site của token, dùng cùng bộ lọc và phân trang với Web.
 @app_directory_router.get("/v1/users", name="app_users_v1")
-async def app_users_v1(request: Request, x_smartcall_test_key: str = Header("", max_length=256)):
-    if not request.app.state.settings.wazo_wrapper_test_key:
-        fail("WRAPPER_DISABLED", "API danh bạ thử nghiệm chưa được bật.", 404)
-    require_register_key(request, x_smartcall_test_key)
-    users = await request.app.state.directory_db.get_all_users()
-    return {"status": "ok", "count": len(users), "data": users}
-
-
-# Tìm kiếm theo query v1 của Android, chỉ dùng tenant tổng đài cũ từ cấu hình server.
-@app_directory_router.get("/v1/search", name="app_search_v1")
-async def app_search_v1(request: Request, keyword: str = Query(..., min_length=1, max_length=100)):
-    tenant = request.app.state.settings.wazo_tenant_uuid
-    results = await request.app.state.directory_db.search_users(tenant, keyword) if tenant else []
-    return {"status": "ok", "count": len(results), "query": keyword, "data": results}
+async def app_users_v1(
+    request: Request,
+    source: UUID | None = None,
+    term: str = Query("", max_length=160),
+    department: str = Query("", max_length=160),
+    presence: str = Query("", pattern="^(online|offline)?$"),
+    field: str = Query("", pattern="^(name|extension|employee_id|email|department)?$"),
+    offset: int = Query(0, ge=0, le=10000),
+    limit: int = Query(30, ge=1, le=50),
+    refresh: bool = False,
+    x_auth_token: str = Header(""),
+):
+    result = await directory_contacts(
+        request, source=source, term=term, department=department, presence=presence, field=field,
+        offset=offset, limit=limit, refresh=refresh, x_auth_token=x_auth_token,
+    )
+    data = result.pop("items")
+    return {"status": "ok", "count": len(data), "data": data, **result}
 
 
 # Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant của site token.
-@app_directory_router.get("/v2/search", name="app_search_v2")
-async def app_search_v2(
+@app_directory_router.get("/v1/search", name="app_search")
+async def app_search(
     request: Request,
     keyword: str = Query(..., min_length=1, max_length=100),
     x_auth_token: str = Header(""),
@@ -1242,19 +1076,9 @@ async def app_search_v2(
     return {"status": "ok", "count": len(results), "query": keyword, "data": results}
 
 
-# Đọc mục yêu thích v1 của chủ phiên trên đúng host và tenant tổng đài cũ.
+# Đọc mục yêu thích của chủ phiên từ site đã xác minh theo token Android.
 @app_directory_router.get("/v1/favorite/user")
 async def app_favorite_users_v1(request: Request, x_auth_token: str = Header("")):
-    site = request.app.state.settings.legacy_site_config()
-    directory = request.app.state.directory
-    _, token, key = await directory.actor(x_auth_token, site=site)
-    favorites = await directory.favorites(token, key, site=site)
-    return {"status": "ok", "count": len(favorites), "data": favorites}
-
-
-# Đọc mục yêu thích của chủ phiên từ site đã xác minh theo token Android v2.
-@app_directory_router.get("/v2/favorite/user")
-async def app_favorite_users_v2(request: Request, x_auth_token: str = Header("")):
     result = await app_favorite_users(request, x_auth_token)
     favorites = result["items"]
     return {"status": "ok", "count": len(favorites), "data": favorites}
@@ -1294,6 +1118,7 @@ def create_app(settings=None):
     app.state.settings = settings or Settings()
     app.middleware("http")(protect_response)
     app.add_exception_handler(StarletteHTTPException, handle_http_failure)
+    app.add_exception_handler(RequestValidationError, hide_mobile_payload_input)
     app.add_exception_handler(httpx.HTTPError, upstream_failure)
     app.add_exception_handler(RedisError, redis_failure)
     app.add_exception_handler(StorageConflictError, identity_conflict)
@@ -1301,8 +1126,6 @@ def create_app(settings=None):
     app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
     app.get("/api/health")(health)
     app.include_router(sites_router)
-    app.include_router(app_sites_router)
-    app.include_router(register_router)
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(directory_router)
