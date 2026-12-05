@@ -93,7 +93,7 @@ Các màn hình Web hiện tại vẫn gọi `/api/directory/*` cho danh bạ v�
 
 ### Chọn nguồn Dird hoặc PostgreSQL
 
-Trong `backend/.env`, đặt `SMARTCALL_DIRECTORY_SOURCE=dird` để lấy danh bạ từ API Wazo Dird. Với `SMARTCALL_DIRECTORY_SOURCE=postgres`, điền `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` và các biến `SMARTCALL_WAZO_PG_*`, sau đó khởi động lại backend. Ba route danh bạ đầu tiên đọc PostgreSQL khi nguồn được phân giải khớp UUID nội bộ đã cấu hình. Backend vẫn kiểm tra token, tenant và quyền đọc nguồn qua Wazo. Nguồn khác và truy vấn `/api/user` dùng lọc `presence` ở chế độ phân trang vẫn đi qua Dird. `/api/favorite/user` luôn dùng Dird để đọc dấu sao của chủ token. [Cấu hình và nghiệm thu nguồn PostgreSQL](refactor/KE_HOACH_DOC_DANH_BA_POSTGRESQL_WAZO.md)
+Trong cấu hình hiện tại, điền `directory_source_uuid` trong `SMARTCALL_SITES_JSON` (hoặc `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` ở chế độ đơn site) cùng các biến `SMARTCALL_WAZO_PG_*` trong `backend/.env`, sau đó khởi động lại backend. Ba route danh bạ đầu tiên đọc PostgreSQL khi nguồn được phân giải khớp UUID nội bộ đã cấu hình. Backend vẫn kiểm tra token, tenant và quyền đọc nguồn qua Wazo. Khi thiếu UUID nguồn SQL của site, nguồn khác hoặc truy vấn `/api/user` dùng lọc `presence` ở chế độ phân trang, backend đi qua Dird. `/api/favorite/user` luôn dùng Dird để đọc dấu sao của chủ token. [Cấu hình và nghiệm thu nguồn PostgreSQL](refactor/KE_HOACH_DOC_DANH_BA_POSTGRESQL_WAZO.md)
 
 ## Phân biệt nhanh 2 nhóm máy chủ khi gọi API
 
@@ -494,7 +494,7 @@ Tất cả endpoint dưới đây do Backend FastAPI trong thư mục `backend/`
 
 Tất cả 3 endpoint đều chỉ hỗ trợ **`GET`**, dùng `X-Auth-Token: {{wazo_user_token}}` (không cần `X-SmartCall-Test-Key`, không cần `Origin`).
 
-Backend tự chọn nguồn mặc định. Để thử PostgreSQL, đặt `SMARTCALL_DIRECTORY_SOURCE=postgres` và `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` bằng UUID nguồn Dird nội bộ đã đối chiếu với tenant. Nguồn được cấp quyền khác, mục Yêu thích theo `entry_ids` và lọc `presence` (khi không có `field`) vẫn dùng Dird. PostgreSQL gián đoạn trả `503` trên lượt cần truy vấn DB. Một tenant rỗng trả `200` cùng `items: []`. Đổi về `dird` và khởi động lại backend để thử đường quay về.
+Backend tự chọn nguồn mặc định. Khi site đã cấu hình `directory_source_uuid` (trong `SMARTCALL_SITES_JSON` hoặc `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID`) và kết nối `SMARTCALL_WAZO_PG_*`, truy vấn nguồn nội bộ sẽ đọc qua PostgreSQL; nguồn được cấp quyền khác, mục Yêu thích theo `entry_ids` và lọc `presence` (khi không có `field`) vẫn dùng Dird. PostgreSQL gián đoạn trả `503` trên lượt cần truy vấn DB. Một tenant rỗng trả `200` cùng `items: []`. Nếu site chưa khai báo `directory_source_uuid`, hệ thống quay về đọc qua Dird.
 
 | Method & URL | Chức năng & Cách lấy giá trị truyền vào | Params & Ví dụ Postman | Response mẫu |
 | --- | --- | --- | --- |
@@ -965,14 +965,13 @@ FastAPI Backend (directory.py + main.py)
    ├─ 1) directory.actor(X-Auth-Token) ──▶ Wazo Auth (/api/auth/0.1/token/{token}) -> xác minh tenant_uuid (401/403)
    ├─ 2) directory.authorize_source()  ──▶ Wazo Dird (/sources + /contacts?limit=1) -> xác minh quyền đọc nguồn (403)
    └─ 3) Rẽ nhánh theo cấu hình & tham số:
-         ├─ SMARTCALL_DIRECTORY_SOURCE=postgres
-         │  VÀ đúng SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID
+         ├─ Site có `directory_source_uuid` (trùng nguồn nội bộ đã xác thực)
          │  VÀ KHÔNG phải presence=online|offline (khi không field)
          │  VÀ KHÔNG phải nhánh entry_ids của /members
          │     └──▶ WazoDirectoryDB (asyncpg READ-ONLY pool -> PostgreSQL Wazo `asterisk`:15432)
-         │          + ghép `employee_id` từ SQLite `directory_employee_ids`
+         │          + ghép `employee_id` từ PostgreSQL `smartcall.directory_employee_ids`
          │          (Nếu DB lỗi/timeout -> HTTP 503, không dùng cache cũ)
-         └─ Ngược lại (dird | nguồn khác | presence=online/offline | entry_ids)
+         └─ Ngược lại (chưa cấu hình `directory_source_uuid` | nguồn khác | presence=online/offline | entry_ids)
                └──▶ Wazo Dird + Confd + Chatd (giữ nguyên luồng REST chuẩn)
 ```
 
@@ -980,8 +979,7 @@ FastAPI Backend (directory.py + main.py)
 
 | Biến môi trường (`backend/.env`) | Kiểu / Mặc định | Giải thích & Cách lấy giá trị | Ràng buộc Validate trong `Settings` |
 | --- | --- | --- | --- |
-| `SMARTCALL_DIRECTORY_SOURCE` | `dird` *(mặc định)* \| `postgres` | Công tắc chuyển nguồn đọc danh bạ nội bộ. Đặt `dird` để dùng REST Dird cũ; đặt `postgres` để bật tầng đọc SQL; cần khởi động lại backend sau khi đổi. | Chuẩn hóa chữ thường; khác `dird`/`postgres` → lỗi startup ngay. |
-| `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` | `""` *(rỗng)* | **Bắt buộc có khi muốn bật PostgreSQL.** Đây là UUID nguồn danh bạ nội bộ `wazo` của cả tenant (không phải UUID của riêng một user). Xem 3 cách lấy cụ thể ngay bên dưới bảng. Nếu để trống, backend **luôn đi qua Dird** dù đang đặt `postgres`. | Phải rỗng hoặc đúng định dạng UUID chuẩn. |
+| `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID` *(hoặc `directory_source_uuid` trong `SMARTCALL_SITES_JSON`)* | `""` *(rỗng)* | **Bắt buộc có cho từng site muốn bật PostgreSQL.** Đây là UUID nguồn danh bạ nội bộ `wazo` của cả tenant (không phải UUID của riêng một user). Xem 3 cách lấy cụ thể ngay bên dưới bảng. Nếu site để trống, backend sẽ đọc qua Dird. | Phải rỗng hoặc đúng định dạng UUID chuẩn. |
 | `SMARTCALL_WAZO_PG_HOST` | `""` *(vd `107.126.11.126`)* | IP/hostname máy chủ PostgreSQL Wazo. Lấy theo hạ tầng tổng đài đang chạy. | Tự trim khoảng trắng; thiếu khi cần mở pool → `503`. |
 | `SMARTCALL_WAZO_PG_PORT` | `5432` *(mẫu `15432`)* | Cổng TCP PostgreSQL Wazo (mỗi server lab/nội bộ có thể ánh xạ port khác như `15432`). | Số nguyên từ `1` đến `65535`. |
 | `SMARTCALL_WAZO_PG_DB` | `"asterisk"` | Tên database trên PostgreSQL Wazo chứa các bảng `userfeatures`, `user_line`, `linefeatures`, `line_extension`, `extensions`. | Không được rỗng khi mở pool (`503`). |
@@ -1012,9 +1010,8 @@ FastAPI Backend (directory.py + main.py)
        "total": 1
      }
      ```
-     Điền vào `backend/.env`:
+     Điền vào `backend/.env` (trường `directory_source_uuid` của site trong `SMARTCALL_SITES_JSON`, hoặc biến đơn site dưới đây):
      ```env
-     SMARTCALL_DIRECTORY_SOURCE=postgres
      SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID=4f8c1d2e-9a3b-4c5d-8e7f-112233445566
      ```
    - **Bước 4 (Xác nhận phạm vi toàn tenant trước khi bật):** Dùng chính `{{wazo_user_token}}` đó gọi `GET {{wazo_base}}/api/dird/0.1/backends/wazo/sources/4f8c1d2e-9a3b-4c5d-8e7f-112233445566/contacts?limit=1&offset=0`. Nếu trả `200 OK` và `"total"` khớp tổng số nhân viên của tenant (ví dụ `837` trên `lancompany`), chắc chắn UUID này là nguồn nội bộ toàn tenant.
@@ -1097,13 +1094,13 @@ FastAPI Backend (directory.py + main.py)
 | Tên lớp / Phương thức | Tham số đầu vào | Giá trị trả về & Tác dụng cụ thể | Khi nào được gọi |
 | --- | --- | --- | --- |
 | `resolve_directory_rows(records, source_name)` *(hàm thuần trong `wazo_directory_db.py`)* | • `records`: danh sách dòng từ SQL.<br>• `source_name`: tên nguồn (mặc định `"wazo_user"`). | Trả `list[dict]` chuẩn hóa gồm `{id, uuid, firstname, lastname, email, description, number, department_state, source}`:<br>• `id` tạm gán bằng `user_uuid` (để sau đó Web tra lại `sourceEntryId` Dird thật trước khi bấm sao).<br>• `department_state` là `"confirmed"` nếu `description` có nội dung, `"empty"` nếu rỗng. | Tự động chạy sau mỗi lần thực thi `TENANT_DIRECTORY_SQL` hoặc `TENANT_MEMBERS_SQL`. |
-| `WazoDirectoryDB.start()` & `close()` | Không có (dùng `self.settings`). | • `start()`: mở pool `asyncpg` kèm `default_transaction_read_only = on` và `statement_timeout`. **Nếu DB tắt lúc khởi động**, hàm chỉ ghi cảnh báo và **không ném lỗi** để app FastAPI vẫn lên, giúp `/api/health`, đăng nhập và gọi điện không bị chết theo.<br>• `close()`: đóng pool sạch sẽ khi tắt server. | Chạy trong `lifespan()` của [backend/main.py](../backend/main.py). `start()` chỉ chạy khi `SMARTCALL_DIRECTORY_SOURCE=postgres`. |
+| `WazoDirectoryDB.start()` & `close()` | Không có (dùng `self.settings`). | • `start()`: mở pool `asyncpg` kèm `default_transaction_read_only = on` và `statement_timeout`. **Nếu DB tắt lúc khởi động**, hàm chỉ ghi cảnh báo và **không ném lỗi** để app FastAPI vẫn lên, giúp `/api/health`, đăng nhập và gọi điện không bị chết theo.<br>• `close()`: đóng pool sạch sẽ khi tắt server. | Chạy trong `lifespan()` của [backend/main.py](../backend/main.py). `start()` chạy khi `settings.has_postgres_directory_site()` trả về `True`. |
 | `WazoDirectoryDB._acquire_pool()` & `_fetch_records(query, *args)` | • `query`: `TENANT_DIRECTORY_SQL` hoặc `TENANT_MEMBERS_SQL`.<br>• `*args`: `$1` (`tenant_uuid`), tùy chọn `$2` (`uuids`). | Kết nối lười nếu pool chưa mở (hoặc đã tự reset sau lỗi kết nối), ép timeout từ `wazo_pg_timeout_seconds` và chạy truy vấn tham số hóa. Mọi lỗi thiếu config / mất mạng / timeout / lỗi SQL đều đổi thành `DirectoryDatabaseUnavailable` → FastAPI trả **HTTP `503`**. | Mỗi khi đọc DB từ `fetch_tenant_directory()` hoặc `fetch_tenant_members()`. |
 | `WazoDirectoryDB.pool_status()` | Không có. | Trả dict chẩn đoán `{directory_source, configured, connected, host, port, database, sslmode, pool_min, pool_max, timeout_seconds, last_error, pool_size?, idle_size?}` — **không chứa mật khẩu** và **tách khỏi `/api/health`**. | Dùng cho kiểm thử/chẩn đoán nội bộ backend khi cần soi trạng thái pool. |
 | `WazoDirectoryDB.fetch_tenant_directory(tenant_uuid, source_name)` | • `tenant_uuid`: từ `settings.wazo_tenant_uuid` (sau khi `actor()` đã xác nhận token thuộc tenant đó).<br>• `source_name`: tên nguồn Dird đã phân giải. | Trả toàn bộ danh bạ hoạt động của tenant (`list[dict]`). Nếu `tenant_uuid` trống trả `[]`. | Khi `Directory._load_postgres_snapshot()` cần nạp hoặc làm mới snapshot nguồn nội bộ. |
 | `WazoDirectoryDB.fetch_tenant_members(tenant_uuid, uuids, source_name)` | • `tenant_uuid`: UUID tenant.<br>• `uuids`: danh sách UUID cần tra (`ids` từ `/api/directory/members`).<br>• `source_name`: tên nguồn. | Khử trùng `uuids`; nếu danh sách rỗng **trả `[]` ngay mà không chạm DB**. Ngược lại chạy `TENANT_MEMBERS_SQL` và trả các user hợp lệ thuộc đúng tenant (UUID đã xóa hoặc ở tenant khác không được trả). | Khi `Directory.members()` nhận `ids` trên nguồn nội bộ ở chế độ `postgres`. |
 | `Directory._resolve_source(sources, requested)` & `authorize_source(source, token, key)` | • `sources`: kết quả `/directories/default/sources`.<br>• `requested`: param `source` (hoặc `None`).<br>• `token`, `key`: token user & SHA-256 hash. | Trả `(resolved_uuid, resolved_name, is_internal, path)`. **Quy tắc then chốt:** nếu client bỏ `source`, ưu tiên chọn `wazo_directory_source_uuid` (hoặc nguồn đầu tiên nếu chưa cấu hình); `is_internal` chỉ `True` khi `source_id == wazo_directory_source_uuid`. Sau đó probe `GET .../contacts?limit=1&offset=0` lên Dird trước mọi lượt SQL/cache. | Đầu mỗi request vào `/api/directory/contacts`, `/departments`, `/members` (kể cả khi `term` quá ngắn ở `/contacts`). |
-| `Directory._load_postgres_snapshot(...)` & `_attach_employee_ids(...)` | • `tenant_uuid`, `resolved_uuid`, `resolved_name`, `refresh`. | Khóa theo `scope = ("postgres", tenant_uuid, resolved_uuid, resolved_name)`, tái sử dụng cache trong `120s` (`SNAPSHOT_TTL`), giữ cooldown `30s` khi `refresh=true`, gán thêm `row["directory_source_uuid"] = resolved_uuid` và ghép `employee_id` từ SQLite `directory_employee_ids` **trước** khi lọc/xếp hạng/cắt trang. | Khi `Directory.contacts()` chạy ở chế độ `postgres`, `is_internal=True` và không thuộc nhánh `use_dird=True`. |
+| `Directory._load_postgres_snapshot(...)` & `_attach_employee_ids(...)` | • `tenant_uuid`, `resolved_uuid`, `resolved_name`, `refresh`. | Khóa theo `scope = ("postgres", tenant_uuid, resolved_uuid, resolved_name)`, tái sử dụng cache trong `120s` (`SNAPSHOT_TTL`), giữ cooldown `30s` khi `refresh=true`, gán thêm `row["directory_source_uuid"] = resolved_uuid` và ghép `employee_id` từ PostgreSQL `smartcall.directory_employee_ids` **trước** khi lọc/xếp hạng/cắt trang. | Khi `Directory.contacts()` chạy với nguồn nội bộ (`is_internal=True`). |
 | `Directory.members(source, token, key, ids, entry_ids)` | • `source`: `str \| None`.<br>• `ids`: list UUID.<br>• `entry_ids`: list entry ID Dird. | • Chế độ `dird` hoặc nguồn ngoài: dùng Dird snapshot.<br>• Chế độ `postgres` + nguồn nội bộ: tra `ids` qua `fetch_tenant_members()`, còn `entry_ids` vẫn tra qua Dird; nếu trùng `uuid` thì giữ hồ sơ SQL mới nhất nhưng **bảo toàn `id` và `source` gốc của Dird** để Web ghép đúng mục Yêu thích thiếu UUID. | Endpoint `GET /api/directory/members`. |
 
 ---
@@ -1171,7 +1168,7 @@ FastAPI Backend (directory.py + main.py)
 
 ##### 3. Ví dụ test trực quan trên Postman khi bật PostgreSQL
 
-Chuẩn bị: trong `backend/.env` đặt `SMARTCALL_DIRECTORY_SOURCE=postgres` và `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID={{source_uuid}}`, rồi khởi động lại `uvicorn`.
+Chuẩn bị: trong `backend/.env` điền `directory_source_uuid={{source_uuid}}` cho site (hoặc `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID={{source_uuid}}` khi chạy đơn site), rồi khởi động lại `uvicorn`.
 
 | Kịch bản test trên Postman | Request gửi đi | Kết quả kỳ vọng để xác nhận chạy đúng |
 | --- | --- | --- |

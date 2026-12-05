@@ -3,7 +3,7 @@ import { reactive } from 'vue'
 const MAX_FAILED_AVATARS = 500
 
 /** Danh sách URL ảnh không tồn tại hoặc lỗi trong phiên hiện tại (chỉ giữ trong RAM). */
-export const failedAvatarUrls = reactive(new Set())
+const failedAvatarUrls = reactive(new Set())
 
 /** Kiểm tra URL ảnh đã thất bại trong phiên này chưa để tránh lặp yêu cầu thừa. */
 export function hasAvatarFailed(url) {

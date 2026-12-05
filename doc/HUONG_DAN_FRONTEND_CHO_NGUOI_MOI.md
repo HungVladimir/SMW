@@ -517,7 +517,7 @@ Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&directi
 
 UI nhận model có `date`, `name`, `extension`, `peerUuid`, `peerEmail`, `dept`, `direction`, `status`, `answered`. Khi lịch sử còn thiếu email hoặc bộ phận trên `peerUuid`, `HistoryView` gọi `contactService.hydrateContactsByUuid()` để bổ sung.
 
-Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` chuẩn hóa thông báo tiếng Việt qua `formatHistoryLoadError()`, lưu `state.loadError` và ném lỗi để `HistoryView` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
+Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` phân giải khóa thông báo qua `resolveHistoryLoadMessage()` + `localizedError()`, lưu vào `state.loadFailure` (để `historyService.loadError` dịch động qua `translateError()`) và ném lỗi để `HistoryView` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
 
 `HistoryService.addRecord` còn ghi CDR tạm trong RAM ngay sau kết thúc cuộc gọi, trước khi server kịp phản ánh vào call-logd. Service ghép bản tạm và dữ liệu server để hạn chế trùng; cache RAM này không phải dữ liệu bền vững.
 
@@ -587,7 +587,7 @@ Ví dụ API trả 200 cho request của A nhưng B đã đăng nhập trước 
 
 Các endpoint SmartCall trên FastAPI đi qua `smartCallApi.js` (token Wazo), `singleIdApi.js` (`/api/auth/*` với cookie phiên và `X-CSRF-Token`) hoặc `adminApi.js` (`/api/admin/*`). Các lời gọi trực tiếp Wazo (`CallControlApi`, `ContactService`, `HistoryService`, `AuthService`) dùng `createSessionFetch` từ `sessionScope.js`. `WazoApiClient` (`apiClient.js`), `SettingsService`, `ChatService` và `RecordingService` đã được gỡ bỏ.
 
-Không được lấy một catch im lặng hoặc mảng rỗng làm bằng chứng server đang không có dữ liệu (ví dụ `HistoryService` và `HistoryView` truyền lỗi qua `formatHistoryLoadError()` để hiển thị giao diện lỗi rõ ràng).
+Không được lấy một catch im lặng hoặc mảng rỗng làm bằng chứng server đang không có dữ liệu (ví dụ `HistoryService` và `HistoryView` truyền lỗi qua `state.loadFailure` / getter `loadError` để hiển thị giao diện lỗi rõ ràng).
 
 ## 13 WebSocket sự kiện và cập nhật giao diện
 
@@ -703,7 +703,7 @@ Nếu server chưa có trường, sửa giao diện không tự tạo ra dữ li
 
 ### Bài thực hành ba là theo dấu lỗi tải Lịch sử cuộc gọi
 
-Mở `HistoryView.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory(..., { withinOneMonth: true })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi `formatHistoryLoadError()` gán `state.loadError`, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `HistoryView.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
+Mở `HistoryView.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory(..., { withinOneMonth: true })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi gán `state.loadFailure` qua `resolveHistoryLoadMessage()` để `loadError` dịch động, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `HistoryView.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
 
 ### Khi sửa lỗi hãy trả lời sáu câu hỏi
 
@@ -935,7 +935,7 @@ Không cần đọc logger, mic meter, mapper và toàn bộ gọi nhóm trong n
 - Đổi giao diện nút cúp: `ActiveCallPanel`. Đổi việc cúp: `CallsView.hangupCall` rồi `CallService.hangupCurrentCall`.
 - Đổi quy tắc tải/debounce danh bạ: `useDirectoryResults`. Đổi response Dird/backend: `contactMapper`. Đổi endpoint: `contactService`.
 - Sửa nhóm gọi đã lưu: `CallGroupsView` → `callGroupsService.saveCallGroup` → `smartCallApi.requestSmartCall`.
-- Lỗi tải lịch sử hoặc lọc 1 tháng: `HistoryView.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `formatHistoryLoadError()`.
+- Lỗi tải lịch sử hoặc lọc 1 tháng: `HistoryView.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `resolveHistoryLoadMessage()` / `loadError`.
 - Hội nghị bị kết thúc nhầm: `wazoEventHandler` → kiểm tra conference ID/`call_id` → `CallService`; không sửa cách hiển thị danh sách thành viên.
 - Dữ liệu phiên A hiện ở tài khoản B: xem `logout`/`sessionScope` và nơi commit sau `await`; không sửa bằng cách ẩn card trên UI.
 

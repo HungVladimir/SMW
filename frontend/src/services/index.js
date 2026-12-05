@@ -8,6 +8,5 @@ export const {
   historyService,
   callService,
   groupCallService,
-  eventConnection,
   phoneAdapter,
 } = createServices(sdk)

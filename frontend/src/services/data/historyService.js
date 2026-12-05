@@ -105,11 +105,6 @@ function resolveHistoryLoadMessage(error) {
   return ['logic.history.connectionFailed']
 }
 
-/** Chuyển lỗi Wazo Call-Logd thành thông báo theo ngôn ngữ giao diện hiện tại. */
-export function formatHistoryLoadError(error) {
-  return t(...resolveHistoryLoadMessage(error))
-}
-
 /** Kiểm tra bản ghi có phải cuộc gọi đến để lọc tab danh sách lịch sử. */
 function isInboundRecord(record) {
   return record.direction === 'inbound'
@@ -145,11 +140,6 @@ export class HistoryService {
     this._fetchingFrom = ''
     this.historyGeneration = 0
     this.state = reactive({ loadFailure: null })
-  }
-
-  /** Cung cấp khoảng ngày 1 tháng gần nhất dùng chung giữa service và màn hình Lịch sử. */
-  getRecentHistoryRange(referenceDate = new Date()) {
-    return getRecentHistoryRange(referenceDate)
   }
 
   /**

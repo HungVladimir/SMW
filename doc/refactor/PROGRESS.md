@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Dọn mã chết và cập nhật tài liệu (Đợt 1)
+
+- **Gỡ export/redirect thừa trên Frontend**: Xóa `formatHistoryLoadError()` và method bọc `HistoryService.getRecentHistoryRange()` trong `frontend/src/services/data/historyService.js`; bỏ `export` khỏi `formatDirectoryNotice()` (`frontend/src/utils/directorySearch.js`), `failedAvatarUrls` (`frontend/src/state/avatarState.js`) và `eventConnection` (`frontend/src/services/index.js`, vẫn giữ nối vòng đời bên trong `createServices.js`); gỡ 3 redirect `/logout`, `/login`, `/messages` trùng với fallback `/:pathMatch(.*)* -> /calls` trong `frontend/src/router/index.js`.
+- **Đồng bộ tài liệu vận hành & kiểm chứng**: Cập nhật [README.md](../../README.md), [SMARTCALL_API_POSTMAN.md](../SMARTCALL_API_POSTMAN.md), [HUONG_DAN_DA_SITE_V1_V3.md](../HUONG_DAN_DA_SITE_V1_V3.md) và [HUONG_DAN_FRONTEND_CHO_NGUOI_MOI.md](../HUONG_DAN_FRONTEND_CHO_NGUOI_MOI.md) bỏ hướng dẫn `SMARTCALL_DIRECTORY_SOURCE` đã gỡ, sửa mô tả `SMARTCALL_SUPER_ADMIN_EMAILS`, trạng thái PostgreSQL và hành vi `email_verified` ở `backend/oidc.py`.
+
 ## Single ID thuần cho /admin (Cách 1), Quản lý Admin và dọn dẹp PostgreSQL/Dird
 
 - **Xác thực `/admin` hoàn toàn bằng Single ID (`backend/config.py`, `backend/postgres_store.py`, `backend/store.py`, `backend/main.py`)**: Gỡ luồng đăng nhập mật khẩu cũ (`POST /api/admin/login`, `SMARTCALL_ADMIN_LOGIN_*`, `SMARTCALL_ADMIN_SSO_ENABLED`). Mở `/admin` khi chưa có phiên sẽ tự chuyển hướng sang `/api/admin/sso/login`; callback dùng email đã được IdP ký và đối chiếu trực tiếp bảng `smartcall.admin_users` (không khóa `subject` hay đòi `email_verified: true`). Lỗi `ADMIN_ACCESS_DENIED` dừng ở thông báo từ chối truy cập mà không lặp chuyển hướng.

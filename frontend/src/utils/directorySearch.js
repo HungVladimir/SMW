@@ -26,7 +26,7 @@ const LEGACY_DIRECTORY_NOTICE_CODES = new Map([
 ])
 
 /** Dịch cảnh báo thiếu dữ liệu, hỗ trợ backend cũ chỉ gửi câu thông báo tiếng Việt. */
-export function formatDirectoryNotice(data) {
+function formatDirectoryNotice(data) {
   const code = data.notice_code || LEGACY_DIRECTORY_NOTICE_CODES.get(data.notice)
   if (!code && !data.notice) return ''
   return translateError({ code }, 'logic.directory.partialResults')

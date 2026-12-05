@@ -1,6 +1,6 @@
 # SmartCall Web
 
-Ứng dụng Web dùng Vue và Wazo cho thoại, gọi nhóm và danh bạ. Backend FastAPI xác thực Single ID, quản lý phiên qua Redis và lưu liên kết tài khoản Wazo trong SQLite. Nhánh phát triển của bản này là codex/refactor-architecture.
+Ứng dụng Web dùng Vue và Wazo cho thoại, gọi nhóm và danh bạ. Backend FastAPI xác thực Single ID, quản lý phiên qua Redis và lưu liên kết tài khoản Wazo trong PostgreSQL. Nhánh phát triển của bản này là codex/refactor-architecture.
 
 ## Chạy frontend
 
@@ -59,7 +59,9 @@ Cổng `/admin` xác thực hoàn toàn bằng Single ID (đã gỡ form và bi�
 SMARTCALL_SUPER_ADMIN_EMAILS=admin1,admin2@example.test
 ```
 
-Khởi động lại backend để tạo/nâng cấp bảng `smartcall.admin_users` (`email`, `role`, `created_by`, `created_at`) và tự thêm các tài khoản chưa tồn tại vào cơ sở dữ liệu với vai trò `super_admin`. Khi đăng nhập IdP quay lại `/api/auth/callback`, backend đối chiếu trực tiếp `email` trong ID token (đã xác thực chữ ký JWKS và domain hợp lệ) với bảng `smartcall.admin_users` — không cần cột `subject` hay cờ `email_verified: true`. Nếu không có tên trong bảng, hệ thống chuyển về `/admin?error=ADMIN_ACCESS_DENIED` và dừng ở thông báo từ chối truy cập.
+Khởi động lại backend để tạo/nâng cấp bảng `smartcall.admin_users` (`email`, `role`, `grant_id`, `created_by`, `created_at`; tự xóa dòng `enabled = FALSE` cũ trước khi bỏ cột `enabled`) và tự thêm các email chưa tồn tại từ `SMARTCALL_SUPER_ADMIN_EMAILS` với vai trò `super_admin` **khi bảng chưa có bất kỳ `super_admin` nào**. Khi đã có `super_admin` khác trong DB, xóa tài khoản `.env` qua giao diện sẽ được giữ nguyên sau khi khởi động lại.
+
+Khi đăng nhập IdP quay lại `/api/auth/callback`, `OidcClient.build_profile()` (`backend/oidc.py`) cho phép bỏ qua claim `email_verified` bị thiếu khi `SMARTCALL_IDP_REQUIRE_VERIFIED_EMAIL=false` (còn giá trị tường minh `email_verified: false` trong ID token vẫn bị chặn `403 EMAIL_NOT_VERIFIED`); sau khi qua xác thực ID token, cổng Admin đối chiếu trực tiếp `email` với bảng `smartcall.admin_users` mà không cần cột `subject`. Nếu không có tên trong bảng hoặc `grant_id` phiên không còn khớp, hệ thống từ chối truy cập với `ADMIN_ACCESS_DENIED`.
 
 Khi đã vào bảng điều khiển với vai trò `super_admin`, mở tab **Quản lý Admin** để:
 

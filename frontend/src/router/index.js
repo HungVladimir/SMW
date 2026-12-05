@@ -5,14 +5,12 @@ import { t } from '@/i18n/index.js'
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/logout', redirect: '/calls' },
     {
       path: '/callback',
       name: 'SingleIdCallback',
       component: () => import('../views/CallbackView.vue'),
       meta: { titleKey: 'route.singleId' },
     },
-    { path: '/login', redirect: '/calls' },
     { path: '/', redirect: '/calls' },
     {
       path: '/calls',
@@ -20,7 +18,6 @@ const router = createRouter({
       component: () => import('../views/CallsView.vue'),
       meta: { titleKey: 'route.calls' },
     },
-    { path: '/messages', redirect: '/calls' },
     {
       path: '/call-groups',
       name: 'CallGroups',
