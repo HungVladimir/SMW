@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Màu trạng thái cuộc gọi trong danh bạ Web
+
+Web hiển thị xanh dương khi liên hệ đổ chuông, đỏ khi đang gọi và xanh lá khi trở về sẵn sàng. Event Chatd chỉ có `line_state` cũng thay được trạng thái đường dây cũ. Nếu người dùng bấm gọi, `CallService` vẫn xác minh máy lẻ và đọc presence mới. Các thẻ Admin tiếp tục dùng chấm xanh hoặc xám cho trạng thái kết nối.
+
 ## Cấu hình SIP trong phiên Android
 
 `POST /api/v1/auth` đọc thông tin xác thực SIP hiệu lực từ line chính của người dùng tại site đích sau khi xác minh token tổng đài. Response có `sip_username` và `sip_password` cho App đăng ký bằng host của phiên. Hai trường cùng là `null` nếu cấu hình thiếu hoặc không đọc được. Thiết bị xác nhận trạng thái gọi qua SIP `REGISTER`. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)

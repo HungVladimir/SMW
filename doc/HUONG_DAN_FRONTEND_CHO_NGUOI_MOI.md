@@ -311,6 +311,8 @@ Bấm vào avatar đã tải để xem ảnh lớn. `UserAvatar` mở hộp tho�
 
 `ContactService.listPublishedContacts()`, `listDepartments()` và tra UUID thông thường để backend chọn cùng một nguồn. Với nguồn nội bộ PostgreSQL, mỗi lượt tìm hoặc mở danh sách người của một bộ phận đọc mới và lọc ngay trong SQL. Menu tên bộ phận vẫn dùng snapshot. Khi bấm sao trên liên hệ trả từ PostgreSQL, ContactService đọc đúng nguồn Dird theo UUID người dùng để lấy ID bản ghi trước khi gửi yêu cầu ghi. Nếu tra không ra bản ghi xác định được, Web báo lỗi và giữ trạng thái Yêu thích hiện tại. Bước kiểm tra máy lẻ và presence trước khi gọi vẫn do Dird và Chatd xử lý.
 
+Trong danh bạ Web, sự kiện Chatd theo UUID cập nhật màu chấm và nút gọi trên thẻ đang mở. Xanh dương là đổ chuông, đỏ là đang gọi, xanh lá là trực tuyến và xám là ngoại tuyến hoặc chưa xác minh. Trang Admin giữ chấm xanh/xám để biểu thị kết nối.
+
 **Đường đọc UI hiện tại:** `CallsView` tải danh bạ/yêu thích và xử lý lệnh; `DirectoryPanel` giữ tab (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), bộ lọc và điều khiển thông qua composable `useDirectoryResults`; `ContactCard` hiển thị một người (`UserAvatar` + `ContactPresenceDot`) và phát sự kiện. Hai component nhận dữ liệu/hàm tải qua props, không đọc service hoặc token trực tiếp.
 
 ### Cách dùng trên giao diện

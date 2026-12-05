@@ -1275,11 +1275,15 @@ export class ContactService {
     const uuid = presenceRecord?.uuid || presenceRecord?.user_uuid
     if (!uuid) return
     if (this.state.identities.has(uuid) || this.state.presenceCheckedAt[uuid] !== undefined) {
-      this.storeDirectoryPresence(
-        uuid,
-        { ...this.presences[uuid], ...presenceRecord },
-        hasPresenceState(presenceRecord),
-      )
+      const updatedPresence = { ...this.presences[uuid], ...presenceRecord }
+      // Nếu event chỉ gửi trạng thái tổng hợp mới, bỏ snapshot từng line cũ để nó không che event.
+      if (
+        !Array.isArray(presenceRecord.lines) &&
+        LINE_PRESENCE_STATES.has(presenceRecord.line_state)
+      ) {
+        delete updatedPresence.lines
+      }
+      this.storeDirectoryPresence(uuid, updatedPresence, hasPresenceState(presenceRecord))
     }
   }
 

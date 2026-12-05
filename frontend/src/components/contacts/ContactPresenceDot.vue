@@ -1,7 +1,7 @@
 <template>
   <span
     class="contact-presence-dot"
-    :class="{ 'is-online': isOnline }"
+    :class="presenceClass"
     :title="label"
     :role="label ? 'img' : undefined"
     :aria-label="label"
@@ -13,15 +13,23 @@
 import { t } from '@/i18n/index.js'
 import { computed } from 'vue'
 
-const props = defineProps({ status: String })
+const props = defineProps({ status: String, connectivityOnly: Boolean })
 const onlineStates = new Set(['online', 'busy', 'ringing', 'dnd', 'away'])
 
-/** Chấm xanh cho liên hệ đang kết nối, kể cả khi bận hoặc bật Không làm phiền. */
-const isOnline = computed(() => onlineStates.has(props.status))
+/** Phân biệt đổ chuông và đang gọi trên Web. Thẻ Admin chỉ biểu thị có kết nối hay không. */
+const presenceClass = computed(function getPresenceClass() {
+  if (!props.connectivityOnly) {
+    if (props.status === 'ringing') return 'is-ringing'
+    if (props.status === 'busy') return 'is-busy'
+  }
+  return onlineStates.has(props.status) ? 'is-online' : ''
+})
 
-/** Mô tả chấm bằng chữ cho trình đọc màn hình khi đã xác nhận kết nối. */
-const label = computed(() => {
-  if (isOnline.value) return t('presenceUi.online')
+/** Mô tả chấm bằng chữ để biết trạng thái dù không phân biệt được màu. */
+const label = computed(function getPresenceLabel() {
+  if (presenceClass.value === 'is-ringing') return t('logic.presence.ringing')
+  if (presenceClass.value === 'is-busy') return t('logic.presence.busy')
+  if (presenceClass.value === 'is-online') return t('presenceUi.online')
   if (props.status === 'offline' || props.status === 'unavailable') return t('presenceUi.offline')
   return undefined
 })
@@ -39,5 +47,13 @@ const label = computed(() => {
 
 .contact-presence-dot.is-online {
   background: #22c55e;
+}
+
+.contact-presence-dot.is-ringing {
+  background: #3b82f6;
+}
+
+.contact-presence-dot.is-busy {
+  background: #ef4444;
 }
 </style>

@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng màu trạng thái realtime trên Web
+
+- Ca Vue với `DirectoryPanel` và handler WebSocket thật tái hiện snapshot cũ che `line_state` mới. Sau sửa, chấm và nút gọi đổi theo `ringing → talking → available` trên cùng kết quả tìm kiếm, không gửi lại API danh bạ.
+- 257 test frontend đạt. Lint, kiến trúc, bản dịch, Prettier và build đạt. Sự kiện Wazo trong bài kiểm thử được mô phỏng, chưa thử cuộc gọi hai điện thoại trên tổng đài công ty.
+
 ## Kiểm chứng thông tin SIP trả cho Android
 
 - 156 test backend đạt. Bài kiểm thử API xác nhận tài khoản mới nhận đúng cặp SIP, tài khoản cũ dùng cặp thực tế, chuyển site trả cặp của site đích, còn endpoint thiếu mật khẩu trả hai giá trị `null`. Phản hồi Auth đặt `no-store` và luồng Web không có trường mật khẩu SIP.

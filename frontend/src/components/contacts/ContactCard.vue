@@ -47,7 +47,7 @@
     <div class="contact-meta">
       <div class="meta-row-top">
         <div class="name-status-group">
-          <ContactPresenceDot :status="contact.status" />
+          <ContactPresenceDot :status="contact.status" :connectivity-only="isReadonly" />
           <strong class="contact-name" :title="displayName">
             {{ displayName }}
             <span v-if="isSelf" class="self-badge">({{ t('callUi.you') }})</span>
@@ -100,12 +100,15 @@
       <button
         type="button"
         class="btn-action-icon call"
+        :class="callStatus ? `is-${callStatus}` : undefined"
         :title="
           !contact.number || !contact.number.trim()
             ? t('contactUi.noExtension')
             : busy
               ? t('contactUi.callInProgress')
-              : t('contactUi.callExtension', { extension: contact.number })
+              : callStatus
+                ? t(`logic.presence.${callStatus}`)
+                : t('contactUi.callExtension', { extension: contact.number })
         "
         :aria-label="t('contactUi.callName', { name: displayName })"
         :disabled="busy || !contact.number || !contact.number.trim()"
@@ -162,6 +165,12 @@ const statusText = computed(function getStatusText() {
   if (onlineStates.has(status)) return t(`logic.presence.${status}`)
   if (status === 'offline' || status === 'unavailable') return t('logic.presence.offline')
   return t('logic.presence.unknown')
+})
+
+/** Tô icon gọi theo trạng thái của người nhận. Service vẫn kiểm tra trạng thái mới khi bấm. */
+const callStatus = computed(function getCallStatus() {
+  const status = props.contact.status
+  return status === 'ringing' || status === 'busy' ? status : ''
 })
 
 /** Chặn sự kiện ghi gần đây hoặc chọn nhóm khi thẻ đang ở chế độ chỉ đọc quản trị. */
@@ -406,10 +415,22 @@ function handleCardClick() {
   color: #10b981;
 }
 
-.btn-action-icon.call:hover:not(:disabled) {
+.btn-action-icon.call:hover:not(:disabled):not(.is-ringing):not(.is-busy) {
   background: #ecfdf5;
   border-color: #10b981;
   color: #059669;
+}
+
+.btn-action-icon.call.is-ringing {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #2563eb;
+}
+
+.btn-action-icon.call.is-busy {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
 }
 
 .btn-action-icon:disabled {
