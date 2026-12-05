@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng thông tin SIP trả cho Android
+
+- 156 test backend đạt. Bài kiểm thử API xác nhận tài khoản mới nhận đúng cặp SIP, tài khoản cũ dùng cặp thực tế, chuyển site trả cặp của site đích, còn endpoint thiếu mật khẩu trả hai giá trị `null`. Phản hồi Auth đặt `no-store` và luồng Web không có trường mật khẩu SIP.
+- Wazo được mô phỏng tại ranh giới HTTP. Chưa thử Android gửi SIP `REGISTER` trên tổng đài công ty.
+
 ## Kiểm chứng kiểu định danh Wazo
 
 - Tái hiện hai lỗi `42883` với schema Wazo mô phỏng có `userfeatures.uuid` và `tenant_uuid` là `varchar`. Bản sửa để PostgreSQL suy kiểu tham số theo cột Wazo và chỉ đổi sang `text` khi ghép với bảng mã nhân viên SmartCall.

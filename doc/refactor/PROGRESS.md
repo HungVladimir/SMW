@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Cấu hình SIP trong phiên Android
+
+`POST /api/v1/auth` đọc thông tin xác thực SIP hiệu lực từ line chính của người dùng tại site đích sau khi xác minh token tổng đài. Response có `sip_username` và `sip_password` cho App đăng ký bằng host của phiên. Hai trường cùng là `null` nếu cấu hình thiếu hoặc không đọc được. Thiết bị xác nhận trạng thái gọi qua SIP `REGISTER`. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)
+
 ## Tìm mới danh bạ Web theo từng request
 
 Nguồn nội bộ PostgreSQL lọc, sắp và cắt trang ngay trong SQL cho `/api/directory/contacts` khi có từ khóa hoặc bộ phận đã chọn. Truy vấn chỉ đọc hai schema trên cùng CSDL, dùng bảng `directory_employee_ids` để tìm theo mã nhân viên và loại UUID chủ token. Menu `/api/directory/departments` vẫn dùng snapshot. Hồ sơ và avatar tiếp tục dùng email phiên hoặc tra theo UUID qua `/api/directory/members`. Query dùng PostgreSQL 13 trở lên với cơ sở dữ liệu UTF-8 để chuẩn hóa tên tiếng Việt và tiếng Hàn.

@@ -247,11 +247,15 @@ def _first_matching_auth_id(item: dict, id_fields: tuple[str, ...]) -> str:
     return ""
 
 
-# Lấy chuỗi SIP username đầu tiên trong auth_section_options của endpoint SIP Wazo.
-def _extract_sip_username(endpoint: dict) -> str | None:
-    for option in endpoint.get("auth_section_options") or []:
-        if isinstance(option, (list, tuple)) and len(option) >= 2 and option[0] == "username":
-            return option[1]
+# Lấy giá trị cấu hình xác thực SIP nguyên văn để giữ cả ký tự đặc biệt trong mật khẩu.
+def _sip_auth_option(endpoint: dict, name: str) -> str | None:
+    options = endpoint.get("auth_section_options")
+    if not isinstance(options, (list, tuple)):
+        return None
+    for option in options:
+        if isinstance(option, (list, tuple)) and len(option) >= 2 and option[0] == name:
+            value = option[1]
+            return value if isinstance(value, str) and value.strip() else None
     return None
 
 
@@ -286,6 +290,7 @@ class WazoClient:
         *,
         token=None,
         allow_not_found=False,
+        include_error_detail=True,
         site=None,
         tenant_override=None,
         **kwargs,
@@ -318,7 +323,8 @@ class WazoClient:
             )
         if response.status_code >= 400:
             clean_path = path.split("?", 1)[0]
-            wazo_detail = _extract_safe_wazo_error_detail(response)
+            # Khi đọc credential, body lỗi upstream có thể chứa chính cấu hình cần bảo vệ.
+            wazo_detail = _extract_safe_wazo_error_detail(response) if include_error_detail else ""
             logger.warning(
                 "Wazo từ chối %s %s trên site %s (HTTP %s): %s",
                 method,
@@ -1004,6 +1010,7 @@ class WazoClient:
                 username, self.settings.wazo_default_password, client_id, user_uuid, admin_token,
                 allow_reset=True, site=site,
             )
+            sip_username, sip_password = await self._read_mobile_sip_credentials(user_uuid, admin_token, site=site)
         return {
             **self._build_public_user_summary(record, username, email, site=site),
             "created": created,
@@ -1012,7 +1019,30 @@ class WazoClient:
             "reason": "",
             "token": session["token"],
             "refresh_token": session.get("refresh_token", ""),
+            "sip_username": sip_username,
+            "sip_password": sip_password,
         }
+
+    # Đọc credential SIP của line chính sau khi phiên Android đã khớp với UUID người dùng.
+    async def _read_mobile_sip_credentials(self, user_uuid, admin_token, *, site):
+        try:
+            endpoint = await self.request(
+                "GET", f"/api/confd/1.1/users/{quote(user_uuid, safe='')}/lines/main/associated/endpoints/sip",
+                token=admin_token, site=site, params={"view": "merged"}, allow_not_found=True,
+                include_error_detail=False,
+            )
+        except (HTTPException, httpx.RequestError, ValueError) as error:
+            # Phiên vẫn dùng được cho danh bạ và các API khác, dù App chưa thể kết nối thoại.
+            logger.warning("Không đọc được cấu hình SIP Android trên site %s (%s).", site.key, type(error).__name__)
+            return None, None
+        # Chỉ trả credential của endpoint thuộc site đích. Một số phản hồi tổng đài bỏ trường tenant_uuid.
+        if not isinstance(endpoint, dict) or endpoint.get("tenant_uuid") not in (None, site.tenant_uuid):
+            return None, None
+        sip_username = _sip_auth_option(endpoint, "username")
+        sip_password = _sip_auth_option(endpoint, "password")
+        if not sip_username or not sip_password:
+            return None, None
+        return sip_username, sip_password
 
     # Cấp mới tại site đã cấu hình, kiểm tra lại trùng email/username trong khóa kho số.
     async def _create_mobile_account(self, profile, site):
@@ -1717,7 +1747,7 @@ class WazoClient:
             site=resolved_site,
             params={"view": "merged"},
         )
-        sip_username = _extract_sip_username(endpoint)
+        sip_username = _sip_auth_option(endpoint, "username")
         if not endpoint.get("uuid") or not sip_username:
             fail("WAZO_SIP_CONFIG_INVALID", "Line chính chưa có endpoint UUID hoặc SIP username hợp lệ.", 409)
         if endpoint.get("name") != sip_username:

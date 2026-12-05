@@ -56,6 +56,8 @@ Backend khởi tạo bảng `smartcall.app_package_sites` với hai mapping `com
   "tenant_uuid": "11111111-1111-4111-8111-111111111111",
   "user_uuid": "22222222-2222-4222-8222-222222222222",
   "username": "an.nguyen",
+  "sip_username": "an.nguyen_10003",
+  "sip_password": "<sip-password>",
   "firstname": "An",
   "lastname": "Nguyễn Văn",
   "department": "QA",
@@ -74,7 +76,15 @@ Backend khởi tạo bảng `smartcall.app_package_sites` với hai mapping `com
 | Tài khoản ở đúng site, đăng nhập lại | `false` | `true` |
 | Tài khoản ở site khác, vừa tạo tài khoản đích | `true` | `true` |
 
-Chỉ mở màn gọi khi `authenticated` bằng `true` và `token` có giá trị. Site đích ngoài mapping bị từ chối. Nếu tài khoản nằm ở site nguồn đã cấu hình, Android chuyển tự động theo package đã cấp. Token của site nguồn bị thu hồi khi chuyển. Nếu bước cấp site đích lỗi, tạo payload mới để đăng nhập lại cùng package, backend tiếp tục bước dở dang. Tài khoản thuộc tenant ngoài danh sách cấu hình cần vận hành xử lý riêng.
+Phiên đăng nhập dùng được khi `authenticated` bằng `true` và `token` có giá trị. Site đích ngoài mapping bị từ chối. Nếu tài khoản nằm ở site nguồn đã cấu hình, Android chuyển tự động theo package đã cấp. Token của site nguồn bị thu hồi khi chuyển. Nếu bước cấp site đích lỗi, tạo payload mới để đăng nhập lại cùng package, backend tiếp tục bước dở dang. Tài khoản thuộc tenant ngoài danh sách cấu hình cần vận hành xử lý riêng.
+
+| Trường dùng cho SIP | App sử dụng |
+| --- | --- |
+| `sip_username` và `sip_password` | Đọc nguyên văn từ response và truyền vào hàm đăng ký SIP. Backend đọc hai trường từ cấu hình hiệu lực của line chính thuộc user tại site đã xác thực. |
+| `host` | Địa chỉ tổng đài của site hiện tại. App tham chiếu dùng WebSocket `/api/asterisk/ws` trên host này. Ví dụ `https://pbx.example.test:9443` tương ứng `wss://pbx.example.test:9443/api/asterisk/ws`. SIP domain trong App tham chiếu lấy phần hostname, `pbx.example.test` trong ví dụ. |
+| `user_uuid` và `extension` | Dùng để nhận diện phiên và hiển thị máy lẻ. Client tham chiếu có thể gắn `userUuid` từ `user_uuid` vào URL WebSocket SIP. |
+
+Khi có đủ hai trường SIP, App đăng ký bằng SIP `REGISTER` từ thiết bị. Chỉ bật nghe gọi khi SIP báo đã đăng ký. Nếu tổng đài thiếu cấu hình hoặc tạm lỗi khi đọc, hai trường SIP đều là `null`. App vẫn có thể vào danh bạ, giữ kênh thoại ở trạng thái chưa sẵn sàng và dùng luồng thử lại phù hợp. Giữ bí mật `sip_password`, `token` và `refresh_token` khi ghi log hoặc chia sẻ kết quả Postman.
 
 | HTTP | Mã lỗi tiêu biểu | App xử lý |
 | --- | --- | --- |
@@ -208,6 +218,12 @@ try (Response response = client.newCall(login).execute()) {
         throw new IOException("Phiên SmartCall chưa hợp lệ");
     }
     // Dùng session.getString("host") cùng token, refresh_token để cấu hình SDK.
+    // Dùng host của phiên cho SIP thay vì địa chỉ tổng đài cố định trong App tham chiếu.
+    if (!session.isNull("sip_username") && !session.isNull("sip_password")) {
+        String sipUsername = session.getString("sip_username");
+        String sipPassword = session.getString("sip_password");
+        // Truyền vào trình đăng ký SIP của App. Bật gọi sau khi REGISTER thành công.
+    }
 }
 
 Request users = new Request.Builder()
