@@ -1745,10 +1745,14 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-user-dialog {
+  position: fixed;
+  inset: 0;
   box-sizing: border-box;
   width: min(560px, calc(100% - 32px));
+  height: fit-content;
   max-width: none;
   max-height: calc(100% - 32px);
+  margin: auto;
   padding: 0;
   overflow: auto;
   border: 1px solid #dbe5f1;

@@ -20,6 +20,10 @@ Các route trong `backend/main.py` được chia thành API Web, API App và ph�
 
 `GET /api/v1/users` xác minh token và quyền đọc nguồn nội bộ, rồi đọc PostgreSQL theo tenant mỗi lượt tải. API giữ định dạng, các bộ lọc và phân trang. `GET /api/v1/search` khớp chính xác email đầy đủ hoặc phần trước `@`, giữ cách tìm một phần theo tên, máy lẻ và bộ phận. Cả hai bỏ UUID của người gọi. Web tiếp tục dùng snapshot danh bạ và tra lại máy lẻ trước khi gửi lệnh gọi. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)
 
+## Giao diện Admin và mặc định danh bạ
+
+Hộp thoại thêm tài khoản Admin căn giữa viewport ngay cả khi CSS toàn cục đặt lại margin. Kết quả tra cứu dùng một chấm hiện diện có nhãn hỗ trợ đọc màn hình. PostgreSQL là nguồn mặc định cho danh bạ nội bộ. Dird vẫn phục vụ xác minh quyền nguồn, mục yêu thích và các đường đọc còn phụ thuộc vào Dird.
+
 ## API Android v1 theo package
 
 Android gửi payload AES-GCM ngắn hạn qua `POST /api/v1/auth`. PostgreSQL lưu mapping package V1/V3, Redis chặn dùng lại payload và khóa xử lý theo email. Backend cấp mới, đăng nhập hoặc dùng luồng chuyển site hiện có để cấp ở site đích. App dùng token mới cho ba API danh bạ v1. Luồng chuyển site Web vẫn qua phê duyệt Admin. Các route Android tạm thời đã được gỡ. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)

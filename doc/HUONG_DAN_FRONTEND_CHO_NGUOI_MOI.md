@@ -778,7 +778,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [utils/contactMapper.js](../frontend/src/utils/contactMapper.js) | Dird/backend items hoặc bảng cột → Contact chuẩn, kiểm tra UUID Wazo | Sửa schema danh bạ |
 | [utils/directorySearch.js](../frontend/src/utils/directorySearch.js) | Kiểm tra độ dài tối thiểu khi tìm theo tên/máy lẻ/email/mã nhân viên | Sửa quy tắc gợi ý tìm kiếm |
 | [utils/userProfile.js](../frontend/src/utils/userProfile.js) | SDK/Confd/Single ID → hồ sơ Web có email và định danh rõ | Sửa cách đọc profile |
-| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`) duyệt tài khoản Single ID, tra cứu danh bạ và mở hộp thoại thêm người dùng theo site | Sửa giao diện quản trị |
+| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`) duyệt tài khoản Single ID, tra cứu danh bạ và mở hộp thoại thêm người dùng căn giữa màn hình | Sửa giao diện quản trị |
 | [views/CallbackView.vue](../frontend/src/views/CallbackView.vue) | Hoàn tất đăng nhập Single ID (`/callback`), nạp hồ sơ, xử lý chờ duyệt và tin cậy chứng chỉ | Sửa luồng callback SSO |
 | [views/CallGroupsView.vue](../frontend/src/views/CallGroupsView.vue) | Quản lý danh sách nhóm gọi cá nhân và gọi nhóm nhiều thành viên | Sửa màn hình/tab Gọi nhóm |
 | [views/CallsView.vue](../frontend/src/views/CallsView.vue) | Nối sự kiện của UI gọi điện/danh bạ với router và service; định nghĩa `@keyframes` `.calls-view` | Tìm lệnh từ bàn phím/danh bạ/khung cuộc gọi |

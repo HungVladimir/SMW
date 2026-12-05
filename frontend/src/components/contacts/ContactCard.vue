@@ -64,9 +64,6 @@
             </span>
           </strong>
         </div>
-        <span v-if="isReadonly" class="status-text-badge" :class="statusClass">
-          {{ statusText }}
-        </span>
       </div>
       <div class="meta-row-sub">
         <span class="ext-badge">{{
@@ -140,31 +137,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
 
-const onlineStates = new Set(['online', 'busy', 'ringing', 'dnd', 'away'])
-
 /** Giữ tên do danh bạ cung cấp và dịch nhãn dự phòng khi bản ghi không có tên. */
 const displayName = computed(() => directoryContactName(props.contact))
 
 /** Bật chế độ tra cứu chỉ đọc khi thẻ được hiển thị trong màn hình quản trị. */
 const isReadonly = computed(function getReadonlyState() {
   return Boolean(props.readonlyMode)
-})
-
-/** Chuẩn hóa lớp màu cho nhãn trạng thái khi thẻ hiển thị ở chế độ tra cứu chỉ đọc. */
-const statusClass = computed(function getStatusClass() {
-  if (onlineStates.has(props.contact?.status)) return 'is-online'
-  if (props.contact?.status === 'offline' || props.contact?.status === 'unavailable') {
-    return 'is-offline'
-  }
-  return 'is-unknown'
-})
-
-/** Lấy nhãn chữ cho trạng thái hiện diện ở chế độ tra cứu chỉ đọc. */
-const statusText = computed(function getStatusText() {
-  const status = props.contact.status
-  if (onlineStates.has(status)) return t(`logic.presence.${status}`)
-  if (status === 'offline' || status === 'unavailable') return t('logic.presence.offline')
-  return t('logic.presence.unknown')
 })
 
 /** Tô icon gọi theo trạng thái của người nhận. Service vẫn kiểm tra trạng thái mới khi bấm. */
@@ -278,26 +256,6 @@ function handleCardClick() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.status-text-badge {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  background: #f1f5f9;
-  color: #475569;
-}
-
-.status-text-badge.is-online {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.status-text-badge.is-offline {
-  background: #f1f5f9;
-  color: #64748b;
 }
 
 .self-badge {

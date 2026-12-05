@@ -31,6 +31,11 @@
 - 156 test backend đạt. Kiểm thử ASGI với pool PostgreSQL mô phỏng xác nhận Android thấy liên hệ biến mất ở lượt đọc tiếp theo, Web vẫn dùng snapshot cũ, token V3 chỉ thấy đúng tenant và UUID chủ token bị loại. Kiểm tra cả email khớp toàn bộ, tên khớp một phần và bộ lọc email Web giữ hành vi cũ.
 - ESLint, kiểm tra kiến trúc, 559 key bản dịch, 256 test frontend và build đạt. Chưa chạy truy vấn hay gọi thử trên tổng đài của công ty.
 
+## Kiểm chứng căn giữa form Admin và mặc định PostgreSQL
+
+- Edge chạy bản Admin mô phỏng có áp dụng reset CSS của Web. Hộp thoại thêm người dùng nằm giữa vùng nội dung ở kích thước desktop và rộng 360 px. Kết quả tra cứu có chấm xanh hoặc xám, không lặp nhãn chữ bên cạnh.
+- ESLint, kiểm tra kiến trúc và bản dịch, 256 test frontend và build đạt. 154 test backend đạt, gồm các fixture kiểm tra cả chế độ PostgreSQL và Dird. Chưa kiểm tra với môi trường tổng đài công ty.
+
 ## Kiểm chứng Android v1 đăng nhập theo package
 
 - Unittest backend đạt 154 ca sau khi thay các ca thuộc API Android đã gỡ bằng các ca payload, reset và chuyển site. Kiểm tra mapping V1/V3, reject package lạ hoặc tenant ngoài cấu hình, payload sai tag, quá hạn, gửi lại, đăng nhập lại, bảo vệ tài khoản nguồn khi đích hết số và hoàn tất khi lần cấp ở site đích đầu tiên bị lỗi. Ca mô phỏng kiểm tra Web Single ID dùng được tài khoản Android sau chuyển site.
