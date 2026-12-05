@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+import secrets
 from uuid import uuid4
 
 from redis.asyncio import Redis
@@ -138,18 +139,22 @@ class Store:
         if identifier:
             await self.redis.delete(self.key(resource, identifier))
 
-    # Tra quyền Admin còn hiệu lực bằng email đã được Single ID xác thực.
+    # Tra quyền Admin còn hiệu lực và mã đợt cấp quyền (grant_id) để đối chiếu phiên quản trị.
     async def get_active_admin_by_email(self, email):
         normalized_email = _normalize_email(email)
         if not normalized_email:
             return None
         row = await self.pg.fetchrow(
-            f"""SELECT email, role, created_by, created_at
+            f"""SELECT email, role, grant_id, created_by, created_at
                 FROM {self.pg.schema}.admin_users
                 WHERE email = $1""",
             normalized_email,
         )
-        return self._public_admin_account(row) if row else None
+        if not row:
+            return None
+        record = self._public_admin_account(row)
+        record["grant_id"] = str(row["grant_id"] or "")
+        return record
 
     # Liệt kê toàn bộ tài khoản Admin trong PostgreSQL theo thứ tự email cho tab Quản lý Admin.
     async def list_admin_accounts(self) -> list[dict]:
@@ -189,15 +194,16 @@ class Store:
                 raise AdminManagementForbidden
             yield conn, actor["email"]
 
-    # Thêm tài khoản Admin/Super Admin vào bảng quyền; trả None nếu email đã tồn tại.
+    # Thêm tài khoản Admin/Super Admin với mã grant_id mới để tách biệt hẳn với phiên cũ trước khi xóa.
     async def create_admin_account(self, actor_email: str, email: str, role: str) -> dict | None:
         normalized_email = _normalize_email(email)
+        grant_id = secrets.token_urlsafe(24)
         async with self._admin_management_transaction(actor_email) as (conn, actor):
             result = await conn.execute(
-                f"""INSERT INTO {self.pg.schema}.admin_users (email, role, created_by)
-                    VALUES ($1, $2, $3)
+                f"""INSERT INTO {self.pg.schema}.admin_users (email, role, grant_id, created_by)
+                    VALUES ($1, $2, $3, $4)
                     ON CONFLICT (email) DO NOTHING""",
-                normalized_email, role, actor,
+                normalized_email, role, grant_id, actor,
             )
             if not affected_rows(result):
                 return None

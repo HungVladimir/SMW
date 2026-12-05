@@ -542,9 +542,17 @@ async def require_admin_session(request: Request, csrf: bool = False):
         expected_csrf = str(session.get("csrf_token") or "")
         if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
             fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
-    # Kiểm tra lại quyền tại bảng admin_users trên mỗi request để thao tác xóa có hiệu lực ngay dù cookie còn hạn.
+    # Kiểm tra lại quyền và mã đợt cấp quyền (grant_id) tại bảng admin_users trên mỗi request.
+    # Nhờ đối chiếu grant_id, thao tác xóa rồi tạo lại ngay sau đó không làm sống lại cookie Redis cũ trước khi hết TTL.
+    expected_grant_id = str(session.get("grant_id") or "")
     admin = await store.get_active_admin_by_email(admin_email)
-    if not admin:
+    actual_grant_id = str((admin or {}).get("grant_id") or "")
+    if (
+        not admin
+        or not expected_grant_id
+        or not actual_grant_id
+        or not secrets.compare_digest(actual_grant_id.encode("utf-8"), expected_grant_id.encode("utf-8"))
+    ):
         await store.delete("admin_sessions", session_id)
         fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
     return {**session, "username": admin["email"], "email": admin["email"], "role": admin["role"]}
@@ -630,6 +638,7 @@ async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previ
         "email": admin["email"],
         "username": admin["email"],
         "role": admin["role"],
+        "grant_id": admin["grant_id"],
         "identity": session.get("identity", ""),
         "csrf_token": session["csrf_token"],
         "expires_at": session["expires_at"],

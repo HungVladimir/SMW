@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import re
+import secrets
 
 import asyncpg
 
@@ -201,6 +202,7 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         f"""CREATE TABLE IF NOT EXISTS {valid_schema}.admin_users (
             email TEXT PRIMARY KEY,
             role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin', 'super_admin')),
+            grant_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text),
             created_by TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""".strip(),
@@ -208,6 +210,8 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS issuer",
         f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS subject",
         f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS enabled",
+        # Bổ sung mã đợt cấp quyền để vô hiệu hóa cookie cũ nếu tài khoản bị xóa rồi tạo lại ngay sau đó.
+        f"ALTER TABLE {valid_schema}.admin_users ADD COLUMN IF NOT EXISTS grant_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text)",
     )
 
 
@@ -305,14 +309,22 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         executor = _QueryExecutor(target, timeout)
         for statement in self._schema_statements:
             await executor.execute(statement)
-        # Chỉ thêm email mới từ .env. Tài khoản đã tồn tại (hoặc đã chỉnh vai trò) không bị ghi đè khi khởi động lại.
+        # Chỉ seed danh sách siêu quản trị ban đầu từ .env khi bảng chưa có bất kỳ super_admin nào.
+        # Nhờ vậy, tài khoản .env bị xóa trên giao diện (khi vẫn còn super_admin khác) không bị tự động tạo lại khi backend khởi động lại.
         if self._bootstrap_admins:
-            await executor.executemany(
-                f"""INSERT INTO {self.schema}.admin_users (email, role, created_by)
-                    VALUES ($1, 'super_admin', 'env')
-                    ON CONFLICT (email) DO NOTHING""",
-                self._bootstrap_admins,
+            existing_supers = await executor.fetch(
+                f"""SELECT email
+                    FROM {self.schema}.admin_users
+                    WHERE role = 'super_admin'"""
             )
+            if not existing_supers:
+                bootstrap_rows = [(email, secrets.token_urlsafe(24)) for (email,) in self._bootstrap_admins]
+                await executor.executemany(
+                    f"""INSERT INTO {self.schema}.admin_users (email, role, grant_id, created_by)
+                        VALUES ($1, 'super_admin', $2, 'env')
+                        ON CONFLICT (email) DO NOTHING""",
+                    bootstrap_rows,
+                )
 
     # Đảm bảo schema và quyền khởi tạo sẵn sàng một lần cho vòng đời pool hiện tại.
     async def ensure_schema(self) -> None:
