@@ -1,5 +1,7 @@
 {
   "admin": {
+    "singleIdTitle": "SmartCall administration",
+    "singleIdSubmit": "Sign in with Single ID",
     "allSites": "All sites",
     "approvalApproved": "Approved",
     "approvalPending": "Pending approval",
@@ -258,6 +260,10 @@
   },
   "errors": {
     "backend": {
+      "ADMIN_ACCESS_DENIED": "You do not have access to SmartCall administration.",
+      "ADMIN_ACCESS_UNAVAILABLE": "Unable to verify administrator access. Please try again.",
+      "ADMIN_SINGLE_ID_REQUIRED": "Sign in with Single ID to access administration.",
+      "ADMIN_SSO_DISABLED": "Single ID for administration is disabled.",
       "ADMIN_AUTH_INVALID": "Incorrect administrator username or password.",
       "ADMIN_NOT_CONFIGURED": "The administrator account has not been configured.",
       "ADMIN_SESSION_EXPIRED": "Your administrator session expired. Please sign in again.",

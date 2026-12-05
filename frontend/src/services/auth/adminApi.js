@@ -63,7 +63,7 @@ async function requestAdmin(
   const data = await readAdminJson(response)
   if (!response.ok) {
     // Khi máy chủ báo chưa xác thực, xóa ngay CSRF token trong RAM để buộc đăng nhập lại.
-    if (response.status === 401) adminCsrfToken = ''
+    if (response.status === 401 || data?.detail?.code === 'ADMIN_ACCESS_DENIED') adminCsrfToken = ''
     const error = localizedError('logic.admin.requestFailed')
     error.status = response.status
     error.code = data?.detail?.code
@@ -99,7 +99,7 @@ function normalizeDepartmentRequestParams(paramsOrSignal, legacyForce, legacySit
   }
 }
 
-/** Kiểm tra phiên quản trị hiện tại; trả null khi 401 để giao diện hiện form đăng nhập. */
+/** Đọc phiên Admin và giữ nguyên tín hiệu cần Single ID để view tự chuyển hướng. */
 export async function getAdminSession() {
   try {
     const data = await requestAdmin('/me')
@@ -110,9 +110,14 @@ export async function getAdminSession() {
     adminCsrfToken = String(data.csrf_token || '')
     return data
   } catch (error) {
-    if (error?.status === 401) return null
+    if (error?.status === 401 && error.code !== 'ADMIN_SINGLE_ID_REQUIRED') return null
     throw error
   }
+}
+
+/** Điều hướng cả cửa sổ để bắt đầu OIDC và nhận cookie callback của phiên Admin. */
+export function startAdminSingleId() {
+  window.location.assign('/api/admin/sso/login')
 }
 
 /** Đăng nhập quản trị SmartCall và lưu CSRF token chỉ trong RAM của phiên hiện tại. */

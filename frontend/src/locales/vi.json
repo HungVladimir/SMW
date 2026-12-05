@@ -1,5 +1,7 @@
 {
   "admin": {
+    "singleIdTitle": "Quản trị SmartCall",
+    "singleIdSubmit": "Đăng nhập bằng Single ID",
     "allSites": "Tất cả",
     "approvalApproved": "Đã phê duyệt",
     "approvalPending": "Chờ phê duyệt",
@@ -258,6 +260,10 @@
   },
   "errors": {
     "backend": {
+      "ADMIN_ACCESS_DENIED": "Bạn không có quyền truy cập trang quản trị SmartCall.",
+      "ADMIN_ACCESS_UNAVAILABLE": "Chưa kiểm tra được quyền quản trị. Vui lòng thử lại.",
+      "ADMIN_SINGLE_ID_REQUIRED": "Cần đăng nhập Single ID để vào trang quản trị.",
+      "ADMIN_SSO_DISABLED": "Single ID cho trang quản trị chưa được bật.",
       "ADMIN_AUTH_INVALID": "Tên đăng nhập hoặc mật khẩu quản trị không đúng.",
       "ADMIN_NOT_CONFIGURED": "Tài khoản quản trị chưa được cấu hình trên backend.",
       "ADMIN_SESSION_EXPIRED": "Phiên quản trị không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.",

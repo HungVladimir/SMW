@@ -44,67 +44,45 @@ Route trả items, total, offset và có thể kèm notice về dữ liệu bộ
 - GET /api/directory/departments dùng cùng header, source là tùy chọn và trả items, has_unassigned và notice.
 - App gọi host HTTPS đã triển khai SmartCall. Trong môi trường dev trên máy tính, có thể gọi FastAPI ở cổng 8801.
 
-## Thử wrapper Wazo và `/api/register` cho Android, Web và Postman
+## Test API Android trên Postman
 
-Bật wrapper và `/api/register` trên backend bằng biến môi trường `SMARTCALL_WAZO_WRAPPER_TEST_KEY` (hoặc đặt tạm trong `backend/.env` trên môi trường thử). Bỏ biến hoặc để trống để tắt route (`404`). Backend tự lấy token quản trị và ép `Wazo-Tenant` từ cấu hình server, tuyệt đối không trả token quản trị về client.
+Luồng Android bắt đầu bằng `POST /api/v1/auth`. Gửi payload từ launcher đã xác thực và dùng token trả về cho danh bạ, tìm kiếm và Yêu thích.
+Xem [tài liệu API Android](doc/TAI_LIEU_API_PUBLIC_CHO_APP.md#3-test-trên-postman) và [Postman Collection](doc/postman/SmartCall_Open_Endpoints.postman_collection.json).
 
-### 1) Kiểm tra email & Đăng ký / Lấy thông tin tài khoản (`GET/POST /api/register/check-email`, `POST /api/register`)
+## Bật Single ID cho trang Admin
 
-- **Kiểm tra email đã tồn tại chưa (`GET` hoặc `POST /api/register/check-email`):**
-  - App gửi `email` (qua query `?email=...` với `GET`, hoặc JSON `{"email": "..."}` kèm tùy chọn `password`, `client_id` với `POST`) kèm `X-SmartCall-Test-Key`.
-  - Trả `200 OK`: nếu chưa có → `{"exists": false, "authenticated": false, "token": "", "refresh_token": "", "user": null}`; nếu đã có → backend đăng nhập trả `{"exists": true, "authenticated": true, "token": "...", "refresh_token": "...", "user": {"user_uuid", "username", "email", "firstname", "lastname", "department", "description", "extension", "enabled", "host", "tenant_uuid"}}`. Nếu tài khoản cũ có mật khẩu khác cấu hình, backend tự dùng quyền quản trị gọi `POST /api/auth/0.1/users/password/reset` đồng bộ về mật khẩu hiệu lực rồi cấp lại `token` (trường hợp tài khoản đang bị khóa `enabled=false` trả `authenticated: false, reason: "WAZO_USER_DISABLED"`).
+1. Khởi động backend để tạo bảng `smartcall.admin_users` trong schema đã cấu hình. Nếu tài khoản đã dùng Single ID trên Web, tra danh tính đã lưu theo email trong DBeaver.
 
-- **Tạo mới hoặc lấy tài khoản hiện có (`POST /api/register`):**
-  - Chưa có email → tạo user + cấp máy lẻ trống + ghi `department` vào `description` + đăng nhập trả `created: true, exists: false, authenticated: true, token, refresh_token` (nếu bỏ trống `username`, backend tự lấy phần trước `@` của email).
-  - Email đã tồn tại → **không báo lỗi 409**, trả `200 OK` với `created: false, exists: true` cùng đầy đủ thông tin user hiện có và `token`, `refresh_token` để đăng nhập (nếu tài khoản cũ khác mật khẩu cấu hình thì tự đồng bộ mật khẩu qua quyền admin rồi cấp token, đồng thời đồng bộ `description` khi có truyền `department`).
+   ```sql
+   SELECT identity
+   FROM smartcall.user_site_assignments
+   WHERE LOWER(email) = LOWER('admin@example.test')
+   UNION
+   SELECT identity
+   FROM smartcall.sso_registration_requests
+   WHERE LOWER(email) = LOWER('admin@example.test');
+   ```
 
-~~~http
-POST /api/register
-Content-Type: application/json
-X-SmartCall-Test-Key: <KEY_THU_NGHIEM>
+   Danh tính Single ID có dạng `["issuer","subject"]`. Chọn dòng có `issuer` đúng với IdP hiện tại và sao chép nguyên giá trị thứ hai làm `subject`. Nếu chưa có dòng tương ứng, đăng nhập Web bằng Single ID hiện tại rồi tra lại, hoặc xin cặp `iss` và `sub` từ quản trị viên IdP. Thay `smartcall` nếu `SMARTCALL_PG_SCHEMA` dùng tên khác.
 
-{
-  "firstname": "Test",
-  "lastname": "User 01",
-  "username": "test.user01",
-  "email": "test.user01@samsung.com",
-  "department": "AI Transformation Part(SDV)",
-  "client_id": "smartcall-android"
-}
-~~~
+2. Thêm tài khoản vào bảng quyền. Dùng `admin` cho quyền vận hành hằng ngày hoặc `super_admin` để đánh dấu tài khoản quản trị cấp cao.
 
-- Nếu email mới nhưng `username` trùng tài khoản khác sẽ trả `409 WAZO_USERNAME_EXISTS`. Trùng email ở tenant khác trả `409 WAZO_EMAIL_OTHER_TENANT`.
+   ```sql
+   INSERT INTO smartcall.admin_users (email, issuer, subject, role, created_by)
+   VALUES (
+       LOWER('admin@example.test'),
+       '<issuer thực tế từ ID token>',
+       '<subject của chính quản trị viên>',
+       'super_admin',
+       CURRENT_USER
+   );
+   ```
 
-### 2) Gọi API Wazo bằng quyền quản trị (`POST /api/wrapper`)
+   Có thể để `subject` là `NULL` khi IdP gửi `email_verified: true`. Backend sẽ gắn `subject` sau lần đăng nhập đầu tiên bằng đúng email và issuer được cấp quyền. Nếu IdP thiếu claim này, dùng `subject` đã xác minh. Hiện tại cả hai vai trò đều dùng cùng các chức năng trong trang Admin.
+3. Đặt `SMARTCALL_ADMIN_SSO_ENABLED=true` trong `backend/.env`, khởi động lại FastAPI rồi mở `/admin`. Trang dùng lại callback Single ID `/api/auth/callback` đã đăng ký. Khi có phiên Admin hợp lệ, trang vào thẳng bảng điều khiển.
+4. Thử một người có quyền, một người không có quyền và một phiên Web thường đang mở ở tab khác. Khi cần thu hồi, đặt `enabled = false` cho đúng dòng. Lần gọi Admin tiếp theo sẽ bị từ chối.
 
-Android, Web (`http://localhost:8800/api/wrapper` qua Vite proxy) và Postman dùng cùng JSON `{method, path, query, body}`:
-
-~~~http
-POST /api/wrapper
-Content-Type: application/json
-X-SmartCall-Test-Key: <KEY_THU_NGHIEM>
-
-{
-  "method": "GET",
-  "path": "/api/confd/1.1/users/<user_b_uuid>",
-  "query": { "view": "directory" }
-}
-~~~
-
-- Phạm vi cho phép: `GET`, `POST`, `PUT`, `DELETE`, `PATCH` tới các prefix `/api/confd/1.1/`, `/api/dird/0.1/`, `/api/chatd/1.0/`, `/api/calld/1.0/`, `/api/call-logd/1.0/`.
-- Rào chắn bảo mật: chặn cứng `/api/auth/*`, cấu hình mật khẩu SIP (`.../endpoints/sip` trừ đọc `templates`), đường dẫn chứa `password`/`tokens`/`sessions`, các route `tenants`/`trunks`/`wizard`/`incalls`/`outcalls`/`registers`, xóa user/context/extension, sửa trường nhạy cảm (`auth`/`password`/`userfield`) và path traversal; tự động lọc bỏ `auth`, `password`, `userfield`, secret khỏi dữ liệu trả về.
-
-| Mã HTTP từ SmartCall | Ý nghĩa |
-| --- | --- |
-| 200 / 201 | Thành công; `204` từ Wazo được chuẩn hóa thành `{"ok": true, "status": 204}`. |
-| 401 | Thiếu key hoặc `X-SmartCall-Test-Key` sai. |
-| 403 | `method`/`path` bị chặn bảo mật, khác tenant, sai domain email hoặc `Origin` trình duyệt không hợp lệ. |
-| 404 | Chưa bật `SMARTCALL_WAZO_WRAPPER_TEST_KEY`, hoặc tài nguyên không tồn tại trên Wazo. |
-| 409 | Trùng email/username/số máy lẻ khi đăng ký (`WAZO_EMAIL_EXISTS` / `WAZO_USERNAME_EXISTS` / `WAZO_PROVISION_BUSY`). |
-| 422 | JSON, query hoặc thông tin đăng ký sai định dạng. |
-| 502 / 503 | Wazo từ chối quyền admin/lỗi mạng hoặc backend thiếu cấu hình Wazo. |
-
-Phép thử `GET /api/wrapper/contexts?limit=30&offset=0` vẫn tương thích với cùng header `X-SmartCall-Test-Key`. Xem chi tiết mẫu gọi cho Android, Web và Postman tại [SMARTCALL_API_POSTMAN.md](doc/SMARTCALL_API_POSTMAN.md). Key thử nghiệm không đưa vào Git hoặc bản phát hành công khai.
+Trong giai đoạn nghiệm thu, có thể đặt `SMARTCALL_ADMIN_SSO_ENABLED=false` và khởi động lại backend để dùng lại tài khoản Admin đã cấu hình. Sau khi xác nhận ổn định trên máy công ty sẽ gỡ form và biến mật khẩu cũ.
 
 ## Đọc code từ đâu
 

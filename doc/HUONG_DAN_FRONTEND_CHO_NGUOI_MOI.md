@@ -228,6 +228,8 @@ Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên t
 
 SmartCall dùng Vue I18n với [tiếng Việt](../frontend/src/locales/vi.json), [tiếng Anh](../frontend/src/locales/en.json) và [tiếng Hàn](../frontend/src/locales/ko.json). Cả ba file có cùng cây key. Muốn sửa một bản dịch, tìm key ở màn hình rồi sửa nội dung của key đó trong file ngôn ngữ tương ứng. Ví dụ, nhãn nút chọn ngôn ngữ dùng `t('common.language')`. Nút chọn lưu lựa chọn trong trình duyệt và cập nhật các chữ đang hiển thị.
 
+`LanguageSelector.vue` là bộ chọn dùng chung. Màn chọn site, màn xử lý Single ID, hộp thoại phiên bị thay thế và hai trạng thái của trang Admin đặt nút ở bên phải. Trong các màn sau đăng nhập, `AppHeader.vue` đặt nút giữa thông tin tài khoản và Cài đặt. Menu mở xuống dưới, căn phải theo nút và đóng khi chọn xong, bấm Escape hoặc chuyển ra ngoài.
+
 1. Đặt key theo chức năng đang có, chẳng hạn `admin.*`, `site.*` hoặc `app.*`. Thêm cùng key vào cả ba file. Dùng tên thể hiện ý nghĩa để tìm được chỗ sửa ngay cả khi câu dịch đổi.
 2. Trong Vue, gọi `t(key)` ở template hoặc computed, kể cả với `placeholder`, `title` và `aria-label`. Câu có dữ liệu động dùng `t(key, { site: siteLabel })` và giữ cùng tham số `{site}` ở ba bản. Tên nhân viên, email và tên bộ phận lấy từ nguồn dữ liệu giữ nguyên giá trị.
 3. Khi service cần đưa lỗi lên giao diện, trả lỗi có key và tham số bằng `localizedError()`. Với lỗi phía FastAPI, dùng `translateError()` để dịch theo `detail.code`. Log kỹ thuật có thể giữ nội dung để chẩn đoán. Dùng `languageTag.value` cho phần định dạng ngày giờ theo lựa chọn hiện tại.

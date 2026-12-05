@@ -29,6 +29,8 @@ from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
 logger = logging.getLogger(__name__)
+WEB_OIDC_COOKIE = "smartcall_oidc_state"
+ADMIN_OIDC_COOKIE = "smartcall_admin_oidc_state"
 
 
 class WazoSessionRequest(BaseModel):
@@ -126,13 +128,19 @@ def _site_public_summary(site) -> dict:
 async def login(request: Request, site: str = Query("", max_length=64)):
     settings = request.app.state.settings
     target_site = _resolve_requested_site(settings, site)
+    return await _begin_sign_in(request, WEB_OIDC_COOKIE, {"selected_site": target_site.key})
+
+
+# Tạo giao dịch Single ID cho mục đích do route server chọn, tách cookie giữa Web và Admin.
+async def _begin_sign_in(request: Request, cookie_name: str, context: dict):
+    settings = request.app.state.settings
     state, transaction, location = await request.app.state.oidc.begin()
     await request.app.state.store.put(
-        "transactions", state, {**transaction, "selected_site": target_site.key}, 300,
+        "transactions", state, {**transaction, **context}, 300,
     )
     response = RedirectResponse(location, status_code=302)
     response.set_cookie(
-        "smartcall_oidc_state",
+        cookie_name,
         state,
         httponly=True,
         secure=settings.secure_cookie,
@@ -164,7 +172,12 @@ async def callback(request: Request):
     request_id = secrets.token_hex(12)
     request.state.oidc_request_id = request_id
     state = request.query_params.get("state", "")
-    cookie_state = request.cookies.get("smartcall_oidc_state", "")
+    admin_state = request.cookies.get(ADMIN_OIDC_COOKIE, "")
+    web_state = request.cookies.get(WEB_OIDC_COOKIE, "")
+    is_admin = bool(state and admin_state and secrets.compare_digest(state.encode(), admin_state.encode()))
+    request.state.admin_sign_in = is_admin or bool(admin_state and not web_state)
+    cookie_name = ADMIN_OIDC_COOKIE if is_admin else WEB_OIDC_COOKIE
+    cookie_state = admin_state if is_admin else web_state
     # Ràng buộc state query với cookie HttpOnly của đúng trình duyệt bắt đầu đăng nhập để chặn login CSRF.
     if not state or not cookie_state or not secrets.compare_digest(state.encode(), cookie_state.encode()):
         log_oidc_failure(request_id, "callback", "state_invalid")
@@ -174,16 +187,24 @@ async def callback(request: Request):
     if not transaction:
         log_oidc_failure(request_id, "callback", "state_expired")
         fail("STATE_EXPIRED", "Giao dịch đăng nhập hết hạn hoặc đã sử dụng.", 400)
+    # Chỉ giao dịch Admin do chính server tạo mới có thể cấp cookie quản trị qua callback dùng chung.
+    if is_admin != (transaction.get("purpose") == "admin"):
+        fail("STATE_INVALID", "Giao dịch Single ID không khớp với màn hình đăng nhập.", 400)
+    if is_admin and not settings.admin_sso_enabled:
+        fail("ADMIN_SSO_DISABLED", "Chưa bật Single ID cho trang quản trị.", 403)
     if request.query_params.get("error"):
         log_oidc_failure(request_id, "callback", "idp_denied")
-        response = RedirectResponse(settings.public_origin + "/callback?error=idp_denied", status_code=302)
-        response.delete_cookie("smartcall_oidc_state", path="/api/auth")
+        page = "/admin" if is_admin else "/callback"
+        response = RedirectResponse(settings.public_origin + page + "?error=idp_denied", status_code=302)
+        response.delete_cookie(cookie_name, path="/api/auth")
         return response
     code = request.query_params.get("code")
     if not code:
         log_oidc_failure(request_id, "callback", "code_missing")
         fail("CODE_MISSING", "IdP chưa trả authorization code.", 400)
     session, ttl = await request.app.state.oidc.finish(code, transaction, request_id=request_id)
+    if is_admin:
+        return await _finish_admin_sign_in(request, session, ttl, transaction.get("previous_admin_session"))
     raw_selected = str(transaction.get("selected_site") or "").strip().lower()
     selected_site = settings.site_by_key(raw_selected) if raw_selected else None
     session_payload = {
@@ -195,7 +216,7 @@ async def callback(request: Request):
     # Xoay phiên ứng dụng khi đổi tài khoản; không dùng session_state của IdP làm cookie.
     await request.app.state.store.delete("sessions", request.cookies.get("smartcall_session"))
     response = RedirectResponse(settings.public_origin + "/callback", status_code=302)
-    response.delete_cookie("smartcall_oidc_state", path="/api/auth")
+    response.delete_cookie(WEB_OIDC_COOKIE, path="/api/auth")
     response.set_cookie(
         "smartcall_session",
         session_id,
@@ -499,26 +520,84 @@ async def admin_me(request: Request):
         "username": session["username"],
         "csrf_token": session["csrf_token"],
         "expires_at": session["expires_at"],
+        **({"role": session["role"]} if session.get("identity") else {}),
     }
 
 
 # Kiểm tra cookie phiên quản trị trong Redis và CSRF cho thao tác ghi.
 async def require_admin_session(request: Request, csrf: bool = False):
-    session = await request.app.state.store.get("admin_sessions", request.cookies.get("smartcall_admin_session"))
-    if not session or session.get("expires_at", 0) <= time.time():
+    settings = request.app.state.settings
+    store = request.app.state.store
+    session_id = request.cookies.get("smartcall_admin_session")
+    session = await store.get("admin_sessions", session_id)
+    # Phiên tạo bằng mật khẩu cũ hết hiệu lực ở chế độ Single ID và ngược lại.
+    if (
+        not session
+        or session.get("expires_at", 0) <= time.time()
+        or bool(session.get("identity")) != settings.admin_sso_enabled
+    ):
+        if settings.admin_sso_enabled:
+            fail("ADMIN_SINGLE_ID_REQUIRED", "Cần đăng nhập Single ID để vào trang quản trị.", 401)
         fail("ADMIN_SESSION_EXPIRED", "Phiên quản trị không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
     if csrf:
         supplied_csrf = request.headers.get("x-csrf-token", "")
         expected_csrf = str(session.get("csrf_token") or "")
         if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
             fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
+    if settings.admin_sso_enabled:
+        # Kiểm tra quyền tại DB trên mỗi request để thu hồi có hiệu lực dù cookie còn hạn.
+        admin = await store.get_active_admin(session["identity"])
+        if not admin:
+            await store.delete("admin_sessions", session_id)
+            fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
+        return {**session, "username": admin["email"], "role": admin["role"]}
     return session
+
+
+# Khởi tạo Single ID cho Admin. Callback dùng cùng URL đã đăng ký với IdP của Web.
+@admin_router.get("/sso/login")
+async def admin_sso_login(request: Request):
+    if not request.app.state.settings.admin_sso_enabled:
+        fail("ADMIN_SSO_DISABLED", "Chưa bật Single ID cho trang quản trị.", 403)
+    # Cookie phiên chỉ gửi đến /api/admin nên nhớ phiên trước ở đây để thu hồi sau callback.
+    return await _begin_sign_in(request, ADMIN_OIDC_COOKIE, {
+        "purpose": "admin",
+        "previous_admin_session": request.cookies.get("smartcall_admin_session"),
+    })
+
+
+# Cấp cookie quản trị sau khi IdP và danh sách quyền PostgreSQL xác nhận đúng người dùng.
+async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previous_admin_session: str | None):
+    store = request.app.state.store
+    identity = session["identity"]
+    admin = await store.get_active_admin(identity)
+    if not admin and session.get("email_verified") is True:
+        admin = await store.bind_admin_by_verified_email(identity, session["profile"]["email"])
+    if not admin:
+        fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
+    settings = request.app.state.settings
+    session_id = secrets.token_urlsafe(48)
+    await store.put("admin_sessions", session_id, {
+        "identity": identity,
+        "csrf_token": session["csrf_token"],
+        "expires_at": session["expires_at"],
+    }, ttl)
+    await store.delete("admin_sessions", previous_admin_session)
+    response = RedirectResponse(settings.public_origin + "/admin", status_code=302)
+    response.delete_cookie(ADMIN_OIDC_COOKIE, path="/api/auth")
+    response.set_cookie(
+        "smartcall_admin_session", session_id, httponly=True, secure=settings.secure_cookie,
+        samesite="lax", max_age=ttl, path="/api/admin",
+    )
+    return response
 
 
 # Đăng nhập tài khoản quản trị cổng /admin bằng cấu hình riêng, độc lập phiên Single ID.
 @admin_router.post("/login")
 async def admin_login(body: AdminLoginRequest, request: Request):
     settings = request.app.state.settings
+    if settings.admin_sso_enabled:
+        fail("ADMIN_SINGLE_ID_REQUIRED", "Cần đăng nhập Single ID để vào trang quản trị.", 401)
     configured_user = str(settings.admin_login_username or "").strip()
     configured_pass = str(settings.admin_login_password or "")
     if not configured_user or not configured_pass:
@@ -1103,18 +1182,21 @@ async def handle_http_failure(request: Request, error: StarletteHTTPException):
 # Chuyển lỗi bắt đầu hoặc hoàn tất Single ID sang màn Vue để dịch theo ngôn ngữ đã chọn.
 def redirect_browser_sign_in_error(request: Request, code: str):
     accept = request.headers.get("accept", "")
+    path = request.url.path
     # Client API vẫn cần mã HTTP và JSON hiện tại. Chỉ đổi cách hiển thị khi trình duyệt yêu cầu HTML.
-    if request.url.path not in ("/api/auth/login", "/api/auth/callback") or "text/html" not in accept.lower():
+    if path not in ("/api/auth/login", "/api/auth/callback", "/api/admin/sso/login") or "text/html" not in accept.lower():
         return None
     settings = request.app.state.settings
     query = urlencode({
         "error": code,
         "request_id": getattr(request.state, "oidc_request_id", ""),
     })
-    response = RedirectResponse(settings.public_origin + "/callback?" + query, status_code=303)
+    admin_sign_in = path == "/api/admin/sso/login" or getattr(request.state, "admin_sign_in", False)
+    page = "/admin" if admin_sign_in else "/callback"
+    response = RedirectResponse(settings.public_origin + page + "?" + query, status_code=303)
     # Chỉ dọn cookie khi xử lý callback lỗi để giữ giao dịch trước nếu bước khởi tạo mới thất bại.
-    if request.url.path == "/api/auth/callback":
-        response.delete_cookie("smartcall_oidc_state", path="/api/auth")
+    if path == "/api/auth/callback":
+        response.delete_cookie(ADMIN_OIDC_COOKIE if admin_sign_in else WEB_OIDC_COOKIE, path="/api/auth")
     return response
 
 
@@ -1159,6 +1241,10 @@ async def identity_conflict(request: Request, error: StorageConflictError):
 
 # Mất kết nối hoặc lỗi PostgreSQL nghiệp vụ SmartCall thì trả 503, không nuốt lỗi.
 async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable):
+    if getattr(request.state, "admin_sign_in", False):
+        redirect = redirect_browser_sign_in_error(request, "ADMIN_ACCESS_UNAVAILABLE")
+        if redirect:
+            return redirect
     return JSONResponse(
         {"detail": str(error) or "Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL."},
         status_code=503,

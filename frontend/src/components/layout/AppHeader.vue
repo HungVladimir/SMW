@@ -52,7 +52,7 @@
         </div>
       </div>
 
-      <LanguageSelector class="header-language-selector" compact />
+      <LanguageSelector compact />
 
       <!-- Nút Cài đặt hệ thống -->
       <button
@@ -490,12 +490,6 @@ const updatePresence = async () => {
 
   .status-select {
     max-width: 62px;
-  }
-
-  .header-language-selector {
-    max-width: 78px;
-    min-height: 30px;
-    padding-inline: 4px;
   }
 
   .btn-settings-header,

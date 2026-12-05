@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Single ID cho Admin và bộ chọn ngôn ngữ
+
+Admin có chế độ Single ID sau khi bật `SMARTCALL_ADMIN_SSO_ENABLED`. Callback dùng chung với luồng Web và tách giao dịch, cookie, bảng quyền với người dùng gọi. Hai chỉnh sửa giao diện Admin được chốt riêng. Bộ chọn ngôn ngữ dùng menu chung trên các màn Web, Admin và các bước xác thực. [Cách cấp quyền quản trị đầu tiên](../../README.md#bật-single-id-cho-trang-admin)
+
 ## Màu trạng thái cuộc gọi trong danh bạ Web
 
 Web hiển thị xanh dương khi liên hệ đổ chuông, đỏ khi đang gọi và xanh lá khi trở về sẵn sàng. Event Chatd chỉ có `line_state` cũng thay được trạng thái đường dây cũ. Nếu người dùng bấm gọi, `CallService` vẫn xác minh máy lẻ và đọc presence mới. Các thẻ Admin tiếp tục dùng chấm xanh hoặc xám cho trạng thái kết nối.

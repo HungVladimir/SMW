@@ -222,4 +222,5 @@ class OidcClient:
             log_oidc_failure(request_id, "id_token", "session_expired")
             fail("ID_TOKEN_EXPIRED", "Phiên IdP đã hết hạn.", 401)
         return dict(profile=profile, identity=encode_identity(claims["iss"], claims["sub"]),
+                    email_verified=claims.get("email_verified") is True,
                     expires_at=int(time.time()) + ttl, csrf_token=secrets.token_urlsafe(32)), ttl

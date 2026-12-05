@@ -125,6 +125,38 @@ class Store:
         if identifier:
             await self.redis.delete(self.key(resource, identifier))
 
+    # Tra quyền Admin còn hiệu lực bằng cặp issuer và subject do IdP xác minh.
+    async def get_active_admin(self, identity):
+        issuer, subject = split_identity(identity)
+        if not issuer or not subject:
+            return None
+        row = await self.pg.fetchrow(
+            f"""SELECT email, role
+                FROM {self.pg.schema}.admin_users
+                WHERE issuer = $1 AND subject = $2 AND enabled = TRUE""",
+            issuer, subject,
+        )
+        return _serialize_row_dict(row)
+
+    # Liên kết quyền đã cấp theo email đúng một lần, khi IdP đã xác nhận email.
+    async def bind_admin_by_verified_email(self, identity, email):
+        issuer, subject = split_identity(identity)
+        normalized_email = _normalize_email(email)
+        if not issuer or not subject or not normalized_email:
+            return None
+        # Hai trình duyệt không được ghi đè subject đã liên kết của cùng email.
+        try:
+            await self.pg.execute(
+                f"""UPDATE {self.pg.schema}.admin_users
+                    SET subject = $2
+                    WHERE issuer = $1 AND email = $3 AND enabled = TRUE AND subject IS NULL""",
+                issuer, subject, normalized_email,
+            )
+        except StorageConflictError:
+            # Cùng danh tính có thể vừa được liên kết qua email khác. Đọc quyền hiện hành bên dưới.
+            pass
+        return await self.get_active_admin(identity)
+
     # Đọc toàn bộ mã nhân viên theo tenant để ghép với UUID danh bạ đã xác minh quyền.
     async def employee_ids(self, tenant) -> dict[str, str]:
         schema = self.pg.schema

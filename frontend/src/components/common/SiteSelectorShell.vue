@@ -2,7 +2,7 @@
   <div class="site-selector-card" role="region" :aria-label="t('site.title')">
     <div class="site-selector-header">
       <img src="/app-icon.webp" alt="SmartCall" class="site-selector-logo" />
-      <LanguageSelector compact />
+      <LanguageSelector class="site-selector-language" compact />
     </div>
     <h1 class="site-selector-title">{{ t('site.title') }}</h1>
     <p class="site-selector-desc">
@@ -298,15 +298,19 @@ onUnmounted(cleanupSiteSelector)
 }
 
 .site-selector-header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
   margin-bottom: 12px;
 }
 
+.site-selector-language {
+  grid-column: 3;
+  justify-self: end;
+}
+
 .site-selector-logo {
+  grid-column: 2;
   width: 48px;
   height: 48px;
   border-radius: 12px;

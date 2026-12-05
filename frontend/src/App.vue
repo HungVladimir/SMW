@@ -50,7 +50,7 @@
         :default-site="defaultSiteKey"
       />
       <div v-else-if="!showKickedModal" class="sso-redirect-card" role="status">
-        <LanguageSelector compact />
+        <LanguageSelector class="auth-corner-language" compact />
         <img src="/app-icon.webp" alt="SmartCall" class="sso-redirect-logo" />
         <p class="sso-redirect-title">{{ t('app.redirecting') }}</p>
         <p class="sso-redirect-desc">{{ t('app.redirectHelp') }}</p>
@@ -63,11 +63,11 @@
     <!-- 5. Modal Cảnh báo Đăng nhập 1 Thiết bị (Single Device Login) -->
     <div v-if="showKickedModal && !isPublicAuthPage && !isAdminPage" class="kicked-modal-overlay">
       <div class="kicked-modal-card">
+        <LanguageSelector class="auth-corner-language" compact />
         <div class="kicked-modal-icon"><UiIcon name="warning" /></div>
         <h3 class="kicked-modal-title">{{ t('app.sessionKickedTitle') }}</h3>
         <p class="kicked-modal-desc">{{ t('app.sessionKickedHelp') }}</p>
         <div class="kicked-modal-actions">
-          <LanguageSelector compact />
           <button class="btn-relogin-submit" @click="handleRelogin">
             {{ t('app.signInAgain') }}
           </button>
@@ -400,6 +400,7 @@ body {
 }
 
 .sso-redirect-card {
+  position: relative;
   width: 100%;
   max-width: 400px;
   padding: 28px 24px;
@@ -448,6 +449,7 @@ body {
 }
 
 .kicked-modal-card {
+  position: relative;
   background: white;
   width: 100%;
   max-width: 440px;
@@ -463,6 +465,12 @@ body {
 .kicked-modal-icon {
   font-size: 3rem;
   margin-bottom: 12px;
+}
+
+.auth-corner-language {
+  position: absolute;
+  top: 12px;
+  inset-inline-end: 12px;
 }
 
 .kicked-modal-title {

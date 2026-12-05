@@ -198,6 +198,16 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
             reviewed_by TEXT NOT NULL DEFAULT ''
         )""".strip(),
         f"CREATE UNIQUE INDEX IF NOT EXISTS site_change_open_identity ON {valid_schema}.site_change_requests (identity) WHERE status IN ('pending', 'migration_partial')",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.admin_users (
+            email TEXT PRIMARY KEY,
+            issuer TEXT NOT NULL,
+            subject TEXT,
+            role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin', 'super_admin')),
+            enabled BOOLEAN NOT NULL DEFAULT TRUE,
+            created_by TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(issuer, subject)
+        )""".strip(),
     )
 
 

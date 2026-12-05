@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng Single ID cho Admin và bộ chọn ngôn ngữ
+
+- 157 test backend đạt. Ca ASGI kiểm tra xác thực Single ID cho Admin, từ chối mật khẩu Admin khi bật Single ID, từ chối email chưa xác minh và subject khác, giữ giao dịch Web đang mở, kiểm tra CSRF và thu hồi quyền từ PostgreSQL. Câu SQL tạo bảng, gắn subject một lần, tra và thu hồi quyền chạy đạt trên PostgreSQL WASM cục bộ. Chưa thử với Single ID và cơ sở dữ liệu công ty.
+- Edge kiểm tra bảy vị trí menu bằng dữ liệu mô phỏng ở 360 và 1280 px. Tất cả menu nằm trong viewport, nhận tương tác và đóng khi chọn, nhấn Escape hoặc bấm bên ngoài. Escape trả focus về nút.
+- 257 test frontend, ESLint, kiểm tra kiến trúc, 565 key bản dịch, Prettier và build đạt. Vite còn cảnh báo kích thước chunk.
+
 ## Kiểm chứng màu trạng thái realtime trên Web
 
 - Ca Vue với `DirectoryPanel` và handler WebSocket thật tái hiện snapshot cũ che `line_state` mới. Sau sửa, chấm và nút gọi đổi theo `ringing → talking → available` trên cùng kết quả tìm kiếm, không gửi lại API danh bạ.

@@ -459,15 +459,15 @@ onUnmounted(cleanupCallbackView)
   color: #0f172a;
 }
 .callback-header {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   margin-bottom: 20px;
 }
 .callback-header h1 {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 p {
   margin: 14px 0;

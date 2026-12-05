@@ -21,12 +21,28 @@
 
       <main class="admin-login-wrapper">
         <div class="admin-login-card">
-          <div class="admin-card-header">
+          <div v-if="singleIdSignIn" class="admin-card-header">
+            <h1>{{ t('admin.singleIdTitle') }}</h1>
+            <div v-if="loginError" class="admin-alert is-error" role="alert">
+              <UiIcon name="warning-outline" class="admin-alert-icon" />
+              <span>{{ renderAdminMessage(loginError) }}</span>
+            </div>
+            <button
+              v-if="loginError?.error?.code !== 'ADMIN_ACCESS_DENIED'"
+              class="admin-btn-primary admin-login-submit"
+              type="button"
+              @click="startAdminSingleId"
+            >
+              {{ t('admin.singleIdSubmit') }}
+            </button>
+          </div>
+
+          <div v-else class="admin-card-header">
             <h1>{{ t('admin.loginTitle') }}</h1>
             <p>{{ t('admin.loginDescription') }}</p>
           </div>
 
-          <form class="admin-login-form" @submit.prevent="handleLogin">
+          <form v-if="!singleIdSignIn" class="admin-login-form" @submit.prevent="handleLogin">
             <div class="admin-form-group">
               <label for="admin-username">{{ t('admin.username') }}</label>
               <div class="admin-input-box">
@@ -95,8 +111,7 @@
         </div>
 
         <div class="admin-header-actions">
-          <LanguageSelector compact />
-          <span class="admin-user-pill">
+          <span class="admin-user-pill" :title="adminUser.username">
             <UiIcon name="user" class="admin-pill-icon" />
             <span>{{ adminUser.username }}</span>
           </span>
@@ -109,6 +124,7 @@
             <UiIcon name="logout-outline" class="admin-btn-icon" />
             <span>{{ t(loggingOut ? 'admin.logoutPending' : 'common.signOut') }}</span>
           </button>
+          <LanguageSelector compact />
         </div>
       </header>
 
@@ -872,6 +888,7 @@ import {
   logoutAdmin,
   rejectAdminRegistration,
   rejectAdminSiteChange,
+  startAdminSingleId,
 } from '@/services/auth/adminApi.js'
 
 const SITE_CHANGE_STATUS_KEYS = {
@@ -889,6 +906,7 @@ const SITE_CHANGE_STATUS_CLASSES = {
 }
 
 const checkingSession = ref(true)
+const singleIdSignIn = ref(false)
 const adminUser = ref(null)
 const username = ref('')
 const password = ref('')
@@ -1242,7 +1260,10 @@ function resetAdminConsoleState() {
 
 /** Chuyển giao diện về màn hình đăng nhập khi cookie quản trị hết hạn hoặc trả 401. */
 function handleAdminUnauthorized(error) {
-  if (error?.status !== 401) return false
+  if (error?.status !== 401 && error?.code !== 'ADMIN_ACCESS_DENIED') return false
+  if (error.code === 'ADMIN_SINGLE_ID_REQUIRED' || error.code === 'ADMIN_ACCESS_DENIED') {
+    singleIdSignIn.value = true
+  }
   resetAdminConsoleState()
   loginError.value = { error, key: 'admin.sessionExpired' }
   return true
@@ -1401,12 +1422,22 @@ async function loadInitialConsoleData() {
 
 /** Khôi phục phiên quản trị nếu trình duyệt còn cookie hợp lệ khi mở trang /admin. */
 async function initializeAdminSession() {
+  let redirectingToSingleId = false
   checkingSession.value = true
   loginError.value = null
+  // Callback lỗi phải dừng ở thông báo, không tự bật lại OIDC rồi lặp chuyển hướng.
+  const callbackError = new URLSearchParams(window.location.search).get('error')
+  if (callbackError) {
+    singleIdSignIn.value = true
+    loginError.value = { error: { code: callbackError }, key: 'admin.loginFailed' }
+    checkingSession.value = false
+    return
+  }
   try {
     const session = await getAdminSession()
     if (!active) return
     if (session) {
+      singleIdSignIn.value = Boolean(session.role)
       adminSessionEpoch += 1
       adminUser.value = session
       checkingSession.value = false
@@ -1417,9 +1448,17 @@ async function initializeAdminSession() {
   } catch (error) {
     if (!active) return
     adminUser.value = null
+    if (error?.code === 'ADMIN_SINGLE_ID_REQUIRED') {
+      singleIdSignIn.value = true
+      startAdminSingleId()
+      redirectingToSingleId = true
+      return
+    }
+    if (error?.code === 'ADMIN_ACCESS_DENIED') singleIdSignIn.value = true
     loginError.value = formatAdminLoginError(error)
   } finally {
-    if (active) checkingSession.value = false
+    // Giữ màn hình chờ cho tới khi trình duyệt chuyển trang, tránh nháy nút đăng nhập.
+    if (active && !redirectingToSingleId) checkingSession.value = false
   }
 }
 
@@ -2011,7 +2050,14 @@ onUnmounted(cleanupAdminView)
   font-size: 0.84rem;
   font-weight: 600;
   line-height: 1.2;
+  min-width: 0;
+  max-width: 260px;
   white-space: nowrap;
+}
+
+.admin-user-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .admin-pill-icon,
@@ -2723,9 +2769,14 @@ onUnmounted(cleanupAdminView)
   }
 
   .admin-header-actions {
-    flex-wrap: wrap;
     flex-shrink: 1;
+    width: 100%;
     min-width: 0;
+  }
+
+  .admin-user-pill {
+    flex: 1;
+    max-width: none;
   }
 
   .admin-main {

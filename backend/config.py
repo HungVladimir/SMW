@@ -190,6 +190,7 @@ class Settings(BaseSettings):
     wazo_sso_reset_password: bool = False
     sso_approval_required: bool = False
     approval_contact_text: str = "quản trị viên hệ thống"
+    admin_sso_enabled: bool = False
     admin_login_username: str = ""
     admin_login_password: str = ""
     avatar_base_url: str = "http://oneai.sdv.com"

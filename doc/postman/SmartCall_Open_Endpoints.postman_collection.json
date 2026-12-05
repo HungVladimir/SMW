@@ -339,7 +339,7 @@
                 "call-groups"
               ]
             },
-            "description": "Khác với /api/wrapper và /api/register, các POST ngoài wrapper bắt buộc phải gửi header Origin bằng {{public_origin}} (http://localhost:8800), nếu thiếu sẽ bị 403 ORIGIN_INVALID. Cần điền 2 UUID khác nhau (và khác chính mình) vào {{member_a}}, {{member_b}}."
+            "description": "Gửi X-Auth-Token của user. Postman có thể bỏ Origin khi gọi API nhóm lưu. Nếu có Origin, giá trị phải khớp public origin đã cấu hình. Dùng hai UUID khác nhau và khác UUID chủ token cho member_a, member_b."
           }
         }
       ]
