@@ -110,8 +110,8 @@ SMARTCALL_SITES_JSON='[{"key":"v1","label":"V1","wazo_url":"https://107.126.11.1
 2. **`wazo_url`**: hiện cả 2 site dùng chung `https://107.126.11.126:9443`. Nếu sau này tách ra 2 máy chủ Wazo riêng, chỉ cần sửa `wazo_url` của site tương ứng (Web và Backend tự dùng đúng host theo từng site).
 3. **`extension_min` / `extension_max` / `extension_digits`**: đặt khớp `user_ranges` trong Wazo (`10000–30000` cho `v1`, `30001–60000` cho `v3`, đều `5` chữ số).
 4. **`SMARTCALL_DIRECTORY_SOURCE`**:
-   - Hiện [backend/.env](../backend/.env#L39) đang để `dird` (đọc danh bạ qua API Wazo Dird).
-   - Khi muốn chuyển sang đọc thẳng PostgreSQL cho nhanh: đổi `SMARTCALL_DIRECTORY_SOURCE=postgres` (UUID nguồn `a3abac3b-...` và `e94c8d58-...` đã có sẵn trong `SMARTCALL_SITES_JSON`!).
+   - Mặc định là `postgres`. Hai site V1/V3 dùng UUID nguồn nội bộ đã khai báo trong `SMARTCALL_SITES_JSON`. Đường đọc SQL vẫn kiểm tra quyền nguồn của token với Dird.
+   - Dird tiếp tục phục vụ mục Yêu thích, tra ID mục và các nguồn danh bạ ngoài nguồn SQL. Tùy chọn `dird` còn hỗ trợ môi trường cũ trong giai đoạn chuyển đổi.
 5. **Lưu ý cực kỳ quan trọng về PostgreSQL & 2 cờ SSO trong [backend/.env](../backend/.env)**:
    - **Quyền ghi PostgreSQL (`SMARTCALL_WAZO_PG_USER`)**: Hiện đang là `wazo_readonly`. Nếu `wazo_readonly` chưa được cấp quyền `CREATE/INSERT/UPDATE/DELETE` trên schema `smartcall`, khi khởi động backend hoặc tạo bảng mới `user_site_assignments` / `site_change_requests` sẽ báo lỗi quyền ghi (`503`). Nhờ DB admin cấp quyền đọc-ghi schema `smartcall` cho user này (hoặc trỏ sang user có quyền ghi trên `smartcall`).
    - **2 cờ chuyển đổi SSO cũ (`SMARTCALL_WAZO_SSO_AUTO_LINK_OLD_ISSUER` và `SMARTCALL_WAZO_SSO_RESET_PASSWORD`)**: Trên `backend/.env` hiện đang là `true` (để chuyển mượt user cũ của tenant test). Với 2 tenant mới `v1`/`v3` sạch chưa có user cũ từ IdP cũ, bạn có thể để `false` (khuyến nghị an toàn hơn) hoặc giữ `true` nếu muốn tự reset khi sai mật khẩu thử nghiệm.

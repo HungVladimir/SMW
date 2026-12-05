@@ -18,6 +18,21 @@ flowchart LR
   State --> Component
 ```
 
+## Đi theo một API từ route tới nghiệp vụ
+
+Trong [backend/main.py](../../backend/main.py), mục **API Web** đi từ chọn site và Single ID tới danh bạ, ảnh, nhóm gọi và Web Admin. Mục **API App (Android)** đi từ `/api/v1/auth` tới `/api/v1/users`, `/api/v1/search` và Yêu thích. Các route dùng chung hoặc alias tương thích có chú thích chỉ tới handler tương ứng. Cuối file, `create_app()` gắn router, middleware và hàm xử lý lỗi.
+
+| Khi muốn xem | Đọc tiếp |
+| --- | --- |
+| Single ID của trình duyệt | [oidc.py](../../backend/oidc.py) |
+| Giải mã payload Android | [payload_crypto.py](../../backend/payload_crypto.py) |
+| Đăng nhập tổng đài, cấp tài khoản và chuyển site | [wazo.py](../../backend/wazo.py) |
+| Quyền nguồn, cache danh bạ, tìm kiếm Web và ánh xạ kết quả | [directory.py](../../backend/directory.py) |
+| Câu SQL danh bạ và tìm kiếm Android | [wazo_directory_db.py](../../backend/wazo_directory_db.py) |
+| Phiên và dữ liệu nghiệp vụ | [store.py](../../backend/store.py) và [postgres_store.py](../../backend/postgres_store.py) |
+
+Một số thao tác Web gọi tổng đài trực tiếp. Xem [ContactService](../../frontend/src/services/data/contactService.js) cho Yêu thích và kiểm tra máy lẻ, [HistoryService](../../frontend/src/services/data/historyService.js) cho CDR, hoặc [CallService](../../frontend/src/services/calls/callService.js) cho cuộc gọi qua SDK.
+
 ## Cây source hiện hành
 
 ```text

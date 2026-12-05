@@ -1,5 +1,21 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tìm mới danh bạ Web
+
+- Kiểm thử ASGI xác nhận tìm chung và xem thành viên Bộ phận đọc mới khi user đã bị xóa, menu tên bộ phận vẫn báo `cached`, đồng thời `/api/v1/users` và `/api/v1/search` giữ hợp đồng Android.
+- Chạy câu SQL thật trên PostgreSQL WASM cục bộ với dữ liệu mô phỏng. Kiểm tra dấu tiếng Việt, tên bộ phận tiếng Hàn, ký tự `_` được so khớp nguyên văn, mã nhân viên có số 0 đầu, email legacy, cắt trang, loại chủ token và lọc tenant. Chưa chạy trên PostgreSQL của công ty.
+- 156 test backend và 256 test frontend đạt, gồm các ca avatar và bổ sung hồ sơ theo UUID. Lint, bản dịch, kiến trúc, định dạng và build frontend đạt.
+
+## Kiểm chứng sắp xếp route Web và Android
+
+- So sánh trước và sau khi đổi thứ tự khai báo trong `main.py`. Nội dung AST của các khai báo, 43 route đã đăng ký (gồm route tài liệu FastAPI) và schema OpenAPI giống nhau.
+- 156 test backend và 256 test frontend đạt. Lint, kiểm tra kiến trúc, bản dịch, định dạng, build và `pip check` đạt. Vitest và Vite dùng `--configLoader native` do trình nạp mặc định gặp lỗi quyền đọc đường dẫn trong sandbox Windows.
+
+## Kiểm chứng danh bạ PostgreSQL cho Android
+
+- 156 test backend đạt. Kiểm thử ASGI với pool PostgreSQL mô phỏng xác nhận Android thấy liên hệ biến mất ở lượt đọc tiếp theo, Web vẫn dùng snapshot cũ, token V3 chỉ thấy đúng tenant và UUID chủ token bị loại. Kiểm tra cả email khớp toàn bộ, tên khớp một phần và bộ lọc email Web giữ hành vi cũ.
+- ESLint, kiểm tra kiến trúc, 559 key bản dịch, 256 test frontend và build đạt. Chưa chạy truy vấn hay gọi thử trên tổng đài của công ty.
+
 ## Kiểm chứng Android v1 đăng nhập theo package
 
 - Unittest backend đạt 154 ca sau khi thay các ca thuộc API Android đã gỡ bằng các ca payload, reset và chuyển site. Kiểm tra mapping V1/V3, reject package lạ hoặc tenant ngoài cấu hình, payload sai tag, quá hạn, gửi lại, đăng nhập lại, bảo vệ tài khoản nguồn khi đích hết số và hoàn tất khi lần cấp ở site đích đầu tiên bị lỗi. Ca mô phỏng kiểm tra Web Single ID dùng được tài khoản Android sau chuyển site.

@@ -309,7 +309,7 @@ SDK chuyển raw response thành Session có các thuộc tính như `token`, `u
 
 Bấm vào avatar đã tải để xem ảnh lớn. `UserAvatar` mở hộp thoại và mới yêu cầu biến thể `xl`. Nếu biến thể đó thiếu, component thử `lg` rồi dùng ảnh thu nhỏ. Phím Escape, nút đóng và bấm ngoài hộp thoại đều đóng ảnh. Helper `buildAvatarUrl()` tạo URL cùng origin `/api/v1/avatar` cho các kích thước ảnh.
 
-`ContactService.listPublishedContacts()`, `listDepartments()` và tra UUID thông thường để backend chọn cùng một nguồn. Khi bấm sao trên liên hệ trả từ PostgreSQL, ContactService đọc đúng nguồn Dird theo UUID người dùng để lấy ID bản ghi trước khi gửi yêu cầu ghi. Nếu tra không ra bản ghi xác định được, Web báo lỗi và giữ trạng thái Yêu thích hiện tại. Bước kiểm tra máy lẻ và presence trước khi gọi vẫn do Dird và Chatd xử lý.
+`ContactService.listPublishedContacts()`, `listDepartments()` và tra UUID thông thường để backend chọn cùng một nguồn. Với nguồn nội bộ PostgreSQL, mỗi lượt tìm hoặc mở danh sách người của một bộ phận đọc mới và lọc ngay trong SQL. Menu tên bộ phận vẫn dùng snapshot. Khi bấm sao trên liên hệ trả từ PostgreSQL, ContactService đọc đúng nguồn Dird theo UUID người dùng để lấy ID bản ghi trước khi gửi yêu cầu ghi. Nếu tra không ra bản ghi xác định được, Web báo lỗi và giữ trạng thái Yêu thích hiện tại. Bước kiểm tra máy lẻ và presence trước khi gọi vẫn do Dird và Chatd xử lý.
 
 **Đường đọc UI hiện tại:** `CallsView` tải danh bạ/yêu thích và xử lý lệnh; `DirectoryPanel` giữ tab (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), bộ lọc và điều khiển thông qua composable `useDirectoryResults`; `ContactCard` hiển thị một người (`UserAvatar` + `ContactPresenceDot`) và phát sự kiện. Hai component nhận dữ liệu/hàm tải qua props, không đọc service hoặc token trực tiếp.
 

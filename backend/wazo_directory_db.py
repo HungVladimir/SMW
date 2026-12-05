@@ -29,7 +29,94 @@ WHERE u.tenant_uuid = $1
 ORDER BY u.id ASC, l.id ASC, e.id ASC;
 """.strip()
 
-# Tìm trong tenant đã xác minh, chọn một máy lẻ hoạt động phù hợp cho mỗi user.
+# Giữ máy lẻ đầu tiên của từng user trước khi tìm kiếm, như danh bạ Web dùng snapshot.
+# Schema SmartCall lấy từ cấu hình đã kiểm tra tên định danh, mọi giá trị tìm kiếm đi qua tham số.
+WEB_CONTACTS_SQL = r"""
+WITH contacts AS (
+    SELECT DISTINCT ON (u.id)
+        u.uuid AS user_uuid,
+        u.firstname,
+        u.lastname,
+        u.email,
+        u.description,
+        e.exten,
+        profile.employee_id
+    FROM userfeatures u
+    JOIN user_line ul ON u.id = ul.user_id
+    JOIN linefeatures l ON ul.line_id = l.id AND l.commented = 0
+    JOIN line_extension le ON l.id = le.line_id
+    JOIN extensions e ON le.extension_id = e.id
+        AND e.commented = 0
+        AND BTRIM(e.exten) <> ''
+    LEFT JOIN {schema}.directory_employee_ids profile
+        ON profile.tenant = $1::uuid::text AND profile.user_uuid = u.uuid::text
+    WHERE u.tenant_uuid = $1::uuid AND u.commented = 0 AND u.uuid <> $2::uuid
+    ORDER BY u.id, l.id, e.id
+), normalized AS (
+    SELECT contacts.*,
+        search_keys[1] AS name_key,
+        search_keys[2] AS email_key,
+        search_keys[3] AS department_key,
+        search_keys[4] AS extension_key,
+        search_keys[5] AS employee_key
+    FROM contacts
+    CROSS JOIN LATERAL (
+        SELECT ARRAY(
+            SELECT LOWER(TRANSLATE(
+                REGEXP_REPLACE(
+                    NORMALIZE(BTRIM(REGEXP_REPLACE(COALESCE(value, ''), '[[:space:]]+', ' ', 'g')), NFD),
+                    U&'[\0300-\036F\1AB0-\1AFF\1DC0-\1DFF\20D0-\20FF\FE20-\FE2F]', '', 'g'
+                ), 'Đđ', 'dd'
+            ))
+            FROM UNNEST(ARRAY[CONCAT_WS(' ', lastname, firstname), email, description, exten, employee_id])
+                WITH ORDINALITY AS fields(value, ordinal)
+            ORDER BY ordinal
+        ) AS search_keys
+    ) keys
+), matched AS (
+    SELECT normalized.*,
+        CASE
+            WHEN $5 <> '' OR $3 = '' OR $3 IN (extension_key, email_key) THEN 0
+            WHEN $3 IN (name_key, employee_key, department_key, SPLIT_PART(email_key, '@', 1)) THEN 1
+            ELSE 2
+        END AS search_rank
+    FROM normalized
+    WHERE CASE $5
+        WHEN 'department' THEN department_key = $4
+        WHEN 'extension' THEN extension_key = $3
+        WHEN 'name' THEN $3 <> '' AND STRPOS(name_key, $3) > 0
+        WHEN 'employee_id' THEN $3 <> '' AND STRPOS(employee_key, $3) > 0
+        WHEN 'email' THEN $3 <> '' AND LEFT($3, 1) <> '@' AND (
+            STRPOS(email_key, $3) > 0
+            OR ($8 <> '' AND STRPOS(email_key, '@') = 0 AND STRPOS(email_key, $8) > 0)
+        )
+        ELSE ($4 = '' OR department_key = $4) AND (
+            $3 = ''
+            OR STRPOS(name_key, $3) > 0
+            OR STRPOS(email_key, $3) > 0
+            OR STRPOS(department_key, $3) > 0
+            OR STRPOS(extension_key, $3) > 0
+            OR STRPOS(employee_key, $3) > 0
+        )
+    END
+    AND (NOT $9::boolean OR department_key = '')
+), result_count AS (
+    SELECT COUNT(*)::integer AS total FROM matched
+)
+SELECT user_uuid, firstname, lastname, email, description, exten, employee_id, total
+FROM matched CROSS JOIN result_count
+ORDER BY search_rank, name_key COLLATE "C", user_uuid
+LIMIT $6::integer
+OFFSET (
+    SELECT CASE WHEN total > 0 AND $6::integer IS NOT NULL
+        THEN LEAST($7::integer, ((total - 1) / $6::integer) * $6::integer)
+        ELSE 0
+    END
+    FROM result_count
+);
+""".strip()
+
+# Tìm danh bạ Android trong tenant đã xác minh, loại chủ token và chọn một máy lẻ hoạt động cho mỗi user.
 SEARCH_USERS_SQL = """
 SELECT DISTINCT ON (u.id)
     u.id,
@@ -48,12 +135,14 @@ JOIN extensions e ON le.extension_id = e.id
     AND BTRIM(e.exten) <> ''
 WHERE u.tenant_uuid = $1
     AND u.commented = 0
+    AND u.uuid <> $4::uuid
     AND (
         u.firstname ILIKE $2
         OR u.lastname ILIKE $2
         OR CONCAT_WS(' ', u.firstname, u.lastname) ILIKE $2
         OR CONCAT_WS(' ', u.lastname, u.firstname) ILIKE $2
-        OR u.email ILIKE $2
+        OR LOWER(SPLIT_PART(BTRIM(u.email), '@', 1)) = LOWER($3)
+        OR LOWER(BTRIM(u.email)) = LOWER($3)
         OR u.description ILIKE $2
         OR e.exten ILIKE $2
     )
@@ -170,6 +259,8 @@ def resolve_directory_rows(records, source_name: str = "wazo_user") -> list[dict
             "department_state": "confirmed" if description else "empty",
             "source": source_label,
         }
+        if employee_id := _clean_text(record.get("employee_id")):
+            contacts_by_uuid[user_uuid]["employee_id"] = employee_id
         priorities_by_uuid[user_uuid] = priority
     return list(contacts_by_uuid.values())
 
@@ -400,6 +491,20 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         records = await self._fetch_records(TENANT_DIRECTORY_SQL, tenant)
         return resolve_directory_rows(records, source_name=source_name)
 
+    # Trả phần kết quả Web đã lọc, tổng số và thứ tự ổn định từ PostgreSQL trong cùng một truy vấn.
+    async def fetch_web_contacts(
+        self, tenant_uuid, owner_uuid, term, department, field, limit, offset,
+        email_local_part, unassigned, *, source_name,
+    ):
+        # pg_schema được Settings kiểm tra trước khi dùng làm tên schema, không lấy từ request.
+        query = WEB_CONTACTS_SQL.format(schema=self.settings.pg_schema)
+        records = await self._fetch_records(
+            query, tenant_uuid, owner_uuid, term, department, field, limit, offset,
+            email_local_part, unassigned,
+        )
+        total = records[0]["total"] if records else 0
+        return resolve_directory_rows(records, source_name=source_name), total
+
     # Tra danh sách thành viên theo tập UUID trong đúng tenant; trả rỗng ngay nếu danh sách UUID trống.
     async def fetch_tenant_members(
         self,
@@ -414,8 +519,8 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         records = await self._fetch_records(TENANT_MEMBERS_SQL, tenant, requested)
         return resolve_directory_rows(records, source_name=source_name)
 
-    # Tìm bằng mẫu tham số hóa và trả các trường Android cần, kèm tên nguồn nếu có.
-    async def search_users(self, tenant_uuid: str, keyword: str, *, source_name: str) -> list[dict]:
+    # Tìm cho Android bằng từ khóa nguyên văn cho email và mẫu tìm một phần cho tên, bộ phận, máy lẻ.
+    async def search_users(self, tenant_uuid: str, keyword: str, *, owner_uuid: str, source_name: str) -> list[dict]:
         tenant = _clean_text(tenant_uuid)
         term = _clean_text(keyword)
         # Từ khóa rỗng không được biến thành truy vấn trả toàn bộ tenant.
@@ -423,7 +528,7 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
             return []
         # Giữ %, _ và dấu gạch chéo của đầu vào ở dạng ký tự thường trong mẫu ILIKE.
         escaped_term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        records = await self._fetch_records(SEARCH_USERS_SQL, tenant, f"%{escaped_term}%")
+        records = await self._fetch_records(SEARCH_USERS_SQL, tenant, f"%{escaped_term}%", term, owner_uuid)
         contacts = []
         for record in records:
             department = _clean_text(record.get("description"))

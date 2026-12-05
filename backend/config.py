@@ -194,7 +194,7 @@ class Settings(BaseSettings):
     admin_login_password: str = ""
     avatar_base_url: str = "http://oneai.sdv.com"
     avatar_tls_verify: bool = True
-    directory_source: str = "dird"
+    directory_source: str = "postgres"
     wazo_directory_source_uuid: str = ""
     wazo_pg_host: str = ""
     wazo_pg_port: int = 5432

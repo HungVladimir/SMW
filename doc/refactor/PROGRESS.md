@@ -1,5 +1,17 @@
 # Nhật ký refactor SmartCall Web
 
+## Tìm mới danh bạ Web theo từng request
+
+Nguồn nội bộ PostgreSQL lọc, sắp và cắt trang ngay trong SQL cho `/api/directory/contacts` khi có từ khóa hoặc bộ phận đã chọn. Truy vấn chỉ đọc hai schema trên cùng CSDL, dùng bảng `directory_employee_ids` để tìm theo mã nhân viên và loại UUID chủ token. Menu `/api/directory/departments` vẫn dùng snapshot. Hồ sơ và avatar tiếp tục dùng email phiên hoặc tra theo UUID qua `/api/directory/members`. Query dùng PostgreSQL 13 trở lên với cơ sở dữ liệu UTF-8 để chuẩn hóa tên tiếng Việt và tiếng Hàn.
+
+## Sắp xếp route Web và Android
+
+Các route trong `backend/main.py` được chia thành API Web, API App và phần lắp ghép FastAPI. Hàm dùng riêng được đặt cạnh nhóm gọi nó. Alias và hàm dùng chung có chú thích để lần theo một nơi triển khai. Hợp đồng OpenAPI, logic xử lý và chính sách cache không đổi. [Sơ đồ tra cứu API](ARCHITECTURE.md#đi-theo-một-api-từ-route-tới-nghiệp-vụ)
+
+## Danh bạ PostgreSQL cho Android
+
+`GET /api/v1/users` xác minh token và quyền đọc nguồn nội bộ, rồi đọc PostgreSQL theo tenant mỗi lượt tải. API giữ định dạng, các bộ lọc và phân trang. `GET /api/v1/search` khớp chính xác email đầy đủ hoặc phần trước `@`, giữ cách tìm một phần theo tên, máy lẻ và bộ phận. Cả hai bỏ UUID của người gọi. Web tiếp tục dùng snapshot danh bạ và tra lại máy lẻ trước khi gửi lệnh gọi. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)
+
 ## API Android v1 theo package
 
 Android gửi payload AES-GCM ngắn hạn qua `POST /api/v1/auth`. PostgreSQL lưu mapping package V1/V3, Redis chặn dùng lại payload và khóa xử lý theo email. Backend cấp mới, đăng nhập hoặc dùng luồng chuyển site hiện có để cấp ở site đích. App dùng token mới cho ba API danh bạ v1. Luồng chuyển site Web vẫn qua phê duyệt Admin. Các route Android tạm thời đã được gỡ. [Hợp đồng App](../TAI_LIEU_API_PUBLIC_CHO_APP.md)

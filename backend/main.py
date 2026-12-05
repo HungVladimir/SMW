@@ -17,7 +17,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
 from config import Settings
-from directory import Directory, department_name, normalize, search_contacts, search_page
+from directory import (
+    DIRECTORY_SEARCH_LIMIT, Directory, department_name, directory_page_offset, normalize,
+    public_contact, search_contacts, search_page,
+)
 from oidc import OidcClient, fail, log_oidc_failure
 from payload_crypto import EncryptedPayloadRequest, decode_mobile_payload
 from postgres_store import StorageConflictError, StorageDatabaseUnavailable
@@ -91,260 +94,10 @@ call_groups_router = APIRouter(prefix="/api/call-groups", tags=["call_groups"])
 avatar_router = APIRouter(tags=["avatar"])
 
 
-# Tạo bản tóm tắt site công khai cho Web/App chọn site trước khi kết nối Wazo.
-def _site_public_summary(site) -> dict:
-    return {
-        "key": site.key,
-        "label": site.label,
-        "wazo_url": site.wazo_url,
-        "extension_digits": site.extension_digits,
-    }
+# API Web
 
 
-# Tạo bản tóm tắt site đầy đủ thông số tenant/context cho cổng quản trị.
-def _site_admin_summary(site) -> dict:
-    return {
-        "key": site.key,
-        "label": site.label,
-        "extension_digits": site.extension_digits,
-        "tenant_uuid": site.tenant_uuid,
-        "context": site.context,
-    }
-
-
-# Phân giải tham số site thành SiteConfig; từ chối ngay khi client gửi khóa site không tồn tại.
-def _resolve_requested_site(settings, raw_site: str = "", *, allow_empty_default: bool = True):
-    clean_key = str(raw_site or "").strip().lower()
-    if not clean_key:
-        if allow_empty_default:
-            return settings.default_site_config()
-        fail("SITE_INVALID", "Cần chọn site hợp lệ.", 400)
-    matched = settings.site_by_key(clean_key)
-    if matched is None:
-        fail("SITE_INVALID", "Site đã chọn không tồn tại trong cấu hình hệ thống.", 400)
-    return matched
-
-
-# Xác định site đích cho thao tác phê duyệt/từ chối từ site key, tenant UUID hoặc site mặc định.
-def _resolve_approval_site(settings, body: AdminApprovalEmailRequest):
-    if body.site.strip():
-        return _resolve_requested_site(settings, body.site, allow_empty_default=False)
-    if body.tenant.strip():
-        matched = settings.site_by_tenant(body.tenant.strip())
-        if matched is None:
-            fail("SITE_INVALID", "Tenant đã chọn không thuộc cấu hình hệ thống.", 400)
-        return matched
-    return settings.default_site_config()
-
-
-# Bổ sung site_key và site_label theo tenant cho từng bản ghi hàng chờ phê duyệt.
-def _enrich_approval_item(settings, item: dict) -> dict:
-    matched_site = settings.site_by_tenant(item.get("tenant"))
-    return {
-        **item,
-        "site_key": matched_site.key if matched_site else "",
-        "site_label": matched_site.label if matched_site else "",
-    }
-
-
-# Bổ sung nhãn hiển thị site nguồn/đích cho bản ghi yêu cầu chuyển site.
-def _enrich_site_change_item(settings, item: dict) -> dict:
-    from_site = settings.site_by_key(item.get("from_site"))
-    to_site = settings.site_by_key(item.get("to_site"))
-    return {
-        **item,
-        "from_site_label": from_site.label if from_site else str(item.get("from_site") or ""),
-        "to_site_label": to_site.label if to_site else str(item.get("to_site") or ""),
-    }
-
-
-# Dùng chung pool HTTP/Redis và luôn đóng tài nguyên khi tắt backend.
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    settings = app.state.settings
-    verify = ssl.create_default_context(cafile=settings.tls_ca_file or None)
-    avatar_verify = verify if settings.avatar_tls_verify else False
-    async with httpx.AsyncClient(trust_env=False, verify=verify, timeout=15, follow_redirects=False) as client:
-        async with httpx.AsyncClient(trust_env=False, verify=avatar_verify, timeout=8, follow_redirects=False) as avatar_client:
-            app.state.store = Store(settings)
-            app.state.oidc = OidcClient(settings, client)
-            app.state.wazo = WazoClient(settings, client, app.state.store)
-            app.state.directory_db = WazoDirectoryDB(settings)
-            app.state.directory = Directory(app.state.wazo, app.state.directory_db)
-            app.state.avatar_client = avatar_client
-            try:
-                # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
-                await app.state.store.start()
-                # Chỉ mở pool PostgreSQL khi có ít nhất một site dùng nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
-                if settings.has_postgres_directory_site():
-                    await app.state.directory_db.start()
-                elif settings.directory_source == "postgres":
-                    logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
-                yield
-            finally:
-                try:
-                    await app.state.directory_db.close()
-                finally:
-                    await app.state.store.close()
-
-
-# Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.
-async def protect_response(request: Request, call_next):
-    settings = request.app.state.settings
-    origin = request.headers.get("origin")
-    # Client native (Android/Postman) xác thực bằng payload hoặc X-Auth-Token nên không gửi Origin;
-    # trình duyệt gửi Origin khác public_origin vẫn phải bị từ chối để ngăn CSRF.
-    native_client_route = (
-        (
-            request.method == "POST"
-            and request.url.path in (
-                "/api/v1/auth",
-                "/api/call-groups",
-            )
-        )
-        or (
-            request.method in ("PUT", "DELETE")
-            and request.url.path.startswith("/api/call-groups/")
-        )
-    )
-    allow_native_without_origin = native_client_route and origin is None
-    # Mọi phương thức ghi có Origin không khớp public_origin (hoặc thiếu Origin ngoài danh sách native) đều bị chặn.
-    if (
-        request.method not in ("GET", "HEAD", "OPTIONS")
-        and origin != settings.public_origin
-        and not allow_native_without_origin
-    ):
-        return JSONResponse({"detail": {"code": "ORIGIN_INVALID", "message": "Origin không hợp lệ."}}, status_code=403)
-    response = await call_next(request)
-    is_cached_avatar = (
-        request.method == "GET"
-        and request.url.path in ("/api/avatar", "/api/v1/avatar")
-        and response.status_code in (200, 404)
-        and "cache-control" in response.headers
-    )
-    if is_cached_avatar:
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-    else:
-        response.headers.update({"Cache-Control": "no-store", "Pragma": "no-cache", "Referrer-Policy": "no-referrer"})
-    request_id = getattr(request.state, "oidc_request_id", None)
-    if request_id:
-        response.headers["X-Request-ID"] = request_id
-    return response
-
-
-# Chuyển lỗi bắt đầu hoặc hoàn tất Single ID sang màn Vue để dịch theo ngôn ngữ đã chọn.
-def redirect_browser_sign_in_error(request: Request, code: str):
-    accept = request.headers.get("accept", "")
-    # Client API vẫn cần mã HTTP và JSON hiện tại. Chỉ đổi cách hiển thị khi trình duyệt yêu cầu HTML.
-    if request.url.path not in ("/api/auth/login", "/api/auth/callback") or "text/html" not in accept.lower():
-        return None
-    settings = request.app.state.settings
-    query = urlencode({
-        "error": code,
-        "request_id": getattr(request.state, "oidc_request_id", ""),
-    })
-    response = RedirectResponse(settings.public_origin + "/callback?" + query, status_code=303)
-    # Chỉ dọn cookie khi xử lý callback lỗi để giữ giao dịch trước nếu bước khởi tạo mới thất bại.
-    if request.url.path == "/api/auth/callback":
-        response.delete_cookie("smartcall_oidc_state", path="/api/auth")
-    return response
-
-
-# Giữ hợp đồng HTTP của API và đưa lỗi điều hướng HTML về màn đăng nhập.
-async def handle_http_failure(request: Request, error: StarletteHTTPException):
-    detail = error.detail
-    code = detail.get("code") if isinstance(detail, dict) else None
-    return redirect_browser_sign_in_error(request, code or "SIGN_IN_FAILED") or await http_exception_handler(
-        request, error,
-    )
-
-
-# Không phản chiếu URL/token upstream trong lỗi gửi về trình duyệt.
-async def upstream_failure(request: Request, error: httpx.HTTPError):
-    return redirect_browser_sign_in_error(request, "UPSTREAM_UNAVAILABLE") or JSONResponse(
-        {
-            "detail": {
-                "code": "UPSTREAM_UNAVAILABLE",
-                "message": "Không kết nối được IdP/Wazo. Kiểm tra mạng, CA và cấu hình backend.",
-            }
-        },
-        status_code=502,
-    )
-
-
-# Mất Redis thì từ chối phiên, không dùng dữ liệu phiên cũ hoặc bỏ qua xác thực.
-async def redis_failure(request: Request, error: RedisError):
-    return redirect_browser_sign_in_error(request, "SESSION_STORE_UNAVAILABLE") or JSONResponse(
-        {
-            "detail": {
-                "code": "SESSION_STORE_UNAVAILABLE",
-                "message": "Không truy cập được Redis quản lý phiên.",
-            }
-        },
-        status_code=503,
-    )
-
-
-# Không để hai danh tính chiếm cùng một tài khoản Wazo.
-async def identity_conflict(request: Request, error: StorageConflictError):
-    return JSONResponse(
-        {
-            "detail": {
-                "code": "IDENTITY_CONFLICT",
-                "message": "Tài khoản Wazo đã được liên kết với danh tính khác.",
-            }
-        },
-        status_code=409,
-    )
-
-
-# Mất kết nối hoặc lỗi PostgreSQL nghiệp vụ SmartCall thì trả 503, không nuốt lỗi.
-async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable):
-    return JSONResponse(
-        {"detail": str(error) or "Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL."},
-        status_code=503,
-    )
-
-
-# Mất kết nối hoặc timeout PostgreSQL danh bạ thì trả 503, không nuốt lỗi hoặc dùng dữ liệu cũ.
-async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavailable):
-    return JSONResponse(
-        {"detail": str(error) or "Không kết nối được cơ sở dữ liệu danh bạ Wazo."},
-        status_code=503,
-    )
-
-
-# Kiểm tra hạn phiên server mỗi request, kể cả profile đã được cache; dùng bytes UTF-8 khi đối chiếu CSRF để tránh HTTP 500 với ký tự ngoài ASCII.
-async def require_session(request: Request, csrf: bool = False):
-    session = await request.app.state.store.get("sessions", request.cookies.get("smartcall_session"))
-    # Từ chối ngay khi thiếu phiên hoặc đã quá hạn, tránh kéo dài hiệu lực cookie cũ; bỏ qua sẽ cho phép dùng cookie hết hạn.
-    if not session or session.get("expires_at", 0) <= time.time():
-        fail("SESSION_EXPIRED", "Phiên Single ID không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
-    # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token dạng byte UTF-8 để chặn giả mạo và tránh TypeError khi header chứa ký tự ngoài ASCII.
-    if csrf:
-        supplied_csrf = request.headers.get("x-csrf-token", "")
-        expected_csrf = str(session.get("csrf_token") or "")
-        if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
-            fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
-    return session
-
-
-# Kiểm tra cookie phiên quản trị trong Redis và CSRF cho thao tác ghi.
-async def require_admin_session(request: Request, csrf: bool = False):
-    session = await request.app.state.store.get("admin_sessions", request.cookies.get("smartcall_admin_session"))
-    if not session or session.get("expires_at", 0) <= time.time():
-        fail("ADMIN_SESSION_EXPIRED", "Phiên quản trị không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
-    if csrf:
-        supplied_csrf = request.headers.get("x-csrf-token", "")
-        expected_csrf = str(session.get("csrf_token") or "")
-        if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
-            fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
-    return session
-
-
-# Kiểm tra tiến trình; không tiết lộ cấu hình/credential.
-async def health():
-    return {"status": "ok"}
+# Chọn site, đăng nhập Single ID và quản lý phiên
 
 
 # Công bố danh mục site và site mặc định để Web/App chọn tổng đài trước khi đăng nhập.
@@ -357,47 +110,17 @@ async def list_public_sites(request: Request):
     }
 
 
-# Xác minh payload Android trước khi tra package, lấy quyền dùng một lần và cấp phiên.
-@app_directory_router.post("/v1/auth", name="app_auth_v1")
-async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
-    settings = request.app.state.settings
-    profile, nonce_hash, replay_ttl = decode_mobile_payload(body.payload, settings)
-    # Không ánh xạ package V1 vào cấu hình một tenant dự phòng chỉ vì trùng site key.
-    if not settings.sites_json.strip():
-        fail("APP_AUTH_UNAVAILABLE", "Chưa cấu hình site Android.", 503)
-    store = request.app.state.store
-    site_key = await store.site_for_package(profile.package_name)
-    site = settings.site_by_key(site_key)
-    if site is None:
-        fail("APP_PACKAGE_FORBIDDEN", "Package chưa được cấp quyền vào site SmartCall.", 403)
-    if not await store.consume_mobile_nonce(nonce_hash, replay_ttl):
-        fail("APP_PAYLOAD_REPLAYED", "Payload đã được sử dụng. Vui lòng đăng nhập lại.", 409)
-    return await request.app.state.wazo.authenticate_mobile_user(
-        profile, site, request.app.state.directory.invalidate_tenant,
-    )
+# Tạo bản tóm tắt site công khai cho Web/App chọn site trước khi kết nối Wazo.
+def _site_public_summary(site) -> dict:
+    return {
+        "key": site.key,
+        "label": site.label,
+        "wazo_url": site.wazo_url,
+        "extension_digits": site.extension_digits,
+    }
 
 
-# Giữ mã lỗi chuẩn của FastAPI ở các route khác, tránh phản hồi lại payload hoặc trường body sai.
-async def hide_mobile_payload_input(request: Request, error: RequestValidationError):
-    if request.url.path == "/api/v1/auth":
-        return JSONResponse(
-            {"detail": {"code": "APP_PAYLOAD_INVALID", "message": "Body cần có đúng một trường payload hợp lệ."}},
-            status_code=422,
-        )
-    return await request_validation_exception_handler(request, error)
-
-
-# Proxy ảnh đại diện nội bộ theo idKnox (tách từ email) và size cho Web/App không qua Mixed Content.
-@avatar_router.get("/api/avatar")
-@avatar_router.get("/api/v1/avatar", name="app_avatar_v1")
-async def read_avatar(
-    request: Request,
-    id: str = Query("", max_length=256),
-    size: str = Query("sm", max_length=16),
-):
-    return await fetch_avatar(request.app.state.avatar_client, request.app.state.settings, id, size)
-
-
+# Đọc tiếp OidcClient trong oidc.py để xem cách tạo URL authorize và xác minh callback.
 # Chuyển cửa sổ tới authorization endpoint, gắn cookie giao dịch và site đã chọn cho browser.
 @auth_router.get("/login")
 async def login(request: Request, site: str = Query("", max_length=64)):
@@ -418,6 +141,19 @@ async def login(request: Request, site: str = Query("", max_length=64)):
         path="/api/auth",
     )
     return response
+
+
+# Phân giải tham số site thành SiteConfig; từ chối ngay khi client gửi khóa site không tồn tại.
+def _resolve_requested_site(settings, raw_site: str = "", *, allow_empty_default: bool = True):
+    clean_key = str(raw_site or "").strip().lower()
+    if not clean_key:
+        if allow_empty_default:
+            return settings.default_site_config()
+        fail("SITE_INVALID", "Cần chọn site hợp lệ.", 400)
+    matched = settings.site_by_key(clean_key)
+    if matched is None:
+        fail("SITE_INVALID", "Site đã chọn không tồn tại trong cấu hình hệ thống.", 400)
+    return matched
 
 
 # Chỉ nhận callback đúng browser/state, hoàn tất OIDC rồi cấp cookie phiên Web kèm site đã chọn.
@@ -497,6 +233,22 @@ async def user_info(request: Request):
     }
 
 
+# Kiểm tra hạn phiên server mỗi request, kể cả profile đã được cache; dùng bytes UTF-8 khi đối chiếu CSRF để tránh HTTP 500 với ký tự ngoài ASCII.
+async def require_session(request: Request, csrf: bool = False):
+    session = await request.app.state.store.get("sessions", request.cookies.get("smartcall_session"))
+    # Từ chối ngay khi thiếu phiên hoặc đã quá hạn, tránh kéo dài hiệu lực cookie cũ; bỏ qua sẽ cho phép dùng cookie hết hạn.
+    if not session or session.get("expires_at", 0) <= time.time():
+        fail("SESSION_EXPIRED", "Phiên Single ID không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
+    # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token dạng byte UTF-8 để chặn giả mạo và tránh TypeError khi header chứa ký tự ngoài ASCII.
+    if csrf:
+        supplied_csrf = request.headers.get("x-csrf-token", "")
+        expected_csrf = str(session.get("csrf_token") or "")
+        if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
+            fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
+    return session
+
+
+# Nghiệp vụ tìm hoặc cấp tài khoản nằm trong WazoClient ở wazo.py.
 # Tìm/tạo tài khoản trên site đích và trả token người dùng Wazo sau xác thực cookie + CSRF.
 @auth_router.post("/wazo-session")
 async def wazo_session(body: WazoSessionRequest, request: Request):
@@ -594,6 +346,17 @@ async def site_change_request(body: SiteChangeRequestBody, request: Request):
     return {"request": _enrich_site_change_item(settings, record), "created": created}
 
 
+# Bổ sung nhãn hiển thị site nguồn/đích cho bản ghi yêu cầu chuyển site.
+def _enrich_site_change_item(settings, item: dict) -> dict:
+    from_site = settings.site_by_key(item.get("from_site"))
+    to_site = settings.site_by_key(item.get("to_site"))
+    return {
+        **item,
+        "from_site_label": from_site.label if from_site else str(item.get("from_site") or ""),
+        "to_site_label": to_site.label if to_site else str(item.get("to_site") or ""),
+    }
+
+
 # Hủy phiên SmartCall backend; SDK frontend phụ trách thu hồi phiên Wazo của nó.
 @auth_router.post("/logout")
 async def logout(request: Request):
@@ -602,6 +365,154 @@ async def logout(request: Request):
     response = JSONResponse({"status": "logged_out"})
     response.delete_cookie("smartcall_session", path="/api/auth")
     return response
+
+
+# Danh bạ, ảnh đại diện và nhóm gọi
+
+
+# Dùng chung _directory_contacts_response ở mục API App, ngay dưới GET /api/v1/users.
+# Lọc nguồn mà user được đọc trước khi cắt trang cố định.
+@directory_router.get("/contacts")
+@app_directory_router.get("/user", name="app_users")
+async def directory_contacts(
+    request: Request,
+    source: UUID | None = None,
+    term: str = Query("", max_length=160),
+    department: str = Query("", max_length=160),
+    presence: str = Query("", pattern="^(online|offline)?$"),
+    field: str = Query("", pattern="^(name|extension|employee_id|email|department)?$"),
+    offset: int = Query(0, ge=0, le=10000),
+    limit: int = Query(30, ge=1, le=50),
+    refresh: bool = False,
+    x_auth_token: str = Header(""),
+):
+    return await _directory_contacts_response(
+        request, source, term, department, presence, field, offset, limit, refresh, x_auth_token,
+        web_search=request.url.path == "/api/directory/contacts",
+    )
+
+
+# Giữ cả alias /api/department. Nguồn và cách nạp danh bạ nằm trong Directory ở directory.py.
+# Lấy danh mục bộ phận từ toàn bộ nguồn đã xác minh quyền.
+@directory_router.get("/departments")
+@app_directory_router.get("/department", name="app_departments")
+async def directory_departments(
+    request: Request,
+    source: UUID | None = None,
+    refresh: bool = False,
+    x_auth_token: str = Header(""),
+):
+    directory = request.app.state.directory
+    _, token, key, site = await directory.actor_with_site(x_auth_token)
+    snapshot, refresh_state = await directory.contacts(
+        str(source) if source else None, token, key, refresh, site=site,
+    )
+    labels = {}
+    for row in snapshot.rows:
+        label = department_name(row)
+        if label:
+            labels.setdefault(normalize(label), label)
+    return {
+        "items": sorted(labels.values(), key=normalize),
+        "notice": snapshot.notice,
+        "notice_code": getattr(snapshot, "notice_code", ""),
+        "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
+        "fetched_at": snapshot.fetched_at,
+        "refresh_state": refresh_state,
+    }
+
+
+# Phân giải đúng UUID của nhóm đã lưu hoặc mục Yêu thích, hỗ trợ bỏ source khi chỉ gửi ids.
+@directory_router.get("/members")
+async def directory_members(
+    request: Request,
+    source: UUID | None = None,
+    ids: list[UUID] = Query(default=[], max_length=100),
+    entry_ids: list[str] = Query(default=[], max_length=100),
+    x_auth_token: str = Header(""),
+):
+    directory = request.app.state.directory
+    _, token, key, site = await directory.actor_with_site(x_auth_token)
+    # Entry ID chỉ có ý nghĩa trong nguồn Dird đã tạo nó; tra UUID thuần có thể bỏ source.
+    if entry_ids and source is None:
+        raise HTTPException(422, "Cần source khi tra entry_ids của Dird.")
+    return await directory.members(
+        str(source) if source else None,
+        token,
+        key,
+        [str(user) for user in ids],
+        entry_ids,
+        site=site,
+    )
+
+
+# Cả Web và Android có thể dùng /api/v1/avatar. Xem fetch_avatar trong avatar.py để theo luồng đọc ảnh.
+# Proxy ảnh đại diện nội bộ theo idKnox (tách từ email) và size cho Web/App không qua Mixed Content.
+@avatar_router.get("/api/avatar")
+@avatar_router.get("/api/v1/avatar", name="app_avatar_v1")
+async def read_avatar(
+    request: Request,
+    id: str = Query("", max_length=256),
+    size: str = Query("sm", max_length=16),
+):
+    return await fetch_avatar(request.app.state.avatar_client, request.app.state.settings, id, size)
+
+
+# Các thao tác đọc, tạo, sửa và xóa nhóm gọi dùng chung call_groups trong call_groups.py.
+# Đọc nhóm gọi của tài khoản đã xác thực theo tenant của site.
+@call_groups_router.get("")
+async def list_call_groups(request: Request, x_auth_token: str = Header("")):
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "list")
+
+
+# Tạo nhóm mới và trả snapshot sau commit.
+@call_groups_router.post("")
+async def create_call_group(body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "save", value=body)
+
+
+# Chỉ chỉnh sửa nhóm thuộc chủ và tenant hiện tại.
+@call_groups_router.put("/{group}")
+async def update_call_group(group: UUID, body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "save", str(group), body)
+
+
+# Xóa cấu hình nhóm lưu của chủ, không gửi lệnh kết thúc cuộc gọi.
+@call_groups_router.delete("/{group}")
+async def delete_call_group(group: UUID, request: Request, x_auth_token: str = Header("")):
+    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
+    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "delete", str(group))
+
+
+# Web Admin — kiểm tra phiên, đăng nhập và chọn site
+
+
+# Trả trạng thái phiên quản trị và CSRF token hiện hành.
+@admin_router.get("/me")
+async def admin_me(request: Request):
+    session = await require_admin_session(request)
+    return {
+        "authenticated": True,
+        "username": session["username"],
+        "csrf_token": session["csrf_token"],
+        "expires_at": session["expires_at"],
+    }
+
+
+# Kiểm tra cookie phiên quản trị trong Redis và CSRF cho thao tác ghi.
+async def require_admin_session(request: Request, csrf: bool = False):
+    session = await request.app.state.store.get("admin_sessions", request.cookies.get("smartcall_admin_session"))
+    if not session or session.get("expires_at", 0) <= time.time():
+        fail("ADMIN_SESSION_EXPIRED", "Phiên quản trị không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
+    if csrf:
+        supplied_csrf = request.headers.get("x-csrf-token", "")
+        expected_csrf = str(session.get("csrf_token") or "")
+        if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
+            fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
+    return session
 
 
 # Đăng nhập tài khoản quản trị cổng /admin bằng cấu hình riêng, độc lập phiên Single ID.
@@ -647,18 +558,6 @@ async def admin_login(body: AdminLoginRequest, request: Request):
     return response
 
 
-# Trả trạng thái phiên quản trị và CSRF token hiện hành.
-@admin_router.get("/me")
-async def admin_me(request: Request):
-    session = await require_admin_session(request)
-    return {
-        "authenticated": True,
-        "username": session["username"],
-        "csrf_token": session["csrf_token"],
-        "expires_at": session["expires_at"],
-    }
-
-
 # Đăng xuất phiên quản trị và xóa cookie phạm vi /api/admin.
 @admin_router.post("/logout")
 async def admin_logout(request: Request):
@@ -680,6 +579,20 @@ async def admin_list_sites(request: Request):
     }
 
 
+# Tạo bản tóm tắt site đầy đủ thông số tenant/context cho cổng quản trị.
+def _site_admin_summary(site) -> dict:
+    return {
+        "key": site.key,
+        "label": site.label,
+        "extension_digits": site.extension_digits,
+        "tenant_uuid": site.tenant_uuid,
+        "context": site.context,
+    }
+
+
+# Web Admin — yêu cầu cấp tài khoản và chuyển site
+
+
 # Liệt kê danh sách yêu cầu phê duyệt đăng nhập Single ID theo tất cả site hoặc lọc theo site.
 @admin_router.get("/approvals")
 async def admin_list_approvals(request: Request, site: str = Query("", max_length=64)):
@@ -694,6 +607,16 @@ async def admin_list_approvals(request: Request, site: str = Query("", max_lengt
     return {"items": [_enrich_approval_item(settings, item) for item in raw_items]}
 
 
+# Bổ sung site_key và site_label theo tenant cho từng bản ghi hàng chờ phê duyệt.
+def _enrich_approval_item(settings, item: dict) -> dict:
+    matched_site = settings.site_by_tenant(item.get("tenant"))
+    return {
+        **item,
+        "site_key": matched_site.key if matched_site else "",
+        "site_label": matched_site.label if matched_site else "",
+    }
+
+
 # Phê duyệt yêu cầu theo email trên site đích để lần đăng nhập Single ID tiếp theo được cấp phát tài khoản Wazo.
 @admin_router.post("/approvals/approve")
 async def admin_approve_registration(body: AdminApprovalEmailRequest, request: Request):
@@ -706,6 +629,18 @@ async def admin_approve_registration(body: AdminApprovalEmailRequest, request: R
     if not updated:
         fail("APPROVAL_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu phê duyệt cho email này.", 404)
     return {"item": _enrich_approval_item(settings, updated)}
+
+
+# Xác định site đích cho thao tác phê duyệt/từ chối từ site key, tenant UUID hoặc site mặc định.
+def _resolve_approval_site(settings, body: AdminApprovalEmailRequest):
+    if body.site.strip():
+        return _resolve_requested_site(settings, body.site, allow_empty_default=False)
+    if body.tenant.strip():
+        matched = settings.site_by_tenant(body.tenant.strip())
+        if matched is None:
+            fail("SITE_INVALID", "Tenant đã chọn không thuộc cấu hình hệ thống.", 400)
+        return matched
+    return settings.default_site_config()
 
 
 # Từ chối/xóa yêu cầu phê duyệt theo email và site đích khỏi bảng PostgreSQL.
@@ -776,26 +711,32 @@ async def admin_reject_site_change(
     return {"item": _enrich_site_change_item(settings, updated)}
 
 
-# Tạo tài khoản đã được Admin cấp quyền ở đúng site và buộc danh bạ nạp lại.
-@admin_router.post("/users", status_code=201)
-async def admin_create_user(body: AdminCreateUserRequest, request: Request):
-    session = await require_admin_session(request, csrf=True)
-    site = _resolve_requested_site(request.app.state.settings, body.site, allow_empty_default=False)
-    item = await request.app.state.wazo.create_admin_user(body, site, session["username"])
-    request.app.state.directory.invalidate_tenant(site.tenant_uuid)
-    return {"item": item}
+# Web Admin — tra cứu, tạo và xóa tài khoản
 
 
-# Xóa tài khoản theo UUID thật và site, chỉ cho phép phiên Admin có CSRF hợp lệ.
-@admin_router.delete("/sites/{site}/users/{user_uuid}")
-async def admin_delete_user(site: str, user_uuid: UUID, request: Request):
-    await require_admin_session(request, csrf=True)
-    target_site = _resolve_requested_site(request.app.state.settings, site, allow_empty_default=False)
-    try:
-        return await request.app.state.wazo.delete_admin_user(target_site, str(user_uuid))
-    finally:
-        # Tổng đài có thể đã xóa user dù bước dọn DB lỗi, nên không giữ danh bạ cũ.
-        request.app.state.directory.invalidate_tenant(target_site.tenant_uuid)
+# Lấy danh mục bộ phận theo site cho tab tra cứu danh bạ của quản trị viên.
+@admin_router.get("/directory/departments")
+async def admin_directory_departments(
+    request: Request,
+    site: str = Query("", max_length=64),
+    refresh: bool = False,
+):
+    await require_admin_session(request)
+    target_site = _resolve_requested_site(request.app.state.settings, site)
+    snapshot, refresh_state = await request.app.state.directory.admin_contacts(refresh=refresh, site=target_site)
+    labels = {}
+    for row in snapshot.rows:
+        label = department_name(row)
+        if label:
+            labels.setdefault(normalize(label), label)
+    return {
+        "items": sorted(labels.values(), key=normalize),
+        "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
+        "notice": snapshot.notice,
+        "notice_code": getattr(snapshot, "notice_code", ""),
+        "fetched_at": snapshot.fetched_at,
+        "refresh_state": refresh_state,
+    }
 
 
 # Tra cứu danh bạ cho quản trị viên theo site (chỉ đọc, không cần Wazo user token).
@@ -858,35 +799,70 @@ async def admin_directory_contacts(
     }
 
 
-# Lấy danh mục bộ phận theo site cho tab tra cứu danh bạ của quản trị viên.
-@admin_router.get("/directory/departments")
-async def admin_directory_departments(
-    request: Request,
-    site: str = Query("", max_length=64),
-    refresh: bool = False,
-):
-    await require_admin_session(request)
-    target_site = _resolve_requested_site(request.app.state.settings, site)
-    snapshot, refresh_state = await request.app.state.directory.admin_contacts(refresh=refresh, site=target_site)
-    labels = {}
-    for row in snapshot.rows:
-        label = department_name(row)
-        if label:
-            labels.setdefault(normalize(label), label)
-    return {
-        "items": sorted(labels.values(), key=normalize),
-        "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
-        "notice": snapshot.notice,
-        "notice_code": getattr(snapshot, "notice_code", ""),
-        "fetched_at": snapshot.fetched_at,
-        "refresh_state": refresh_state,
-    }
+# Tạo tài khoản đã được Admin cấp quyền ở đúng site và buộc danh bạ nạp lại.
+@admin_router.post("/users", status_code=201)
+async def admin_create_user(body: AdminCreateUserRequest, request: Request):
+    session = await require_admin_session(request, csrf=True)
+    site = _resolve_requested_site(request.app.state.settings, body.site, allow_empty_default=False)
+    item = await request.app.state.wazo.create_admin_user(body, site, session["username"])
+    request.app.state.directory.invalidate_tenant(site.tenant_uuid)
+    return {"item": item}
 
 
-# Lọc nguồn mà user được đọc trước khi cắt trang cố định.
-@directory_router.get("/contacts")
-@app_directory_router.get("/user", name="app_users")
-async def directory_contacts(
+# Xóa tài khoản theo UUID thật và site, chỉ cho phép phiên Admin có CSRF hợp lệ.
+@admin_router.delete("/sites/{site}/users/{user_uuid}")
+async def admin_delete_user(site: str, user_uuid: UUID, request: Request):
+    await require_admin_session(request, csrf=True)
+    target_site = _resolve_requested_site(request.app.state.settings, site, allow_empty_default=False)
+    try:
+        return await request.app.state.wazo.delete_admin_user(target_site, str(user_uuid))
+    finally:
+        # Tổng đài có thể đã xóa user dù bước dọn DB lỗi, nên không giữ danh bạ cũ.
+        request.app.state.directory.invalidate_tenant(target_site.tenant_uuid)
+
+
+# API App (Android)
+
+
+# Đăng nhập lấy token, đọc danh bạ, tìm kiếm và Yêu thích.
+# GET /api/v1/avatar dùng chung với Web, xem read_avatar ở mục Danh bạ, ảnh đại diện và nhóm gọi.
+
+
+# payload_crypto.py giải mã dữ liệu. WazoClient.authenticate_mobile_user ở wazo.py xử lý tài khoản theo site.
+# Xác minh payload Android trước khi tra package, lấy quyền dùng một lần và cấp phiên.
+@app_directory_router.post("/v1/auth", name="app_auth_v1")
+async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
+    settings = request.app.state.settings
+    profile, nonce_hash, replay_ttl = decode_mobile_payload(body.payload, settings)
+    # Không ánh xạ package V1 vào cấu hình một tenant dự phòng chỉ vì trùng site key.
+    if not settings.sites_json.strip():
+        fail("APP_AUTH_UNAVAILABLE", "Chưa cấu hình site Android.", 503)
+    store = request.app.state.store
+    site_key = await store.site_for_package(profile.package_name)
+    site = settings.site_by_key(site_key)
+    if site is None:
+        fail("APP_PACKAGE_FORBIDDEN", "Package chưa được cấp quyền vào site SmartCall.", 403)
+    if not await store.consume_mobile_nonce(nonce_hash, replay_ttl):
+        fail("APP_PAYLOAD_REPLAYED", "Payload đã được sử dụng. Vui lòng đăng nhập lại.", 409)
+    return await request.app.state.wazo.authenticate_mobile_user(
+        profile, site, request.app.state.directory.invalidate_tenant,
+    )
+
+
+# Giữ mã lỗi chuẩn của FastAPI ở các route khác, tránh phản hồi lại payload hoặc trường body sai.
+async def hide_mobile_payload_input(request: Request, error: RequestValidationError):
+    if request.url.path == "/api/v1/auth":
+        return JSONResponse(
+            {"detail": {"code": "APP_PAYLOAD_INVALID", "message": "Body cần có đúng một trường payload hợp lệ."}},
+            status_code=422,
+        )
+    return await request_validation_exception_handler(request, error)
+
+
+# Bộ lọc chung nằm ngay dưới route. Directory.app_contacts trong directory.py đọc PostgreSQL mới.
+# Đọc danh bạ Android trực tiếp theo site của token, giữ bộ lọc và định dạng hiện tại.
+@app_directory_router.get("/v1/users", name="app_users_v1")
+async def app_users_v1(
     request: Request,
     source: UUID | None = None,
     term: str = Query("", max_length=160),
@@ -898,8 +874,22 @@ async def directory_contacts(
     refresh: bool = False,
     x_auth_token: str = Header(""),
 ):
+    result = await _directory_contacts_response(
+        request, source, term, department, presence, field, offset, limit, refresh, x_auth_token,
+        fresh_postgres=True,
+    )
+    data = result.pop("items")
+    return {"status": "ok", "count": len(data), "data": data, **result}
+
+
+# Dùng chung bộ lọc và định dạng danh bạ sau khi chọn cách nạp riêng cho từng API.
+async def _directory_contacts_response(
+    request, source, term, department, presence, field, offset, limit, refresh, x_auth_token,
+    *, fresh_postgres=False, web_search=False,
+):
     directory = request.app.state.directory
     owner, token, key, site = await directory.actor_with_site(x_auth_token)
+    source_id = str(source) if source else None
     # Tìm kiếm mới phải có phạm vi. Máy lẻ chỉ khớp toàn bộ 4 hoặc 5 chữ số.
     if field:
         term = term.strip()
@@ -910,34 +900,40 @@ async def directory_contacts(
         )
         if not matchable:
             # Yêu cầu tìm quá ngắn vẫn phải qua quyền nguồn, nhưng không cần tải snapshot.
-            await directory.authorize_source(str(source) if source else None, token, key, site=site)
+            if fresh_postgres:
+                await directory.authorize_postgres_source(source_id, token, key, site=site)
+            else:
+                await directory.authorize_source(source_id, token, key, site=site)
             return {"items": [], "limited": False}
-    snapshot, refresh_state = await directory.contacts(
-        str(source) if source else None,
-        token,
-        key,
-        refresh,
-        use_dird=bool(presence and not field),
-        site=site,
-    )
-    if field:
-        return dict(
-            search_contacts(
-                snapshot.rows,
-                field,
-                term,
-                department,
-                owner,
-                allowed_email_domains=request.app.state.settings.allowed_email_domains,
-            ),
-            notice=snapshot.notice,
-            notice_code=getattr(snapshot, "notice_code", ""),
-            fetched_at=snapshot.fetched_at,
-            refresh_state=refresh_state,
+    sql_total = None
+    if fresh_postgres:
+        snapshot = await directory.app_contacts(source_id, token, key, site=site)
+        refresh_state = "updated"
+    elif web_search and (field or (not presence and (term.strip() or department.strip()))):
+        snapshot, refresh_state, sql_total = await directory.web_contacts(
+            source_id, token, key, site=site, owner=owner, term=term, department=department,
+            field=field, offset=offset, limit=limit, refresh=refresh,
         )
-    states = await directory.status(snapshot.source, owner, token, key, snapshot, site=site) if presence else {}
+    else:
+        snapshot, refresh_state = await directory.contacts(
+            source_id, token, key, refresh, use_dird=bool(presence and not field), site=site,
+        )
+    if sql_total is not None:
+        result = {"items": [public_contact(row) for row in snapshot.rows]}
+        if field:
+            result["limited"] = field != "department" and sql_total > DIRECTORY_SEARCH_LIMIT
+        else:
+            result.update(total=sql_total, offset=directory_page_offset(sql_total, offset, limit))
+    elif field:
+        result = search_contacts(
+            snapshot.rows, field, term, department, owner,
+            allowed_email_domains=request.app.state.settings.allowed_email_domains,
+        )
+    else:
+        states = await directory.status(snapshot.source, owner, token, key, snapshot, site=site) if presence else {}
+        result = search_page(snapshot.rows, term, department, presence, states, offset, limit, owner)
     return dict(
-        search_page(snapshot.rows, term, department, presence, states, offset, limit, owner),
+        result,
         notice=snapshot.notice,
         notice_code=getattr(snapshot, "notice_code", ""),
         fetched_at=snapshot.fetched_at,
@@ -945,57 +941,42 @@ async def directory_contacts(
     )
 
 
-# Phân giải đúng UUID của nhóm đã lưu hoặc mục Yêu thích, hỗ trợ bỏ source khi chỉ gửi ids.
-@directory_router.get("/members")
-async def directory_members(
+# Truy vấn email, tên, bộ phận và máy lẻ nằm trong WazoDirectoryDB.search_users ở wazo_directory_db.py.
+# Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant của site token.
+@app_directory_router.get("/v1/search", name="app_search")
+async def app_search(
     request: Request,
-    source: UUID | None = None,
-    ids: list[UUID] = Query(default=[], max_length=100),
-    entry_ids: list[str] = Query(default=[], max_length=100),
+    keyword: str = Query(..., min_length=1, max_length=100),
     x_auth_token: str = Header(""),
 ):
     directory = request.app.state.directory
-    _, token, key, site = await directory.actor_with_site(x_auth_token)
-    # Entry ID chỉ có ý nghĩa trong nguồn Dird đã tạo nó; tra UUID thuần có thể bỏ source.
-    if entry_ids and source is None:
-        raise HTTPException(422, "Cần source khi tra entry_ids của Dird.")
-    return await directory.members(
-        str(source) if source else None,
-        token,
-        key,
-        [str(user) for user in ids],
-        entry_ids,
-        site=site,
+    owner, token, key, site = await directory.actor_with_site(x_auth_token)
+    _, source_name = await directory.authorize_postgres_source(None, token, key, site=site)
+    results = await request.app.state.directory_db.search_users(
+        site.tenant_uuid, keyword, owner_uuid=owner, source_name=source_name,
     )
+    return {"status": "ok", "count": len(results), "query": keyword, "data": results}
 
 
-# Lấy danh mục bộ phận từ toàn bộ nguồn đã xác minh quyền.
-@directory_router.get("/departments")
-@app_directory_router.get("/department", name="app_departments")
-async def directory_departments(
-    request: Request,
-    source: UUID | None = None,
-    refresh: bool = False,
-    x_auth_token: str = Header(""),
-):
+# Dùng chung app_favorite_users ở mục API tương thích ngay bên dưới.
+# Đọc mục yêu thích của chủ phiên từ site đã xác minh theo token Android.
+@app_directory_router.get("/v1/favorite/user")
+async def app_favorite_users_v1(request: Request, x_auth_token: str = Header("")):
+    result = await app_favorite_users(request, x_auth_token)
+    favorites = result["items"]
+    return {"status": "ok", "count": len(favorites), "data": favorites}
+
+
+# API tương thích chưa có tiền tố v1.
+# GET /api/user và GET /api/department dùng chung handler với Web, xem directory_contacts và directory_departments.
+
+
+# Đọc mục Yêu thích theo chủ token đã xác thực, dùng token đó khi gọi Wazo Dird.
+@app_directory_router.get("/favorite/user")
+async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
     directory = request.app.state.directory
     _, token, key, site = await directory.actor_with_site(x_auth_token)
-    snapshot, refresh_state = await directory.contacts(
-        str(source) if source else None, token, key, refresh, site=site,
-    )
-    labels = {}
-    for row in snapshot.rows:
-        label = department_name(row)
-        if label:
-            labels.setdefault(normalize(label), label)
-    return {
-        "items": sorted(labels.values(), key=normalize),
-        "notice": snapshot.notice,
-        "notice_code": getattr(snapshot, "notice_code", ""),
-        "has_unassigned": any(row.get("department_state") == "empty" for row in snapshot.rows),
-        "fetched_at": snapshot.fetched_at,
-        "refresh_state": refresh_state,
-    }
+    return {"items": await directory.favorites(token, key, site=site)}
 
 
 # Đọc đủ thành viên của một bộ phận từ cùng nguồn danh bạ đã xác minh quyền.
@@ -1025,91 +1006,171 @@ async def app_department_users(
     )
 
 
-# Đọc mục Yêu thích theo chủ token đã xác thực, dùng token đó khi gọi Wazo Dird.
-@app_directory_router.get("/favorite/user")
-async def app_favorite_users(request: Request, x_auth_token: str = Header("")):
-    directory = request.app.state.directory
-    _, token, key, site = await directory.actor_with_site(x_auth_token)
-    return {"items": await directory.favorites(token, key, site=site)}
+# Hạ tầng FastAPI dùng chung
 
 
-# Trả danh bạ Android theo site của token, dùng cùng bộ lọc và phân trang với Web.
-@app_directory_router.get("/v1/users", name="app_users_v1")
-async def app_users_v1(
-    request: Request,
-    source: UUID | None = None,
-    term: str = Query("", max_length=160),
-    department: str = Query("", max_length=160),
-    presence: str = Query("", pattern="^(online|offline)?$"),
-    field: str = Query("", pattern="^(name|extension|employee_id|email|department)?$"),
-    offset: int = Query(0, ge=0, le=10000),
-    limit: int = Query(30, ge=1, le=50),
-    refresh: bool = False,
-    x_auth_token: str = Header(""),
-):
-    result = await directory_contacts(
-        request, source=source, term=term, department=department, presence=presence, field=field,
-        offset=offset, limit=limit, refresh=refresh, x_auth_token=x_auth_token,
+# Kiểm tra tiến trình, vòng đời kết nối, middleware, ánh xạ lỗi và đăng ký router.
+
+
+# Kiểm tra tiến trình; không tiết lộ cấu hình/credential.
+async def health():
+    return {"status": "ok"}
+
+
+# Dùng chung pool HTTP/Redis và luôn đóng tài nguyên khi tắt backend.
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = app.state.settings
+    verify = ssl.create_default_context(cafile=settings.tls_ca_file or None)
+    avatar_verify = verify if settings.avatar_tls_verify else False
+    async with httpx.AsyncClient(trust_env=False, verify=verify, timeout=15, follow_redirects=False) as client:
+        async with httpx.AsyncClient(trust_env=False, verify=avatar_verify, timeout=8, follow_redirects=False) as avatar_client:
+            app.state.store = Store(settings)
+            app.state.oidc = OidcClient(settings, client)
+            app.state.wazo = WazoClient(settings, client, app.state.store)
+            app.state.directory_db = WazoDirectoryDB(settings)
+            app.state.directory = Directory(app.state.wazo, app.state.directory_db)
+            app.state.avatar_client = avatar_client
+            try:
+                # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
+                await app.state.store.start()
+                # Chỉ mở pool PostgreSQL khi có ít nhất một site dùng nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
+                if settings.has_postgres_directory_site():
+                    await app.state.directory_db.start()
+                elif settings.directory_source == "postgres":
+                    logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
+                yield
+            finally:
+                try:
+                    await app.state.directory_db.close()
+                finally:
+                    await app.state.store.close()
+
+
+# Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.
+async def protect_response(request: Request, call_next):
+    settings = request.app.state.settings
+    origin = request.headers.get("origin")
+    # Client native (Android/Postman) xác thực bằng payload hoặc X-Auth-Token nên không gửi Origin;
+    # trình duyệt gửi Origin khác public_origin vẫn phải bị từ chối để ngăn CSRF.
+    native_client_route = (
+        (
+            request.method == "POST"
+            and request.url.path in (
+                "/api/v1/auth",
+                "/api/call-groups",
+            )
+        )
+        or (
+            request.method in ("PUT", "DELETE")
+            and request.url.path.startswith("/api/call-groups/")
+        )
     )
-    data = result.pop("items")
-    return {"status": "ok", "count": len(data), "data": data, **result}
-
-
-# Xác minh quyền đọc nguồn nội bộ trước khi tìm trên PostgreSQL theo tenant của site token.
-@app_directory_router.get("/v1/search", name="app_search")
-async def app_search(
-    request: Request,
-    keyword: str = Query(..., min_length=1, max_length=100),
-    x_auth_token: str = Header(""),
-):
-    directory = request.app.state.directory
-    _, token, key, site = await directory.actor_with_site(x_auth_token)
-    # UUID nguồn nội bộ của site là điều kiện để dùng SQL toàn tenant trong phạm vi được phép.
-    if not site.directory_source_uuid:
-        raise DirectoryDatabaseUnavailable("Chưa cấu hình nguồn danh bạ nội bộ cho tìm kiếm.")
-    _, source_name, is_internal, _ = await directory.authorize_source(None, token, key, site=site)
-    if not is_internal:
-        fail("DIRECTORY_SOURCE_FORBIDDEN", "Không có quyền đọc nguồn danh bạ nội bộ.", 403)
-    results = await request.app.state.directory_db.search_users(
-        site.tenant_uuid, keyword, source_name=source_name,
+    allow_native_without_origin = native_client_route and origin is None
+    # Mọi phương thức ghi có Origin không khớp public_origin (hoặc thiếu Origin ngoài danh sách native) đều bị chặn.
+    if (
+        request.method not in ("GET", "HEAD", "OPTIONS")
+        and origin != settings.public_origin
+        and not allow_native_without_origin
+    ):
+        return JSONResponse({"detail": {"code": "ORIGIN_INVALID", "message": "Origin không hợp lệ."}}, status_code=403)
+    response = await call_next(request)
+    is_cached_avatar = (
+        request.method == "GET"
+        and request.url.path in ("/api/avatar", "/api/v1/avatar")
+        and response.status_code in (200, 404)
+        and "cache-control" in response.headers
     )
-    return {"status": "ok", "count": len(results), "query": keyword, "data": results}
+    if is_cached_avatar:
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+    else:
+        response.headers.update({"Cache-Control": "no-store", "Pragma": "no-cache", "Referrer-Policy": "no-referrer"})
+    request_id = getattr(request.state, "oidc_request_id", None)
+    if request_id:
+        response.headers["X-Request-ID"] = request_id
+    return response
 
 
-# Đọc mục yêu thích của chủ phiên từ site đã xác minh theo token Android.
-@app_directory_router.get("/v1/favorite/user")
-async def app_favorite_users_v1(request: Request, x_auth_token: str = Header("")):
-    result = await app_favorite_users(request, x_auth_token)
-    favorites = result["items"]
-    return {"status": "ok", "count": len(favorites), "data": favorites}
+# Giữ hợp đồng HTTP của API và đưa lỗi điều hướng HTML về màn đăng nhập.
+async def handle_http_failure(request: Request, error: StarletteHTTPException):
+    detail = error.detail
+    code = detail.get("code") if isinstance(detail, dict) else None
+    return redirect_browser_sign_in_error(request, code or "SIGN_IN_FAILED") or await http_exception_handler(
+        request, error,
+    )
 
 
-# Đọc nhóm gọi của tài khoản đã xác thực theo tenant của site.
-@call_groups_router.get("")
-async def list_call_groups(request: Request, x_auth_token: str = Header("")):
-    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
-    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "list")
+# Chuyển lỗi bắt đầu hoặc hoàn tất Single ID sang màn Vue để dịch theo ngôn ngữ đã chọn.
+def redirect_browser_sign_in_error(request: Request, code: str):
+    accept = request.headers.get("accept", "")
+    # Client API vẫn cần mã HTTP và JSON hiện tại. Chỉ đổi cách hiển thị khi trình duyệt yêu cầu HTML.
+    if request.url.path not in ("/api/auth/login", "/api/auth/callback") or "text/html" not in accept.lower():
+        return None
+    settings = request.app.state.settings
+    query = urlencode({
+        "error": code,
+        "request_id": getattr(request.state, "oidc_request_id", ""),
+    })
+    response = RedirectResponse(settings.public_origin + "/callback?" + query, status_code=303)
+    # Chỉ dọn cookie khi xử lý callback lỗi để giữ giao dịch trước nếu bước khởi tạo mới thất bại.
+    if request.url.path == "/api/auth/callback":
+        response.delete_cookie("smartcall_oidc_state", path="/api/auth")
+    return response
 
 
-# Tạo nhóm mới và trả snapshot sau commit.
-@call_groups_router.post("")
-async def create_call_group(body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
-    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
-    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "save", value=body)
+# Không phản chiếu URL/token upstream trong lỗi gửi về trình duyệt.
+async def upstream_failure(request: Request, error: httpx.HTTPError):
+    return redirect_browser_sign_in_error(request, "UPSTREAM_UNAVAILABLE") or JSONResponse(
+        {
+            "detail": {
+                "code": "UPSTREAM_UNAVAILABLE",
+                "message": "Không kết nối được IdP/Wazo. Kiểm tra mạng, CA và cấu hình backend.",
+            }
+        },
+        status_code=502,
+    )
 
 
-# Chỉ chỉnh sửa nhóm thuộc chủ và tenant hiện tại.
-@call_groups_router.put("/{group}")
-async def update_call_group(group: UUID, body: CallGroupInput, request: Request, x_auth_token: str = Header("")):
-    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
-    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "save", str(group), body)
+# Mất Redis thì từ chối phiên, không dùng dữ liệu phiên cũ hoặc bỏ qua xác thực.
+async def redis_failure(request: Request, error: RedisError):
+    return redirect_browser_sign_in_error(request, "SESSION_STORE_UNAVAILABLE") or JSONResponse(
+        {
+            "detail": {
+                "code": "SESSION_STORE_UNAVAILABLE",
+                "message": "Không truy cập được Redis quản lý phiên.",
+            }
+        },
+        status_code=503,
+    )
 
 
-# Xóa cấu hình nhóm lưu của chủ, không gửi lệnh kết thúc cuộc gọi.
-@call_groups_router.delete("/{group}")
-async def delete_call_group(group: UUID, request: Request, x_auth_token: str = Header("")):
-    owner, _, _, site = await request.app.state.directory.actor_with_site(x_auth_token)
-    return await call_groups(request.app.state.store, owner, site.tenant_uuid, "delete", str(group))
+# Không để hai danh tính chiếm cùng một tài khoản Wazo.
+async def identity_conflict(request: Request, error: StorageConflictError):
+    return JSONResponse(
+        {
+            "detail": {
+                "code": "IDENTITY_CONFLICT",
+                "message": "Tài khoản Wazo đã được liên kết với danh tính khác.",
+            }
+        },
+        status_code=409,
+    )
+
+
+# Mất kết nối hoặc lỗi PostgreSQL nghiệp vụ SmartCall thì trả 503, không nuốt lỗi.
+async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable):
+    return JSONResponse(
+        {"detail": str(error) or "Không kết nối được cơ sở dữ liệu SmartCall PostgreSQL."},
+        status_code=503,
+    )
+
+
+# Mất kết nối hoặc timeout PostgreSQL danh bạ thì trả 503, không nuốt lỗi hoặc dùng dữ liệu cũ.
+async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavailable):
+    return JSONResponse(
+        {"detail": str(error) or "Không kết nối được cơ sở dữ liệu danh bạ Wazo."},
+        status_code=503,
+    )
 
 
 # Lắp ghép cấu hình/adapter; cho phép test thay HTTP/Redis mà không gọi hạ tầng thật.

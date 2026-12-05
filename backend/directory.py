@@ -186,14 +186,18 @@ def search_page(rows, term, department, presence, states, offset, limit, owner):
     selected.sort(key=directory_order)
     total = len(selected)
     limit = max(1, int(limit))
-    offset = max(0, int(offset))
-    offset = min(offset, max(0, (total - 1) // limit) * limit)
+    offset = directory_page_offset(total, offset, limit)
     return {"items": [public_contact(item[3]) for item in selected[offset:offset + limit]],
             "total": total, "offset": offset}
 
 # Chỉ dùng kiểu so sánh được và không phụ thuộc nội dung từ điển.
 def directory_order(item):
     return item[:3]
+
+
+# Khi số kết quả giảm, dịch offset về đầu trang cuối giống truy vấn SQL dành cho Web.
+def directory_page_offset(total, offset, limit):
+    return min(max(0, int(offset)), max(0, (total - 1) // limit) * limit)
 
 
 # Chuẩn hóa danh sách hậu tố @domain hợp lệ từ chuỗi cấu hình allowed_email_domains.
@@ -601,6 +605,16 @@ class Directory:
             raise
         return resolved_uuid, resolved_name, is_internal, path
 
+    # Xác minh đúng nguồn nội bộ trước khi API Android đọc dữ liệu của cả tenant bằng SQL.
+    async def authorize_postgres_source(self, source, token, key, *, site):
+        # Không suy ra quyền SQL từ nguồn Dird bất kỳ khi site thiếu UUID cấu hình.
+        if not site.directory_source_uuid:
+            raise DirectoryDatabaseUnavailable("Chưa cấu hình nguồn danh bạ nội bộ cho site.")
+        resolved_uuid, resolved_name, is_internal, _ = await self.authorize_source(source, token, key, site=site)
+        if not is_internal:
+            raise HTTPException(403, "Không có quyền đọc nguồn danh bạ nội bộ.")
+        return resolved_uuid, resolved_name
+
     # Ghép mã nhân viên từ chỉ mục SmartCall theo UUID trước khi lọc/tìm kiếm, giữ nguyên các số 0 ở đầu.
     async def _attach_employee_ids(self, rows, tenant_uuid=None):
         if not rows:
@@ -611,6 +625,54 @@ class Directory:
             if row["uuid"] in labels:
                 row["employee_id"] = labels[row["uuid"]]
         return rows
+
+    # Đọc danh bạ trực tiếp từ PostgreSQL và gắn mã nhân viên theo tenant trước khi lọc.
+    async def _read_postgres_snapshot(self, tenant_uuid, resolved_uuid, resolved_name):
+        if self.db is None:
+            raise DirectoryDatabaseUnavailable("Chưa cấu hình kết nối cơ sở dữ liệu danh bạ Wazo.")
+        rows = await self.db.fetch_tenant_directory(tenant_uuid, source_name=resolved_name)
+        # Trả UUID nguồn gốc để client đối chiếu liên hệ với mục Yêu thích.
+        for row in rows:
+            row["directory_source_uuid"] = resolved_uuid
+        await self._attach_employee_ids(rows, tenant_uuid)
+        return DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", resolved_uuid)
+
+    # Mỗi lượt lấy danh bạ Android kiểm tra quyền và đọc lại PostgreSQL, không dùng snapshot cache của Web.
+    async def app_contacts(self, source, token, key, *, site):
+        resolved_uuid, resolved_name = await self.authorize_postgres_source(source, token, key, site=site)
+        return await self._read_postgres_snapshot(site.tenant_uuid, resolved_uuid, resolved_name)
+
+    # Đọc mới kết quả tìm kiếm Web từ nguồn SQL nội bộ, giữ cách đọc nguồn Dird cho cấu hình cũ.
+    async def web_contacts(
+        self, source, token, key, *, site, owner, term, department, field, offset, limit, refresh,
+    ):
+        resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(source, token, key, site=site)
+        # Nguồn ngoài danh bạ nội bộ chỉ được đọc qua chính nguồn Dird đã xác minh quyền.
+        if not self._is_postgres_source(is_internal):
+            snapshot, state = await self._load_dird_snapshot(
+                resolved_uuid, resolved_name, path, token, key, refresh=refresh, site=site,
+            )
+            return snapshot, state, None
+        if self.db is None:
+            raise DirectoryDatabaseUnavailable("Chưa cấu hình kết nối cơ sở dữ liệu danh bạ Wazo.")
+        term_key = normalize(term)
+        email_local_part = ""
+        if field == "email":
+            for suffix in _allowed_email_suffixes(self.wazo.settings.allowed_email_domains):
+                if term_key.endswith(suffix):
+                    email_local_part = term_key[:-len(suffix)]
+                    break
+        unassigned = field in ("", "department") and department == "__unassigned__"
+        department_key = "" if unassigned else normalize(department)
+        page_limit = {"": limit, "department": None}.get(field, DIRECTORY_SEARCH_LIMIT)
+        rows, total = await self.db.fetch_web_contacts(
+            site.tenant_uuid, owner, term_key, department_key, field, page_limit, offset if not field else 0,
+            email_local_part, unassigned, source_name=resolved_name,
+        )
+        for row in rows:
+            row["directory_source_uuid"] = resolved_uuid
+        snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", resolved_uuid)
+        return snapshot, "updated", total
 
     # Nạp hoặc tái sử dụng snapshot PostgreSQL theo tenant; không dùng cache cũ làm fallback khi DB lỗi.
     async def _load_postgres_snapshot(self, tenant_uuid, resolved_uuid, resolved_name, refresh=False):
@@ -625,14 +687,7 @@ class Directory:
             if refresh and valid and now < self.refresh_after.get(scope, 0):
                 self.tenant_samples.move_to_end(scope)
                 return cached, "cooldown"
-            if self.db is None:
-                raise DirectoryDatabaseUnavailable("Chưa cấu hình kết nối cơ sở dữ liệu danh bạ Wazo.")
-            rows = await self.db.fetch_tenant_directory(tenant_uuid, source_name=resolved_name)
-            # Web cần UUID nguồn gốc để phân giải ID Dird trước khi thêm hoặc bỏ Yêu thích.
-            for row in rows:
-                row["directory_source_uuid"] = resolved_uuid
-            await self._attach_employee_ids(rows, tenant_uuid)
-            snapshot = DirectorySnapshot(rows, datetime.now(timezone.utc).isoformat(), monotonic(), "", resolved_uuid)
+            snapshot = await self._read_postgres_snapshot(tenant_uuid, resolved_uuid, resolved_name)
             self.remember(self.tenant_samples, scope, snapshot)
             if refresh:
                 self.remember(self.refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)

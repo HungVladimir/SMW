@@ -93,6 +93,10 @@ X-Auth-Token: <token nhận từ auth>
 
 `limit` mặc định 30, tối đa 50. Bắt đầu `offset=0`, tải trang tiếp khi `offset + count < total`. Có thể truyền `term`, `department`, `presence`, `source`, `refresh` hoặc `field`. Tra cứu bằng `field` trả `limited` thay cho tổng và offset.
 
+Backend lấy site từ token và xác minh quyền đọc nguồn nội bộ của site. Mỗi lần tải danh bạ, backend truy vấn PostgreSQL mới. `refresh` vẫn được chấp nhận để tương thích và không cần gửi. Nếu truyền `source`, dùng UUID nguồn nội bộ của site hiện tại. Thiếu cấu hình nguồn nội bộ hoặc mất kết nối DB thì API trả `503`.
+
+API lọc UUID của chủ token trước khi tính `total` và phân trang. Ví dụ site V3 chỉ có người đang đăng nhập thì `count` và `total` đều bằng `0`, `data` là `[]`. Khi thêm một người có máy lẻ hoạt động vào V3, lần gọi tiếp theo trả người đó. Kết quả trang danh bạ thông thường có `fetched_at` và `refresh_state: "updated"` sau khi đọc thành công. Tùy chọn `presence` kiểm tra thêm trạng thái qua tổng đài.
+
 ```json
 {
   "status": "ok",
@@ -113,6 +117,9 @@ X-Auth-Token: <token nhận từ auth>
 ```
 
 `keyword` dài 1–100 ký tự, lấy từ ô tìm kiếm và encode khi ghép URL. Backend xác minh token và quyền đọc nguồn nội bộ, rồi tìm trong PostgreSQL theo tenant của phiên.
+
+- Tìm qua email cần khớp toàn bộ phần trước `@` hoặc toàn bộ địa chỉ, bỏ khoảng trắng đầu/cuối và không phân biệt hoa thường. Ví dụ `abc` và `abc@samsung.com` khớp `abc@samsung.com`. `ab` và `@samsung.com` không khớp qua email.
+- Tên, bộ phận và máy lẻ vẫn tìm theo một phần. Nếu từ khóa trùng với một trong các trường đó thì liên hệ vẫn có thể xuất hiện. UUID của chủ token luôn bị loại khỏi kết quả.
 
 ```json
 {
@@ -159,6 +166,22 @@ Import [collection SmartCall](postman/SmartCall_Open_Endpoints.postman_collectio
 3. Gọi users, search và favorite với header `X-Auth-Token: {{wazo_user_token}}`. Kiểm tra cả ba đều có `data` và thuộc site vừa đăng nhập.
 4. Gửi lại cùng payload để kiểm tra `409 APP_PAYLOAD_REPLAYED`. Thử bỏ token khỏi API danh bạ để kiểm tra `401`.
 5. Để nghiệm thu chuyển site, dùng một tài khoản **test** đang ở V1 và payload mới được cấp cho V3. Kiểm tra login trả token V3, UUID mới, dấu sao theo tài khoản mới và token V1 cũ hết hiệu lực. Luồng này xóa tài khoản và dữ liệu SmartCall của site nguồn.
+6. Để kiểm tra danh bạ mới, dùng token của người gọi V3 và gửi `GET /api/v1/users` trước và sau khi xóa một liên hệ test V3. Sau khi thay đổi đã được ghi vào PostgreSQL, liên hệ biến mất ở lần gọi kế tiếp dù bỏ `refresh`.
+7. Để kiểm tra tìm email, dùng một liên hệ test có email khác với tên hiển thị. Ví dụ gọi `/api/v1/search?keyword=abc`, `/api/v1/search?keyword=ab` và `/api/v1/search?keyword=abc%40samsung.com` với liên hệ `abc@samsung.com`. Lượt đầu và lượt cuối tìm được liên hệ qua email. Lượt giữa chỉ có thể trả kết quả khớp tên, bộ phận hoặc máy lẻ.
+
+### 3.1. Xử lý `502 Bad Gateway` hoặc `http proxy error: /api/v1/auth`
+
+Trên **máy chạy Web/FastAPI**, thử gọi thẳng backend trước khi kiểm tra payload. Trong repo, Vite mặc định phục vụ Web ở cổng `8800` và chuyển `/api` đến `http://127.0.0.1:8801`. Nếu máy công ty dùng HTTPS ở cổng `6688`, đó là URL phía trước proxy. Vị trí FastAPI phải khớp với đích proxy trên máy đó.
+
+1. Gửi `GET http://127.0.0.1:8801/api/health`. Nếu không kết nối được, kiểm tra terminal backend hoặc chạy từ thư mục gốc repo:
+
+   ```powershell
+   .\backend\.venv\Scripts\python.exe -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8801
+   ```
+
+2. Gửi `POST http://127.0.0.1:8801/api/v1/auth`, header `Content-Type: application/json` và body `{}`. Bản hiện tại trả `422 APP_PAYLOAD_INVALID`. Đây là cách xác nhận đã đến đúng route mà không gọi tổng đài hoặc dùng payload thật. Nếu trả `404`, kiểm tra phiên bản backend đang chạy và có khởi động lại sau khi pull hay chưa.
+3. Lặp lại hai request qua URL HTTPS đã triển khai. Nếu gọi thẳng thành công mà URL HTTPS báo `502`, xem log proxy và đối chiếu host, port và giao thức của đích FastAPI. Nếu log ghi `ECONNREFUSED ::1:8801` trong khi FastAPI lắng nghe IPv4, dùng đích `http://127.0.0.1:8801` thay cho `localhost` và khởi động lại Vite.
+4. Khi cả hai đường đều đã đến đúng route, thử lại bằng payload mới. `401 APP_PAYLOAD_EXPIRED` là lỗi thời hạn. `503 APP_AUTH_UNAVAILABLE` là thiếu hoặc sai khóa AES, hoặc chưa cấu hình site Android. Nếu FastAPI ghi nhận `POST /api/v1/auth` và trả JSON `502` có `detail.code` như `UPSTREAM_UNAVAILABLE` hoặc `WAZO_REQUEST_FAILED`, dùng dòng log FastAPI tương ứng để xác định lỗi kết nối, TLS hoặc bước tổng đài bị từ chối.
 
 <a id="android-java"></a>
 
