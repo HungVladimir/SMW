@@ -268,6 +268,9 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         super().__init__(settings, pool_factory=pool_factory or asyncpg.create_pool)
         self.schema = validate_pg_schema(getattr(settings, "pg_schema", "smartcall"))
         self._schema_statements = _build_schema_statements(self.schema)
+        self._bootstrap_admins = []
+        if getattr(settings, "admin_sso_enabled", False) and getattr(settings, "super_admin_emails", ""):
+            self._bootstrap_admins = [(email, settings.idp_issuer) for email in settings.super_admin_emails.split(",")]
         self._schema_lock = asyncio.Lock()
         self._schema_ready = False
 
@@ -297,13 +300,21 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
             **{key: value for key, value in base.items() if key not in ("configured", "connected")},
         }
 
-    # Thực thi danh sách DDL tạo bảng và chỉ mục qua executor thống nhất.
-    async def _execute_schema_ddl(self, target, timeout: float) -> None:
+    # Tạo bảng, chỉ mục và cấp danh sách quản trị ban đầu trong cùng bước khởi tạo pool.
+    async def _initialize_schema(self, target, timeout: float) -> None:
         executor = _QueryExecutor(target, timeout)
         for statement in self._schema_statements:
             await executor.execute(statement)
+        # Chỉ thêm email mới. Khởi động lại không được mở khóa hoặc nâng quyền tài khoản đã tồn tại.
+        if self._bootstrap_admins:
+            await executor.executemany(
+                f"""INSERT INTO {self.schema}.admin_users (email, issuer, role, created_by)
+                    VALUES ($1, $2, 'super_admin', 'env')
+                    ON CONFLICT (email) DO NOTHING""",
+                self._bootstrap_admins,
+            )
 
-    # Đảm bảo 6 bảng và chỉ mục trong schema tồn tại một lần cho vòng đời pool hiện tại.
+    # Đảm bảo schema và quyền khởi tạo sẵn sàng một lần cho vòng đời pool hiện tại.
     async def ensure_schema(self) -> None:
         if self._schema_ready and self._pool is not None:
             return
@@ -318,11 +329,11 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
                     async with pool.acquire(**acquire_kwargs) as conn:
                         if callable(getattr(conn, "transaction", None)):
                             async with conn.transaction():
-                                await self._execute_schema_ddl(conn, timeout)
+                                await self._initialize_schema(conn, timeout)
                         else:
-                            await self._execute_schema_ddl(conn, timeout)
+                            await self._initialize_schema(conn, timeout)
                 else:
-                    await self._execute_schema_ddl(pool, timeout)
+                    await self._initialize_schema(pool, timeout)
             except _DB_ERRORS as error:
                 self._last_error = type(error).__name__
                 logger.warning("Khởi tạo schema PostgreSQL SmartCall thất bại (%s).", self._last_error)

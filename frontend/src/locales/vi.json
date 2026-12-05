@@ -1,5 +1,27 @@
 {
   "admin": {
+    "accounts": {
+      "title": "Quản lý Admin",
+      "description": "Cấp hoặc thu hồi quyền truy cập trang quản trị SmartCall.",
+      "role": "Vai trò",
+      "adminRole": "Admin",
+      "superRole": "Super Admin",
+      "add": "Thêm Admin",
+      "refresh": "Làm mới danh sách Admin",
+      "loading": "Đang tải danh sách Admin…",
+      "empty": "Danh sách chưa có tài khoản Admin.",
+      "active": "Đang hoạt động",
+      "awaitingLink": "Chờ liên kết Single ID",
+      "disabled": "Đã thu hồi quyền",
+      "current": "Tài khoản của bạn",
+      "revoke": "Thu hồi quyền",
+      "restore": "Cấp lại quyền",
+      "confirmRevoke": "Thu hồi quyền quản trị của {email}?",
+      "created": "Đã thêm quyền quản trị cho {email}.",
+      "revoked": "Đã thu hồi quyền quản trị của {email}.",
+      "restored": "Đã cấp lại quyền quản trị cho {email}.",
+      "requestFailed": "Không thể hoàn tất yêu cầu quản lý Admin."
+    },
     "singleIdTitle": "Quản trị SmartCall",
     "singleIdSubmit": "Đăng nhập bằng Single ID",
     "allSites": "Tất cả",
@@ -261,6 +283,11 @@
   "errors": {
     "backend": {
       "ADMIN_ACCESS_DENIED": "Bạn không có quyền truy cập trang quản trị SmartCall.",
+      "SUPER_ADMIN_REQUIRED": "Chỉ Super Admin được quản lý quyền của các tài khoản Admin.",
+      "ADMIN_ACCOUNT_EMAIL_INVALID": "Nhập email đầy đủ thuộc miền Single ID được phép.",
+      "ADMIN_ACCOUNT_EXISTS": "Email này đã có trong danh sách Admin.",
+      "ADMIN_ACCOUNT_SELF_REVOKE": "Bạn không thể thu hồi quyền của chính mình.",
+      "ADMIN_ACCOUNT_NOT_FOUND": "Không tìm thấy tài khoản Admin này.",
       "ADMIN_ACCESS_UNAVAILABLE": "Chưa kiểm tra được quyền quản trị. Vui lòng thử lại.",
       "ADMIN_SINGLE_ID_REQUIRED": "Cần đăng nhập Single ID để vào trang quản trị.",
       "ADMIN_SSO_DISABLED": "Single ID cho trang quản trị chưa được bật.",

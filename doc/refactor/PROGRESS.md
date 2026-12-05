@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Quản lý quyền Admin từ giao diện
+
+`SMARTCALL_SUPER_ADMIN_EMAILS` cấp ban đầu cho email mới khi schema PostgreSQL sẵn sàng. Cổng Admin hiển thị tab quản lý khi phiên Single ID có vai trò `super_admin`. Các thao tác ghi kiểm tra CSRF và đọc lại quyền trong giao dịch khóa bảng để giữ người quản lý khi có thao tác đồng thời. Thu hồi giữ dòng và liên kết Single ID, đồng thời chặn phiên bị thu hồi ở lần gọi tiếp theo. [Hướng dẫn cấu hình](../../README.md#bật-single-id-cho-trang-admin)
+
 ## Single ID cho Admin và bộ chọn ngôn ngữ
 
 Admin có chế độ Single ID sau khi bật `SMARTCALL_ADMIN_SSO_ENABLED`. Callback dùng chung với luồng Web và tách giao dịch, cookie, bảng quyền với người dùng gọi. Hai chỉnh sửa giao diện Admin được chốt riêng. Bộ chọn ngôn ngữ dùng menu chung trên các màn Web, Admin và các bước xác thực. [Cách cấp quyền quản trị đầu tiên](../../README.md#bật-single-id-cho-trang-admin)

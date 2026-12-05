@@ -230,6 +230,8 @@ SmartCall dùng Vue I18n với [tiếng Việt](../frontend/src/locales/vi.json)
 
 `LanguageSelector.vue` là bộ chọn dùng chung. Màn chọn site, màn xử lý Single ID, hộp thoại phiên bị thay thế và hai trạng thái của trang Admin đặt nút ở bên phải. Trong các màn sau đăng nhập, `AppHeader.vue` đặt nút giữa thông tin tài khoản và Cài đặt. Menu mở xuống dưới, căn phải theo nút và đóng khi chọn xong, bấm Escape hoặc chuyển ra ngoài.
 
+Trong `/admin`, `AdminAccountsPanel.vue` hiển thị form và danh sách quyền. Component phát sự kiện cấp, thu hồi hoặc cấp lại. `AdminView.vue` giữ dữ liệu theo phiên và gọi `adminApi.js`. Backend kiểm tra lại vai trò Super Admin rồi mới thực hiện thao tác trong PostgreSQL.
+
 1. Đặt key theo chức năng đang có, chẳng hạn `admin.*`, `site.*` hoặc `app.*`. Thêm cùng key vào cả ba file. Dùng tên thể hiện ý nghĩa để tìm được chỗ sửa ngay cả khi câu dịch đổi.
 2. Trong Vue, gọi `t(key)` ở template hoặc computed, kể cả với `placeholder`, `title` và `aria-label`. Câu có dữ liệu động dùng `t(key, { site: siteLabel })` và giữ cùng tham số `{site}` ở ba bản. Tên nhân viên, email và tên bộ phận lấy từ nguồn dữ liệu giữ nguyên giá trị.
 3. Khi service cần đưa lỗi lên giao diện, trả lỗi có key và tham số bằng `localizedError()`. Với lỗi phía FastAPI, dùng `translateError()` để dịch theo `detail.code`. Log kỹ thuật có thể giữ nội dung để chẩn đoán. Dùng `languageTag.value` cho phần định dạng ngày giờ theo lựa chọn hiện tại.

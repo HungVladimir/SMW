@@ -134,7 +134,7 @@
           <span>{{ renderAdminMessage(consoleError) }}</span>
         </div>
 
-        <!-- 3 tab chính của cổng Quản trị -->
+        <!-- Chức năng quản trị và tab quản lý quyền dành cho super admin. -->
         <div class="admin-main-tabs" role="tablist" :aria-label="t('admin.functions')">
           <button
             id="admin-tab-search"
@@ -177,6 +177,20 @@
             <span class="admin-tab-count" :class="{ 'has-pending': pendingSiteChanges.length > 0 }">
               {{ pendingSiteChanges.length }}
             </span>
+          </button>
+          <button
+            v-if="adminUser.role === 'super_admin'"
+            id="admin-tab-accounts"
+            type="button"
+            role="tab"
+            class="admin-main-tab"
+            :class="{ active: activeMainTab === 'accounts' }"
+            :aria-selected="activeMainTab === 'accounts'"
+            aria-controls="admin-accounts-panel"
+            @click="selectMainTab('accounts')"
+          >
+            <UiIcon name="lock" class="admin-tab-icon" />
+            <span>{{ t('admin.accounts.title') }}</span>
           </button>
         </div>
 
@@ -862,6 +876,45 @@
             </article>
           </div>
         </section>
+        <section
+          v-if="activeMainTab === 'accounts' && adminUser.role === 'super_admin'"
+          id="admin-accounts-panel"
+          class="admin-section"
+          role="tabpanel"
+          aria-labelledby="admin-tab-accounts"
+        >
+          <div class="admin-section-header admin-section-header-row">
+            <div>
+              <h2>{{ t('admin.accounts.title') }}</h2>
+              <p>{{ t('admin.accounts.description') }}</p>
+            </div>
+            <button
+              type="button"
+              class="admin-approval-refresh"
+              :title="t('admin.accounts.refresh')"
+              :aria-label="t('admin.accounts.refresh')"
+              :disabled="adminAccountsBusy"
+              @click="loadAdminAccounts"
+            >
+              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+            </button>
+          </div>
+          <div v-if="adminAccountsError" class="admin-alert is-error" role="alert">
+            {{ renderAdminMessage(adminAccountsError) }}
+          </div>
+          <div v-if="adminAccountsNotice" class="admin-alert is-success" role="status">
+            {{ renderAdminMessage(adminAccountsNotice) }}
+          </div>
+          <AdminAccountsPanel
+            v-model:email="adminAccountEmail"
+            v-model:role="adminAccountRole"
+            :items="adminAccounts"
+            :busy="adminAccountsBusy"
+            :current-email="adminUser.username"
+            @add="handleCreateAdminAccount"
+            @status-change="handleAdminAccountStatus"
+          />
+        </section>
       </main>
     </div>
   </div>
@@ -869,6 +922,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
@@ -876,8 +930,10 @@ import { languageTag, t, translateError } from '@/i18n/index.js'
 import {
   approveAdminRegistration,
   approveAdminSiteChange,
+  createAdminAccount,
   createAdminUser,
   deleteAdminUser,
+  fetchAdminAccounts,
   fetchAdminApprovals,
   fetchAdminDirectoryContacts,
   fetchAdminDirectoryDepartments,
@@ -888,6 +944,7 @@ import {
   logoutAdmin,
   rejectAdminRegistration,
   rejectAdminSiteChange,
+  setAdminAccountStatus,
   startAdminSingleId,
 } from '@/services/auth/adminApi.js'
 
@@ -917,6 +974,12 @@ const loginError = ref(null)
 const consoleError = ref(null)
 
 const activeMainTab = ref('search')
+const adminAccounts = ref([])
+const adminAccountsBusy = ref(false)
+const adminAccountsError = ref(null)
+const adminAccountsNotice = ref(null)
+const adminAccountEmail = ref('')
+const adminAccountRole = ref('admin')
 const adminSites = ref([])
 const selectedDirectorySite = ref('')
 const directorySiteRefreshing = ref(false)
@@ -1229,6 +1292,13 @@ function formatSiteChangeFailure(detail) {
 /** Xóa toàn bộ dữ liệu nhạy cảm và trạng thái tạm thời của bảng điều khiển quản trị. */
 function resetAdminConsoleState() {
   adminSessionEpoch += 1
+  activeMainTab.value = 'search'
+  adminAccounts.value = []
+  adminAccountsBusy.value = false
+  adminAccountsError.value = null
+  adminAccountsNotice.value = null
+  adminAccountEmail.value = ''
+  adminAccountRole.value = 'admin'
   cancelUserAction()
   userSaving.value = false
   approvalRequestToken += 1
@@ -1512,7 +1582,7 @@ async function handleLogout() {
   }
 }
 
-/** Chuyển tab chính giữa Tìm kiếm, Phê duyệt và Chuyển site; đồng bộ dữ liệu tương ứng. */
+/** Chuyển tab chính và tải đúng dữ liệu của chức năng vừa được mở. */
 function selectMainTab(tab) {
   activeMainTab.value = tab
   consoleError.value = null
@@ -1527,7 +1597,91 @@ function selectMainTab(tab) {
   }
   if (tab === 'site-changes') {
     void refreshSiteChanges()
+  } else if (tab === 'accounts') {
+    void loadAdminAccounts()
   }
+}
+
+/** Chỉ nhận phản hồi từ yêu cầu được tạo trong đúng phiên super admin đang mở. */
+function isCurrentAdminAccountsSession(sessionEpoch) {
+  return active && sessionEpoch === adminSessionEpoch && adminUser.value?.role === 'super_admin'
+}
+
+/** Tải danh sách quyền khi mở tab hoặc bấm làm mới, mỗi lần chỉ gửi một yêu cầu. */
+async function loadAdminAccounts() {
+  const sessionEpoch = adminSessionEpoch
+  if (adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return
+  adminAccountsBusy.value = true
+  adminAccountsError.value = null
+  adminAccountsNotice.value = null
+  try {
+    const data = await fetchAdminAccounts()
+    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccounts.value = data.items
+  } catch (error) {
+    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
+  } finally {
+    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
+  }
+}
+
+/** Hiển thị lỗi trong tab hoặc kết thúc phiên nếu backend báo quyền quản trị đã hết hiệu lực. */
+function showAdminAccountsError(error) {
+  if (!handleAdminUnauthorized(error)) {
+    adminAccountsError.value = { error, key: 'admin.accounts.requestFailed' }
+  }
+}
+
+/** So sánh email để danh sách giữ thứ tự dễ tìm sau khi tạo hoặc thay đổi quyền. */
+function compareAdminAccounts(first, second) {
+  return first.email.localeCompare(second.email)
+}
+
+/** Gửi thao tác quản lý quyền rồi cập nhật đúng tài khoản mà backend đã xác nhận ghi thành công. */
+async function changeAdminAccount(command, payload, successKey) {
+  const sessionEpoch = adminSessionEpoch
+  if (adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return false
+  adminAccountsBusy.value = true
+  adminAccountsError.value = null
+  adminAccountsNotice.value = null
+  try {
+    const saved = await command(payload)
+    // Khi đăng xuất hoặc đổi phiên trong lúc ghi, không áp dụng kết quả lên tài khoản mới.
+    if (!isCurrentAdminAccountsSession(sessionEpoch)) return false
+    const otherAccounts = adminAccounts.value.filter((account) => account.email !== saved.email)
+    adminAccounts.value = [...otherAccounts, saved].sort(compareAdminAccounts)
+    adminAccountsNotice.value = { key: successKey, params: { email: saved.email } }
+    return true
+  } catch (error) {
+    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
+    return false
+  } finally {
+    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
+  }
+}
+
+/** Thêm quản trị viên và xóa form sau khi backend xác nhận quyền mới. */
+async function handleCreateAdminAccount() {
+  const sessionEpoch = adminSessionEpoch
+  const email = adminAccountEmail.value.trim()
+  if (!email) return
+  const created = await changeAdminAccount(
+    createAdminAccount,
+    { email, role: adminAccountRole.value },
+    'admin.accounts.created',
+  )
+  if (created && isCurrentAdminAccountsSession(sessionEpoch)) {
+    adminAccountEmail.value = ''
+    adminAccountRole.value = 'admin'
+  }
+}
+
+/** Gửi yêu cầu thu hồi hoặc cấp lại quyền của tài khoản được chọn trong danh sách. */
+function handleAdminAccountStatus(account) {
+  return changeAdminAccount(
+    setAdminAccountStatus,
+    account,
+    account.enabled ? 'admin.accounts.restored' : 'admin.accounts.revoked',
+  )
 }
 
 /** Đổi site tra cứu ở tab Tìm kiếm và nạp lại bộ phận/liên hệ của site mới chọn. */

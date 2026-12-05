@@ -10,6 +10,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent
 
+
+# Chuẩn hóa email quản trị và chỉ nhận địa chỉ đầy đủ trong domain mà luồng Single ID cho phép.
+def normalize_admin_email(value: str, allowed_domains: str) -> str:
+    email = value.strip().casefold()
+    if len(email) > 254 or not re.fullmatch(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+", email):
+        raise ValueError("Email quản trị phải là địa chỉ email đầy đủ.")
+    domains = {domain.strip().casefold() for domain in allowed_domains.split(",") if domain.strip()}
+    if domains and email.rsplit("@", 1)[1] not in domains:
+        raise ValueError("Email quản trị không thuộc domain Single ID được phép.")
+    return email
+
 _SITE_KEY_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _SINGLE_SITE_KWARGS = frozenset({
     "wazo_url",
@@ -191,6 +202,7 @@ class Settings(BaseSettings):
     sso_approval_required: bool = False
     approval_contact_text: str = "quản trị viên hệ thống"
     admin_sso_enabled: bool = False
+    super_admin_emails: str = ""
     admin_login_username: str = ""
     admin_login_password: str = ""
     avatar_base_url: str = "http://oneai.sdv.com"
@@ -269,6 +281,13 @@ class Settings(BaseSettings):
         self.approval_contact_text = str(self.approval_contact_text or "").strip() or "quản trị viên hệ thống"
         self.admin_login_username = str(self.admin_login_username or "").strip()
         self.admin_login_password = str(self.admin_login_password or "")
+        bootstrap_emails = (part for part in self.super_admin_emails.split(",") if part.strip())
+        self.super_admin_emails = ",".join(dict.fromkeys(
+            normalize_admin_email(email, self.allowed_email_domains) for email in bootstrap_emails
+        ))
+        # Phải lưu đúng issuer đã cấu hình để tài khoản bootstrap không gắn nhầm IdP.
+        if self.admin_sso_enabled and self.super_admin_emails and not self.idp_issuer.strip():
+            raise ValueError("Cần SMARTCALL_IDP_ISSUER khi cấp super_admin từ cấu hình.")
         self.public_origin = self.public_origin.rstrip("/")
         self.wazo_url = self.wazo_url.rstrip("/")
 

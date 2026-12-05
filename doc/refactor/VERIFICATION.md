@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tab Quản lý Admin
+
+- 159 test backend đạt. Ca ASGI xác nhận chỉ Super Admin được đọc và ghi danh sách, kiểm tra CSRF, email đúng miền, email trùng, tự thu hồi, hủy phiên cũ sau khi thu hồi và cấp lại giữ liên kết Single ID. Ca khởi động lại xác nhận `.env` không kích hoạt lại tài khoản. Các câu SQL thêm từ `.env`, khóa bảng, đọc quyền, thêm và thu hồi chạy được trên PostgreSQL WASM cục bộ. Chưa thử với IdP công ty hoặc hai kết nối đồng thời trên PostgreSQL công ty.
+- 258 test frontend đạt. Ca Vue kiểm tra tab ẩn với Admin thường, hiển thị với Super Admin và chỉ cập nhật tài khoản sau khi API xác nhận cấp hoặc thu hồi. ESLint, kiểm tra kiến trúc, 590 key bản dịch, Prettier và build đều đạt.
+
 ## Kiểm chứng Single ID cho Admin và bộ chọn ngôn ngữ
 
 - 157 test backend đạt. Ca ASGI kiểm tra xác thực Single ID cho Admin, từ chối mật khẩu Admin khi bật Single ID, từ chối email chưa xác minh và subject khác, giữ giao dịch Web đang mở, kiểm tra CSRF và thu hồi quyền từ PostgreSQL. Câu SQL tạo bảng, gắn subject một lần, tra và thu hồi quyền chạy đạt trên PostgreSQL WASM cục bộ. Chưa thử với Single ID và cơ sở dữ liệu công ty.

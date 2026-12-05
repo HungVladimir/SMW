@@ -20,6 +20,21 @@ export function deleteAdminUser(site, uuid) {
   })
 }
 
+/** Tải tài khoản và trạng thái quyền của danh sách Admin bằng phiên quản trị hiện tại. */
+export function fetchAdminAccounts() {
+  return requestAdmin('/accounts')
+}
+
+/** Cấp quyền quản trị cho một địa chỉ email. Backend đảm bảo role và danh tính hợp lệ. */
+export function createAdminAccount(account) {
+  return requestAdmin('/accounts', { method: 'POST', csrf: true, body: account })
+}
+
+/** Thu hồi hoặc cấp lại quyền và trả trạng thái đã được backend ghi nhận. */
+export function setAdminAccountStatus(account) {
+  return requestAdmin('/accounts/status', { method: 'PATCH', csrf: true, body: account })
+}
+
 const ADMIN_PRESENCE_STATES = new Set(['online', 'offline', 'unknown'])
 
 /** Đọc JSON an toàn từ response quản trị; giữ nguyên mã HTTP nếu proxy trả body rỗng/HTML. */

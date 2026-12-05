@@ -1,5 +1,27 @@
 {
   "admin": {
+    "accounts": {
+      "title": "Manage admins",
+      "description": "Grant or revoke access to SmartCall administration.",
+      "role": "Role",
+      "adminRole": "Admin",
+      "superRole": "Super Admin",
+      "add": "Add admin",
+      "refresh": "Refresh admins",
+      "loading": "Loading admins…",
+      "empty": "There are no admin accounts in the list.",
+      "active": "Active",
+      "awaitingLink": "Waiting for Single ID",
+      "disabled": "Access revoked",
+      "current": "Your account",
+      "revoke": "Revoke access",
+      "restore": "Restore access",
+      "confirmRevoke": "Revoke admin access for {email}?",
+      "created": "Admin access added for {email}.",
+      "revoked": "Admin access revoked for {email}.",
+      "restored": "Admin access restored for {email}.",
+      "requestFailed": "Could not complete the admin management request."
+    },
     "singleIdTitle": "SmartCall administration",
     "singleIdSubmit": "Sign in with Single ID",
     "allSites": "All sites",
@@ -261,6 +283,11 @@
   "errors": {
     "backend": {
       "ADMIN_ACCESS_DENIED": "You do not have access to SmartCall administration.",
+      "SUPER_ADMIN_REQUIRED": "Only Super Admins can manage admin access.",
+      "ADMIN_ACCOUNT_EMAIL_INVALID": "Enter a full email address from an allowed Single ID domain.",
+      "ADMIN_ACCOUNT_EXISTS": "This email is already in the admin list.",
+      "ADMIN_ACCOUNT_SELF_REVOKE": "You cannot revoke your own access.",
+      "ADMIN_ACCOUNT_NOT_FOUND": "This admin account could not be found.",
       "ADMIN_ACCESS_UNAVAILABLE": "Unable to verify administrator access. Please try again.",
       "ADMIN_SINGLE_ID_REQUIRED": "Sign in with Single ID to access administration.",
       "ADMIN_SSO_DISABLED": "Single ID for administration is disabled.",

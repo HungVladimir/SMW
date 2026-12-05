@@ -1,4 +1,5 @@
 """Redis giữ phiên ngắn hạn; PostgreSQL lưu liên kết danh tính và dữ liệu bền vững, không lưu mật khẩu."""
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 from uuid import uuid4
@@ -56,6 +57,10 @@ def _normalize_filter_values(values, *, split_comma: bool = False) -> list[str]:
             return list(dict.fromkeys(part.strip() for part in cleaned.split(",") if part.strip()))
         return [cleaned]
     return list(dict.fromkeys(clean_pg_text(item).strip() for item in values if clean_pg_text(item).strip()))
+
+
+class AdminManagementForbidden(Exception):
+    """Quyền super_admin đã thay đổi trước khi thao tác ghi bắt đầu."""
 
 
 class Store:
@@ -156,6 +161,74 @@ class Store:
             # Cùng danh tính có thể vừa được liên kết qua email khác. Đọc quyền hiện hành bên dưới.
             pass
         return await self.get_active_admin(identity)
+
+    # Liệt kê quyền thuộc IdP hiện tại, chỉ dùng subject nội bộ để tính trạng thái đã liên kết.
+    async def list_admin_accounts(self, issuer: str) -> list[dict]:
+        rows = await self.pg.fetch(
+            f"""SELECT email, role, enabled, subject
+                FROM {self.pg.schema}.admin_users
+                WHERE issuer = $1
+                ORDER BY email""",
+            issuer,
+        )
+        return [self._public_admin_account(row) for row in rows]
+
+    # Chỉ trả thông tin cần hiển thị, không gửi định danh OIDC của các tài khoản về trình duyệt.
+    @staticmethod
+    def _public_admin_account(row) -> dict:
+        return {"email": row["email"], "role": row["role"], "enabled": row["enabled"], "linked": bool(row["subject"])}
+
+    # Khóa các thao tác ghi và đọc lại quyền của người thực hiện ngay trong giao dịch.
+    @asynccontextmanager
+    async def _admin_management_transaction(self, identity: str):
+        issuer, subject = split_identity(identity)
+        async with self.pg.transaction() as conn:
+            # Hai super_admin có thể cùng bấm thu hồi lẫn nhau. Chỉ xử lý từng lượt để một người luôn giữ quyền.
+            await conn.execute(f"LOCK TABLE {self.pg.schema}.admin_users IN SHARE ROW EXCLUSIVE MODE")
+            actor = await conn.fetchrow(
+                f"""SELECT email
+                    FROM {self.pg.schema}.admin_users
+                    WHERE issuer = $1 AND subject = $2 AND enabled = TRUE AND role = 'super_admin'""",
+                issuer, subject,
+            )
+            if not actor:
+                raise AdminManagementForbidden
+            yield conn, issuer, actor["email"]
+
+    # Tạo quyền chờ Single ID liên kết. Email trùng giữ nguyên role, subject và trạng thái hiện tại.
+    async def create_admin_account(self, identity: str, email: str, role: str) -> dict | None:
+        async with self._admin_management_transaction(identity) as (conn, issuer, actor_email):
+            result = await conn.execute(
+                f"""INSERT INTO {self.pg.schema}.admin_users (email, issuer, role, created_by)
+                    VALUES ($1, $2, $3, $4)
+                    ON CONFLICT (email) DO NOTHING""",
+                email, issuer, role, actor_email,
+            )
+            if not affected_rows(result):
+                return None
+            return {"email": email, "role": role, "enabled": True, "linked": False}
+
+    # Đổi trạng thái quyền với IdP hiện tại; giữ liên kết Single ID cho lần cấp lại.
+    async def set_admin_enabled(self, identity: str, email: str, enabled: bool) -> dict | None:
+        async with self._admin_management_transaction(identity) as (conn, issuer, actor_email):
+            # Người đang giữ phiên có quyền phải còn trong bảng sau khi thao tác hoàn tất.
+            if email == actor_email and not enabled:
+                raise AdminManagementForbidden
+            result = await conn.execute(
+                f"""UPDATE {self.pg.schema}.admin_users
+                    SET enabled = $3
+                    WHERE issuer = $1 AND email = $2""",
+                issuer, email, enabled,
+            )
+            if not affected_rows(result):
+                return None
+            row = await conn.fetchrow(
+                f"""SELECT email, role, enabled, subject
+                    FROM {self.pg.schema}.admin_users
+                    WHERE issuer = $1 AND email = $2""",
+                issuer, email,
+            )
+            return self._public_admin_account(row)
 
     # Đọc toàn bộ mã nhân viên theo tenant để ghép với UUID danh bạ đã xác minh quyền.
     async def employee_ids(self, tenant) -> dict[str, str]:

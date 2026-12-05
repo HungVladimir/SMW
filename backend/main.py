@@ -4,6 +4,7 @@ import logging
 import secrets
 import ssl
 import time
+from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID
 import httpx
@@ -16,7 +17,7 @@ from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
-from config import Settings
+from config import Settings, normalize_admin_email
 from directory import (
     DIRECTORY_SEARCH_LIMIT, Directory, department_name, directory_page_offset, normalize,
     public_contact, search_contacts, search_page,
@@ -24,7 +25,7 @@ from directory import (
 from oidc import OidcClient, fail, log_oidc_failure
 from payload_crypto import EncryptedPayloadRequest, decode_mobile_payload
 from postgres_store import StorageConflictError, StorageDatabaseUnavailable
-from store import Store
+from store import AdminManagementForbidden, Store
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
@@ -62,6 +63,20 @@ class AdminCreateUserRequest(BaseModel):
     lastname: str = Field(min_length=1, max_length=128)
     department: str = Field(default="", max_length=256)
     employee_id: str = Field(default="", max_length=128)
+
+
+class AdminAccountRequest(BaseModel):
+    """Email và vai trò cho thao tác cấp quyền quản trị SmartCall."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
+    email: str = Field(min_length=3, max_length=254)
+    role: Literal["admin", "super_admin"] = "admin"
+
+
+class AdminAccountStatusRequest(BaseModel):
+    """Trạng thái quyền của một tài khoản Admin đã có trong PostgreSQL."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
+    email: str = Field(min_length=3, max_length=254)
+    enabled: bool = Field(strict=True)
 
 
 class AdminApprovalEmailRequest(BaseModel):
@@ -552,6 +567,61 @@ async def require_admin_session(request: Request, csrf: bool = False):
             fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
         return {**session, "username": admin["email"], "role": admin["role"]}
     return session
+
+
+# Chỉ phiên Single ID có quyền super_admin hiện hành mới được quản lý quyền của Admin.
+async def require_super_admin(request: Request, *, csrf: bool = False):
+    session = await require_admin_session(request, csrf=csrf)
+    if session.get("role") != "super_admin":
+        fail("SUPER_ADMIN_REQUIRED", "Chỉ super admin được quản lý quyền quản trị.", 403)
+    return session
+
+
+# Kiểm tra email theo đúng các domain đang dùng khi đăng nhập Single ID.
+def _admin_account_email(request: Request, email: str) -> str:
+    try:
+        return normalize_admin_email(email, request.app.state.settings.allowed_email_domains)
+    except ValueError as error:
+        fail("ADMIN_ACCOUNT_EMAIL_INVALID", str(error), 422)
+
+
+# Liệt kê quyền Admin của Single ID hiện tại cho tab Quản lý Admin.
+@admin_router.get("/accounts")
+async def admin_accounts(request: Request):
+    await require_super_admin(request)
+    items = await request.app.state.store.list_admin_accounts(request.app.state.settings.idp_issuer)
+    return {"items": items}
+
+
+# Thêm email mới vào danh sách quyền để người đó liên kết bằng phiên Single ID của chính họ.
+@admin_router.post("/accounts", status_code=201)
+async def admin_create_account(body: AdminAccountRequest, request: Request):
+    session = await require_super_admin(request, csrf=True)
+    email = _admin_account_email(request, body.email)
+    try:
+        account = await request.app.state.store.create_admin_account(session["identity"], email, body.role)
+    except AdminManagementForbidden:
+        fail("SUPER_ADMIN_REQUIRED", "Quyền super admin đã thay đổi. Vui lòng tải lại trang.", 403)
+    if account is None:
+        fail("ADMIN_ACCOUNT_EXISTS", "Email này đã có trong danh sách quản trị.", 409)
+    return account
+
+
+# Thu hồi hoặc cấp lại quyền mà vẫn giữ danh tính Single ID đã liên kết của tài khoản đích.
+@admin_router.patch("/accounts/status")
+async def admin_set_account_status(body: AdminAccountStatusRequest, request: Request):
+    session = await require_super_admin(request, csrf=True)
+    email = _admin_account_email(request, body.email)
+    # Không cho tự thu hồi phiên đang dùng để luôn còn quản trị viên có thể cấp lại quyền.
+    if email == session["username"] and not body.enabled:
+        fail("ADMIN_ACCOUNT_SELF_REVOKE", "Không thể thu hồi quyền của chính mình.", 409)
+    try:
+        account = await request.app.state.store.set_admin_enabled(session["identity"], email, body.enabled)
+    except AdminManagementForbidden:
+        fail("SUPER_ADMIN_REQUIRED", "Quyền super admin đã thay đổi. Vui lòng tải lại trang.", 403)
+    if account is None:
+        fail("ADMIN_ACCOUNT_NOT_FOUND", "Không tìm thấy quyền quản trị của email này.", 404)
+    return account
 
 
 # Khởi tạo Single ID cho Admin. Callback dùng cùng URL đã đăng ký với IdP của Web.
