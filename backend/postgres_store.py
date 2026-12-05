@@ -206,10 +206,9 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
             created_by TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""".strip(),
-        # Dọn các cột dư từ thiết kế liên kết subject cũ để không chặn thao tác thêm/xóa trực tiếp theo email.
+        # Dọn các cột dư từ thiết kế liên kết subject cũ; cột enabled được xử lý trong _initialize_schema sau khi xóa dòng đã thu hồi.
         f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS issuer",
         f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS subject",
-        f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS enabled",
         # Bổ sung mã đợt cấp quyền để vô hiệu hóa cookie cũ nếu tài khoản bị xóa rồi tạo lại ngay sau đó.
         f"ALTER TABLE {valid_schema}.admin_users ADD COLUMN IF NOT EXISTS grant_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text)",
     )
@@ -309,6 +308,23 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         executor = _QueryExecutor(target, timeout)
         for statement in self._schema_statements:
             await executor.execute(statement)
+        # Xóa các tài khoản từng bị thu hồi (enabled = FALSE) trước khi bỏ cột enabled để không làm sống lại quyền khi nâng cấp DB cũ.
+        enabled_columns = await executor.fetch(
+            """SELECT column_name
+               FROM information_schema.columns
+               WHERE table_schema = $1
+                 AND table_name = 'admin_users'
+                 AND column_name = 'enabled'""",
+            self.schema.lower(),
+        )
+        if enabled_columns:
+            await executor.execute(
+                f"""DELETE FROM {self.schema}.admin_users
+                    WHERE enabled = FALSE"""
+            )
+            await executor.execute(
+                f"ALTER TABLE {self.schema}.admin_users DROP COLUMN IF EXISTS enabled"
+            )
         # Chỉ seed danh sách siêu quản trị ban đầu từ .env khi bảng chưa có bất kỳ super_admin nào.
         # Nhờ vậy, tài khoản .env bị xóa trên giao diện (khi vẫn còn super_admin khác) không bị tự động tạo lại khi backend khởi động lại.
         if self._bootstrap_admins:
