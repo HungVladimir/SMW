@@ -230,7 +230,7 @@ SmartCall dùng Vue I18n với [tiếng Việt](../frontend/src/locales/vi.json)
 
 `LanguageSelector.vue` là bộ chọn dùng chung. Màn chọn site, màn xử lý Single ID, hộp thoại phiên bị thay thế và hai trạng thái của trang Admin đặt nút ở bên phải. Trong các màn sau đăng nhập, `AppHeader.vue` đặt nút giữa thông tin tài khoản và Cài đặt. Menu mở xuống dưới, căn phải theo nút và đóng khi chọn xong, bấm Escape hoặc chuyển ra ngoài.
 
-Trong `/admin`, `AdminAccountsPanel.vue` hiển thị form và danh sách quyền. Component phát sự kiện cấp, thu hồi hoặc cấp lại. `AdminView.vue` giữ dữ liệu theo phiên và gọi `adminApi.js`. Backend kiểm tra lại vai trò Super Admin rồi mới thực hiện thao tác trong PostgreSQL.
+Trong `/admin`, `AdminAccountsPanel.vue` hiển thị form thêm tài khoản (chấp nhận email đầy đủ hoặc tên trước `@` khi chỉ cấu hình một domain) và danh sách quyền hiện có. Component phát sự kiện thêm hoặc xóa sau bước xác nhận tại chỗ. `AdminView.vue` giữ dữ liệu theo phiên và gọi `adminApi.js`. Backend kiểm tra lại vai trò `super_admin` dưới khóa bảng PostgreSQL rồi mới thêm hoặc xóa dòng trong `admin_users`.
 
 1. Đặt key theo chức năng đang có, chẳng hạn `admin.*`, `site.*` hoặc `app.*`. Thêm cùng key vào cả ba file. Dùng tên thể hiện ý nghĩa để tìm được chỗ sửa ngay cả khi câu dịch đổi.
 2. Trong Vue, gọi `t(key)` ở template hoặc computed, kể cả với `placeholder`, `title` và `aria-label`. Câu có dữ liệu động dùng `t(key, { site: siteLabel })` và giữ cùng tham số `{site}` ở ba bản. Tên nhân viên, email và tên bộ phận lấy từ nguồn dữ liệu giữ nguyên giá trị.
@@ -859,7 +859,8 @@ Các URL tới backend SmartCall đi qua cùng origin (`/api/auth/*`, `/api/dire
 | `GET /api/auth/user_info` | `AuthService.getSingleIdProfile`, `CallbackView` | `profile`, `csrf_token` |
 | `POST /api/auth/wazo-session` | `AuthService.completeSingleIdLogin` | Gửi `X-CSRF-Token` và `client_id`; nhận `token`, `refresh_token`, `user_uuid`, `host`, `profile` |
 | `POST /api/auth/logout` | `AuthService.endSingleIdSession` | Gửi `X-CSRF-Token`, thu hồi phiên backend (đã gỡ `idp-logout`) |
-| `GET /api/admin/me`, `POST /api/admin/login`, `POST /api/admin/logout` | `adminApi.js` | Kiểm tra/đăng nhập/đăng xuất phiên quản trị bằng cookie + CSRF |
+| `GET /api/admin/sso/login`, `GET /api/admin/me`, `POST /api/admin/logout` | `adminApi.js`, `AdminView.vue` | Chuyển hướng/kiểm tra/đăng xuất phiên Single ID quản trị bằng cookie + CSRF + `smartcall.admin_users` |
+| `GET/POST /api/admin/accounts`, `DELETE /api/admin/accounts/{email}` | `adminApi.js`, `AdminAccountsPanel.vue` | Xem, thêm và xóa tài khoản Admin/Super Admin trong PostgreSQL (chỉ `super_admin`) |
 | `GET /api/admin/approvals`, `POST /api/admin/approvals/approve\|reject` | `adminApi.js` | Danh sách chờ duyệt SSO và thao tác phê duyệt/từ chối |
 | `GET /api/admin/directory/contacts`, `GET /api/admin/directory/departments` | `adminApi.js` | Tra cứu danh bạ và bộ phận trong trang `/admin` |
 

@@ -1,12 +1,18 @@
 # Nhật ký refactor SmartCall Web
 
-## Quản lý quyền Admin từ giao diện
+## Single ID thuần cho /admin (Cách 1), Quản lý Admin và dọn dẹp PostgreSQL/Dird
 
-`SMARTCALL_SUPER_ADMIN_EMAILS` cấp ban đầu cho email mới khi schema PostgreSQL sẵn sàng. Cổng Admin hiển thị tab quản lý khi phiên Single ID có vai trò `super_admin`. Các thao tác ghi kiểm tra CSRF và đọc lại quyền trong giao dịch khóa bảng để giữ người quản lý khi có thao tác đồng thời. Thu hồi giữ dòng và liên kết Single ID, đồng thời chặn phiên bị thu hồi ở lần gọi tiếp theo. [Hướng dẫn cấu hình](../../README.md#bật-single-id-cho-trang-admin)
+- **Xác thực `/admin` hoàn toàn bằng Single ID (`backend/config.py`, `backend/postgres_store.py`, `backend/store.py`, `backend/main.py`)**: Gỡ luồng đăng nhập mật khẩu cũ (`POST /api/admin/login`, `SMARTCALL_ADMIN_LOGIN_*`, `SMARTCALL_ADMIN_SSO_ENABLED`). Mở `/admin` khi chưa có phiên sẽ tự chuyển hướng sang `/api/admin/sso/login`; callback dùng email đã được IdP ký và đối chiếu trực tiếp bảng `smartcall.admin_users` (không khóa `subject` hay đòi `email_verified: true`). Lỗi `ADMIN_ACCESS_DENIED` dừng ở thông báo từ chối truy cập mà không lặp chuyển hướng.
+- **Đơn giản hóa bảng `smartcall.admin_users` & khởi tạo từ `.env`**: Schema rút còn `email`, `role`, `created_by`, `created_at` (tự chạy `ALTER TABLE ... DROP COLUMN IF EXISTS` cho `issuer`, `subject`, `enabled` trên DB cũ). `SMARTCALL_SUPER_ADMIN_EMAILS` và form **Quản lý Admin** chấp nhận cả email đầy đủ lẫn phần tên trước `@` khi `SMARTCALL_ALLOWED_EMAIL_DOMAINS` có một domain. Tab **Quản lý Admin** (chỉ hiện với `super_admin`) hỗ trợ thêm và xóa thẳng trong DB (`DELETE /api/admin/accounts/{email}`), chặn tự xóa và chặn xóa `super_admin` cuối cùng.
+- **Mặc định PostgreSQL cho danh bạ và dọn `.env`/fallback cũ (`backend/directory.py`, `frontend/src/services/auth/adminApi.js`, `frontend/src/services/data/contactService.js`, `frontend/src/views/AdminView.vue`)**: Gỡ `SMARTCALL_DIRECTORY_SOURCE`, `VITE_WAZO_DIRECTORY_SOURCE_UUID`, nhánh ép `use_dird` khi lọc `presence` trên Web (vẫn giữ Dird cho Favorites và `authorize_source`), gỡ fallback 404 và alias cũ trong `adminApi.js`, đồng thời củng cố CSS căn giữa `.admin-user-dialog` theo viewport. [Hướng dẫn Admin Single ID](../../README.md#single-id-cho-trang-admin-cách-1)
+
+## Quản lý quyền Admin từ giao diện (lịch sử trước Cách 1)
+
+`SMARTCALL_SUPER_ADMIN_EMAILS` cấp ban đầu cho email mới khi schema PostgreSQL sẵn sàng. Cổng Admin hiển thị tab quản lý khi phiên Single ID có vai trò `super_admin`. Các thao tác ghi kiểm tra CSRF và đọc lại quyền trong giao dịch khóa bảng để giữ người quản lý khi có thao tác đồng thời. (Đã thay bằng mô hình email-only + xóa trực tiếp DB ở mục trên.)
 
 ## Single ID cho Admin và bộ chọn ngôn ngữ
 
-Admin có chế độ Single ID sau khi bật `SMARTCALL_ADMIN_SSO_ENABLED`. Callback dùng chung với luồng Web và tách giao dịch, cookie, bảng quyền với người dùng gọi. Hai chỉnh sửa giao diện Admin được chốt riêng. Bộ chọn ngôn ngữ dùng menu chung trên các màn Web, Admin và các bước xác thực. [Cách cấp quyền quản trị đầu tiên](../../README.md#bật-single-id-cho-trang-admin)
+Admin có chế độ Single ID sau khi bật `SMARTCALL_ADMIN_SSO_ENABLED` (hiện đã chuyển thành luồng mặc định duy nhất). Callback dùng chung với luồng Web và tách giao dịch, cookie, bảng quyền với người dùng gọi. Bộ chọn ngôn ngữ dùng menu chung trên các màn Web, Admin và các bước xác thực.
 
 ## Màu trạng thái cuộc gọi trong danh bạ Web
 

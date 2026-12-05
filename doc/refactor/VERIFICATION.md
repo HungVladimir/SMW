@@ -1,6 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
-## Kiểm chứng tab Quản lý Admin
+## Kiểm chứng Single ID thuần cho /admin (Cách 1), Quản lý Admin và dọn dẹp PostgreSQL/Dird
+
+- **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **159/159 ca** (mô phỏng PostgreSQL, Redis, IdP và Wazo trong RAM). Đã kiểm tra nâng cấp schema `smartcall.admin_users` từ bảng có `issuer`, `subject`, `enabled` cũ sang schema mới bằng `ALTER TABLE ... DROP COLUMN IF EXISTS`; kiểm tra đăng nhập SSO với `email_verified=False` (không cần `subject`), thêm/xóa tài khoản Admin bằng tên tài khoản trước `@` hoặc email đầy đủ, từ chối tự xóa (`409 ADMIN_ACCOUNT_SELF_DELETE`), khóa xóa tài khoản đang mở phiên ngay lập tức (`403 ADMIN_ACCESS_DENIED`), gỡ bỏ `/api/admin/login` (`404`), và chuyển lọc `presence` danh bạ Web sang snapshot PostgreSQL.
+- **Frontend**: `npm --prefix frontend run check` (`eslint src`, `check:architecture` **57 module Web**, `check:i18n` **574 key vi/en/ko**, `vitest run` **257/257 ca / 29 file**, `vite build` **390 modules**) và `npm --prefix frontend run format:check` đều đạt; các ca Vitest Admin đã kiểm chứng tự chuyển hướng `/api/admin/sso/login` khi `401 ADMIN_SINGLE_ID_REQUIRED`, dừng ở thông báo `ADMIN_ACCESS_DENIED` khi IdP từ chối, ẩn tab Quản lý Admin với `admin` thường và thêm/xóa DB sau khi backend ACK với `super_admin`. Chưa thử trực tiếp trên máy chủ IdP và PostgreSQL công ty sau lượt sửa này.
+
+## Kiểm chứng tab Quản lý Admin (trước Cách 1)
 
 - 159 test backend đạt. Ca ASGI xác nhận chỉ Super Admin được đọc và ghi danh sách, kiểm tra CSRF, email đúng miền, email trùng, tự thu hồi, hủy phiên cũ sau khi thu hồi và cấp lại giữ liên kết Single ID. Ca khởi động lại xác nhận `.env` không kích hoạt lại tài khoản. Các câu SQL thêm từ `.env`, khóa bảng, đọc quyền, thêm và thu hồi chạy được trên PostgreSQL WASM cục bộ. Chưa thử với IdP công ty hoặc hai kết nối đồng thời trên PostgreSQL công ty.
 - 258 test frontend đạt. Ca Vue kiểm tra tab ẩn với Admin thường, hiển thị với Super Admin và chỉ cập nhật tài khoản sau khi API xác nhận cấp hoặc thu hồi. ESLint, kiểm tra kiến trúc, 590 key bản dịch, Prettier và build đều đạt.

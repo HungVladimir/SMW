@@ -63,6 +63,14 @@ class AdminManagementForbidden(Exception):
     """Quyền super_admin đã thay đổi trước khi thao tác ghi bắt đầu."""
 
 
+class AdminSelfDeleteError(Exception):
+    """Ngăn quản trị viên tự xóa chính tài khoản đang đăng nhập."""
+
+
+class AdminLastSuperAdminError(Exception):
+    """Ngăn xóa tài khoản super_admin cuối cùng khỏi hệ thống."""
+
+
 class Store:
     """Đóng gói dữ liệu phiên Redis và mapping bền vững PostgreSQL theo issuer/sub/tenant."""
 
@@ -130,105 +138,107 @@ class Store:
         if identifier:
             await self.redis.delete(self.key(resource, identifier))
 
-    # Tra quyền Admin còn hiệu lực bằng cặp issuer và subject do IdP xác minh.
-    async def get_active_admin(self, identity):
-        issuer, subject = split_identity(identity)
-        if not issuer or not subject:
+    # Tra quyền Admin còn hiệu lực bằng email đã được Single ID xác thực.
+    async def get_active_admin_by_email(self, email):
+        normalized_email = _normalize_email(email)
+        if not normalized_email:
             return None
         row = await self.pg.fetchrow(
-            f"""SELECT email, role
+            f"""SELECT email, role, created_by, created_at
                 FROM {self.pg.schema}.admin_users
-                WHERE issuer = $1 AND subject = $2 AND enabled = TRUE""",
-            issuer, subject,
+                WHERE email = $1""",
+            normalized_email,
         )
-        return _serialize_row_dict(row)
+        return self._public_admin_account(row) if row else None
 
-    # Liên kết quyền đã cấp theo email đúng một lần, khi IdP đã xác nhận email.
-    async def bind_admin_by_verified_email(self, identity, email):
-        issuer, subject = split_identity(identity)
-        normalized_email = _normalize_email(email)
-        if not issuer or not subject or not normalized_email:
-            return None
-        # Hai trình duyệt không được ghi đè subject đã liên kết của cùng email.
-        try:
-            await self.pg.execute(
-                f"""UPDATE {self.pg.schema}.admin_users
-                    SET subject = $2
-                    WHERE issuer = $1 AND email = $3 AND enabled = TRUE AND subject IS NULL""",
-                issuer, subject, normalized_email,
-            )
-        except StorageConflictError:
-            # Cùng danh tính có thể vừa được liên kết qua email khác. Đọc quyền hiện hành bên dưới.
-            pass
-        return await self.get_active_admin(identity)
-
-    # Liệt kê quyền thuộc IdP hiện tại, chỉ dùng subject nội bộ để tính trạng thái đã liên kết.
-    async def list_admin_accounts(self, issuer: str) -> list[dict]:
+    # Liệt kê toàn bộ tài khoản Admin trong PostgreSQL theo thứ tự email cho tab Quản lý Admin.
+    async def list_admin_accounts(self) -> list[dict]:
         rows = await self.pg.fetch(
-            f"""SELECT email, role, enabled, subject
+            f"""SELECT email, role, created_by, created_at
                 FROM {self.pg.schema}.admin_users
-                WHERE issuer = $1
-                ORDER BY email""",
-            issuer,
+                ORDER BY email"""
         )
         return [self._public_admin_account(row) for row in rows]
 
-    # Chỉ trả thông tin cần hiển thị, không gửi định danh OIDC của các tài khoản về trình duyệt.
+    # Chuẩn hóa bản ghi tài khoản Admin từ PostgreSQL, chỉ trả metadata an toàn cho giao diện.
     @staticmethod
     def _public_admin_account(row) -> dict:
-        return {"email": row["email"], "role": row["role"], "enabled": row["enabled"], "linked": bool(row["subject"])}
+        created_at = row["created_at"]
+        formatted_created_at = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at or "")
+        return {
+            "email": row["email"],
+            "role": row["role"],
+            "created_by": str(row["created_by"] or ""),
+            "created_at": formatted_created_at,
+        }
 
-    # Khóa các thao tác ghi và đọc lại quyền của người thực hiện ngay trong giao dịch.
+    # Khóa bảng admin_users trong giao dịch để kiểm tra lại quyền super_admin và chống xóa cạnh tranh.
     @asynccontextmanager
-    async def _admin_management_transaction(self, identity: str):
-        issuer, subject = split_identity(identity)
+    async def _admin_management_transaction(self, actor_email: str):
+        normalized_actor = _normalize_email(actor_email)
         async with self.pg.transaction() as conn:
-            # Hai super_admin có thể cùng bấm thu hồi lẫn nhau. Chỉ xử lý từng lượt để một người luôn giữ quyền.
+            # Hai super_admin có thể cùng bấm xóa lẫn nhau hoặc xóa cùng lúc; khóa bảng để giữ ít nhất một super_admin.
             await conn.execute(f"LOCK TABLE {self.pg.schema}.admin_users IN SHARE ROW EXCLUSIVE MODE")
             actor = await conn.fetchrow(
                 f"""SELECT email
                     FROM {self.pg.schema}.admin_users
-                    WHERE issuer = $1 AND subject = $2 AND enabled = TRUE AND role = 'super_admin'""",
-                issuer, subject,
+                    WHERE email = $1 AND role = 'super_admin'""",
+                normalized_actor,
             )
             if not actor:
                 raise AdminManagementForbidden
-            yield conn, issuer, actor["email"]
+            yield conn, actor["email"]
 
-    # Tạo quyền chờ Single ID liên kết. Email trùng giữ nguyên role, subject và trạng thái hiện tại.
-    async def create_admin_account(self, identity: str, email: str, role: str) -> dict | None:
-        async with self._admin_management_transaction(identity) as (conn, issuer, actor_email):
+    # Thêm tài khoản Admin/Super Admin vào bảng quyền; trả None nếu email đã tồn tại.
+    async def create_admin_account(self, actor_email: str, email: str, role: str) -> dict | None:
+        normalized_email = _normalize_email(email)
+        async with self._admin_management_transaction(actor_email) as (conn, actor):
             result = await conn.execute(
-                f"""INSERT INTO {self.pg.schema}.admin_users (email, issuer, role, created_by)
-                    VALUES ($1, $2, $3, $4)
+                f"""INSERT INTO {self.pg.schema}.admin_users (email, role, created_by)
+                    VALUES ($1, $2, $3)
                     ON CONFLICT (email) DO NOTHING""",
-                email, issuer, role, actor_email,
-            )
-            if not affected_rows(result):
-                return None
-            return {"email": email, "role": role, "enabled": True, "linked": False}
-
-    # Đổi trạng thái quyền với IdP hiện tại; giữ liên kết Single ID cho lần cấp lại.
-    async def set_admin_enabled(self, identity: str, email: str, enabled: bool) -> dict | None:
-        async with self._admin_management_transaction(identity) as (conn, issuer, actor_email):
-            # Người đang giữ phiên có quyền phải còn trong bảng sau khi thao tác hoàn tất.
-            if email == actor_email and not enabled:
-                raise AdminManagementForbidden
-            result = await conn.execute(
-                f"""UPDATE {self.pg.schema}.admin_users
-                    SET enabled = $3
-                    WHERE issuer = $1 AND email = $2""",
-                issuer, email, enabled,
+                normalized_email, role, actor,
             )
             if not affected_rows(result):
                 return None
             row = await conn.fetchrow(
-                f"""SELECT email, role, enabled, subject
+                f"""SELECT email, role, created_by, created_at
                     FROM {self.pg.schema}.admin_users
-                    WHERE issuer = $1 AND email = $2""",
-                issuer, email,
+                    WHERE email = $1""",
+                normalized_email,
             )
             return self._public_admin_account(row)
+
+    # Xóa trực tiếp một tài khoản khỏi bảng admin_users; chặn tự xóa và chặn xóa super_admin cuối cùng.
+    async def delete_admin_account(self, actor_email: str, target_email: str) -> bool:
+        normalized_target = _normalize_email(target_email)
+        async with self._admin_management_transaction(actor_email) as (conn, actor):
+            # Không cho tự xóa chính mình để tránh mất quyền ngay giữa phiên quản trị đang mở.
+            if normalized_target == actor:
+                raise AdminSelfDeleteError
+            target = await conn.fetchrow(
+                f"""SELECT email, role
+                    FROM {self.pg.schema}.admin_users
+                    WHERE email = $1""",
+                normalized_target,
+            )
+            if not target:
+                return False
+            # Đảm bảo hệ thống luôn còn ít nhất một tài khoản super_admin sau thao tác xóa.
+            if target["role"] == "super_admin":
+                supers = await conn.fetch(
+                    f"""SELECT email
+                        FROM {self.pg.schema}.admin_users
+                        WHERE role = 'super_admin'"""
+                )
+                if len(supers) <= 1:
+                    raise AdminLastSuperAdminError
+            result = await conn.execute(
+                f"""DELETE FROM {self.pg.schema}.admin_users
+                    WHERE email = $1""",
+                normalized_target,
+            )
+            return affected_rows(result) > 0
 
     # Đọc toàn bộ mã nhân viên theo tenant để ghép với UUID danh bạ đã xác minh quyền.
     async def employee_ids(self, tenant) -> dict[str, str]:

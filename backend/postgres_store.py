@@ -113,7 +113,7 @@ def affected_rows(command_status) -> int:
         return 0
 
 
-# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 6 bảng nghiệp vụ và chỉ mục liên quan.
+# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 8 bảng nghiệp vụ và chỉ mục liên quan.
 def _build_schema_statements(schema: str) -> tuple[str, ...]:
     valid_schema = validate_pg_schema(schema)
     return (
@@ -200,14 +200,14 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         f"CREATE UNIQUE INDEX IF NOT EXISTS site_change_open_identity ON {valid_schema}.site_change_requests (identity) WHERE status IN ('pending', 'migration_partial')",
         f"""CREATE TABLE IF NOT EXISTS {valid_schema}.admin_users (
             email TEXT PRIMARY KEY,
-            issuer TEXT NOT NULL,
-            subject TEXT,
             role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin', 'super_admin')),
-            enabled BOOLEAN NOT NULL DEFAULT TRUE,
             created_by TEXT NOT NULL,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE(issuer, subject)
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""".strip(),
+        # Dọn các cột dư từ thiết kế liên kết subject cũ để không chặn thao tác thêm/xóa trực tiếp theo email.
+        f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS issuer",
+        f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS subject",
+        f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS enabled",
     )
 
 
@@ -269,8 +269,8 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         self.schema = validate_pg_schema(getattr(settings, "pg_schema", "smartcall"))
         self._schema_statements = _build_schema_statements(self.schema)
         self._bootstrap_admins = []
-        if getattr(settings, "admin_sso_enabled", False) and getattr(settings, "super_admin_emails", ""):
-            self._bootstrap_admins = [(email, settings.idp_issuer) for email in settings.super_admin_emails.split(",")]
+        if getattr(settings, "super_admin_emails", ""):
+            self._bootstrap_admins = [(email,) for email in settings.super_admin_emails.split(",") if email]
         self._schema_lock = asyncio.Lock()
         self._schema_ready = False
 
@@ -305,11 +305,11 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         executor = _QueryExecutor(target, timeout)
         for statement in self._schema_statements:
             await executor.execute(statement)
-        # Chỉ thêm email mới. Khởi động lại không được mở khóa hoặc nâng quyền tài khoản đã tồn tại.
+        # Chỉ thêm email mới từ .env. Tài khoản đã tồn tại (hoặc đã chỉnh vai trò) không bị ghi đè khi khởi động lại.
         if self._bootstrap_admins:
             await executor.executemany(
-                f"""INSERT INTO {self.schema}.admin_users (email, issuer, role, created_by)
-                    VALUES ($1, $2, 'super_admin', 'env')
+                f"""INSERT INTO {self.schema}.admin_users (email, role, created_by)
+                    VALUES ($1, 'super_admin', 'env')
                     ON CONFLICT (email) DO NOTHING""",
                 self._bootstrap_admins,
             )

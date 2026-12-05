@@ -11,12 +11,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parent
 
 
-# Chuẩn hóa email quản trị và chỉ nhận địa chỉ đầy đủ trong domain mà luồng Single ID cho phép.
+# Chuẩn hóa email quản trị; chấp nhận tài khoản không kèm @domain khi hệ thống chỉ cấu hình một domain Single ID.
 def normalize_admin_email(value: str, allowed_domains: str) -> str:
-    email = value.strip().casefold()
+    raw = str(value or "").strip().casefold()
+    domains = list(dict.fromkeys(domain.strip().casefold() for domain in allowed_domains.split(",") if domain.strip()))
+    if "@" not in raw:
+        # Cho phép nhập phần tên trước @ (ví dụ vhung99.nguyen) khi chỉ có duy nhất một domain hợp lệ.
+        if len(domains) != 1 or not raw or not re.fullmatch(r"[^@\s\x00-\x1f\x7f]+", raw):
+            raise ValueError("Email quản trị phải là địa chỉ email đầy đủ hoặc tên tài khoản hợp lệ khi chỉ có một domain.")
+        email = f"{raw}@{domains[0]}"
+    else:
+        email = raw
     if len(email) > 254 or not re.fullmatch(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+", email):
-        raise ValueError("Email quản trị phải là địa chỉ email đầy đủ.")
-    domains = {domain.strip().casefold() for domain in allowed_domains.split(",") if domain.strip()}
+        raise ValueError("Email quản trị phải là địa chỉ email hợp lệ.")
     if domains and email.rsplit("@", 1)[1] not in domains:
         raise ValueError("Email quản trị không thuộc domain Single ID được phép.")
     return email
@@ -201,13 +208,9 @@ class Settings(BaseSettings):
     wazo_sso_reset_password: bool = False
     sso_approval_required: bool = False
     approval_contact_text: str = "quản trị viên hệ thống"
-    admin_sso_enabled: bool = False
     super_admin_emails: str = ""
-    admin_login_username: str = ""
-    admin_login_password: str = ""
     avatar_base_url: str = "http://oneai.sdv.com"
     avatar_tls_verify: bool = True
-    directory_source: str = "postgres"
     wazo_directory_source_uuid: str = ""
     wazo_pg_host: str = ""
     wazo_pg_port: int = 5432
@@ -253,9 +256,6 @@ class Settings(BaseSettings):
             self.avatar_base_url = self.avatar_base_url.rstrip("/")
         if not 1 <= self.wazo_extension_min <= self.wazo_extension_max <= 999999:
             raise ValueError("Dải máy lẻ không hợp lệ.")
-        self.directory_source = str(self.directory_source or "").strip().lower()
-        if self.directory_source not in ("dird", "postgres"):
-            raise ValueError("DIRECTORY_SOURCE chỉ hỗ trợ 'dird' hoặc 'postgres'.")
         source_uuid = str(self.wazo_directory_source_uuid or "").strip()
         if source_uuid:
             try:
@@ -279,15 +279,10 @@ class Settings(BaseSettings):
         if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", self.pg_schema):
             raise ValueError("PG_SCHEMA chỉ được chứa chữ cái, chữ số và dấu gạch dưới, không bắt đầu bằng chữ số.")
         self.approval_contact_text = str(self.approval_contact_text or "").strip() or "quản trị viên hệ thống"
-        self.admin_login_username = str(self.admin_login_username or "").strip()
-        self.admin_login_password = str(self.admin_login_password or "")
         bootstrap_emails = (part for part in self.super_admin_emails.split(",") if part.strip())
         self.super_admin_emails = ",".join(dict.fromkeys(
             normalize_admin_email(email, self.allowed_email_domains) for email in bootstrap_emails
         ))
-        # Phải lưu đúng issuer đã cấu hình để tài khoản bootstrap không gắn nhầm IdP.
-        if self.admin_sso_enabled and self.super_admin_emails and not self.idp_issuer.strip():
-            raise ValueError("Cần SMARTCALL_IDP_ISSUER khi cấp super_admin từ cấu hình.")
         self.public_origin = self.public_origin.rstrip("/")
         self.wazo_url = self.wazo_url.rstrip("/")
 
@@ -398,9 +393,9 @@ class Settings(BaseSettings):
                 return site
         return sites[0]
 
-    # Kiểm tra xem có ít nhất một site bật nguồn danh bạ PostgreSQL kèm directory_source_uuid hay không.
+    # Kiểm tra xem có ít nhất một site cấu hình nguồn danh bạ nội bộ PostgreSQL qua directory_source_uuid hay không.
     def has_postgres_directory_site(self) -> bool:
-        return self.directory_source == "postgres" and any(bool(site.directory_source_uuid) for site in self.get_sites())
+        return any(bool(site.directory_source_uuid) for site in self.get_sites())
 
     # URL backend nhận code; phải đăng ký chính xác giá trị này ở IdP.
     @property

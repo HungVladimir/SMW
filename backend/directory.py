@@ -546,9 +546,9 @@ class Directory:
         favorites = [public_contact(row) for row in rows]
         return await self._enrich_favorites(favorites, token, key, site=resolved_site)
 
-    # Kiểm tra nguồn đã phân giải có dùng đường đọc PostgreSQL hay vẫn đi qua Dird.
+    # Kiểm tra nguồn đã phân giải có phải nguồn danh bạ nội bộ đọc từ PostgreSQL hay nguồn Dird ngoài.
     def _is_postgres_source(self, is_internal):
-        return self.wazo.settings.directory_source == "postgres" and is_internal
+        return bool(is_internal)
 
     # Đối chiếu nguồn Dird được cấp phép theo site, đồng thời xác định nguồn nội bộ mặc định nếu client bỏ qua source.
     def _resolve_source(self, sources, requested, *, site=None):
@@ -727,13 +727,13 @@ class Directory:
                 self.remember(self.user_refresh_after, scope, snapshot.loaded_at + MANUAL_REFRESH_INTERVAL)
             return snapshot, "updated"
 
-    # Xác minh quyền nguồn theo site trước khi đọc snapshot; lọc presence tiếp tục dùng tập liên hệ Dird.
-    async def contacts(self, source, token, key, refresh=False, *, use_dird=False, site=None):
+    # Xác minh quyền nguồn theo site trước khi đọc snapshot PostgreSQL nội bộ (hoặc Dird nếu là nguồn ngoài).
+    async def contacts(self, source, token, key, refresh=False, *, site=None):
         resolved_site = self._resolve_site(site)
         resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(
             source, token, key, site=resolved_site,
         )
-        if not use_dird and self._is_postgres_source(is_internal):
+        if self._is_postgres_source(is_internal):
             return await self._load_postgres_snapshot(
                 resolved_site.tenant_uuid,
                 resolved_uuid,
@@ -744,11 +744,10 @@ class Directory:
             resolved_uuid, resolved_name, path, token, key, refresh=refresh, site=resolved_site,
         )
 
-    # Tải danh bạ toàn tenant theo site cho cổng quản trị: ưu tiên PostgreSQL nếu đã cấu hình, ngược lại đọc Confd.
+    # Tải danh bạ toàn tenant theo site cho cổng quản trị: đọc PostgreSQL khi site có directory_source_uuid, ngược lại đọc Confd.
     async def admin_contacts(self, refresh=False, *, site=None):
         resolved_site = self._resolve_site(site)
-        settings = self.wazo.settings
-        if settings.directory_source == "postgres" and resolved_site.directory_source_uuid:
+        if resolved_site.directory_source_uuid:
             return await self._load_postgres_snapshot(
                 resolved_site.tenant_uuid,
                 resolved_site.directory_source_uuid,

@@ -21,14 +21,14 @@
 
       <main class="admin-login-wrapper">
         <div class="admin-login-card">
-          <div v-if="singleIdSignIn" class="admin-card-header">
+          <div class="admin-card-header">
             <h1>{{ t('admin.singleIdTitle') }}</h1>
+            <p>{{ t('admin.loginDescription') }}</p>
             <div v-if="loginError" class="admin-alert is-error" role="alert">
               <UiIcon name="warning-outline" class="admin-alert-icon" />
               <span>{{ renderAdminMessage(loginError) }}</span>
             </div>
             <button
-              v-if="loginError?.error?.code !== 'ADMIN_ACCESS_DENIED'"
               class="admin-btn-primary admin-login-submit"
               type="button"
               @click="startAdminSingleId"
@@ -36,67 +36,6 @@
               {{ t('admin.singleIdSubmit') }}
             </button>
           </div>
-
-          <div v-else class="admin-card-header">
-            <h1>{{ t('admin.loginTitle') }}</h1>
-            <p>{{ t('admin.loginDescription') }}</p>
-          </div>
-
-          <form v-if="!singleIdSignIn" class="admin-login-form" @submit.prevent="handleLogin">
-            <div class="admin-form-group">
-              <label for="admin-username">{{ t('admin.username') }}</label>
-              <div class="admin-input-box">
-                <UiIcon name="user" class="admin-input-icon" />
-                <input
-                  id="admin-username"
-                  v-model="username"
-                  type="text"
-                  :placeholder="t('admin.usernamePlaceholder')"
-                  autocomplete="username"
-                  required
-                  :disabled="loggingIn"
-                />
-              </div>
-            </div>
-
-            <div class="admin-form-group">
-              <label for="admin-password">{{ t('admin.password') }}</label>
-              <div class="admin-input-box">
-                <UiIcon name="lock" class="admin-input-icon" />
-                <input
-                  id="admin-password"
-                  v-model="password"
-                  :type="showPassword ? 'text' : 'password'"
-                  :placeholder="t('admin.passwordPlaceholder')"
-                  autocomplete="current-password"
-                  required
-                  :disabled="loggingIn"
-                />
-                <button
-                  type="button"
-                  class="admin-toggle-eye"
-                  :title="t(showPassword ? 'admin.hidePassword' : 'admin.showPassword')"
-                  :aria-label="t(showPassword ? 'admin.hidePassword' : 'admin.showPassword')"
-                  @click="togglePasswordVisibility"
-                >
-                  <UiIcon :name="showPassword ? 'eye' : 'eye-off'" />
-                </button>
-              </div>
-            </div>
-
-            <div v-if="loginError" class="admin-alert is-error" role="alert">
-              <UiIcon name="warning-outline" class="admin-alert-icon" />
-              <span>{{ renderAdminMessage(loginError) }}</span>
-            </div>
-
-            <button
-              type="submit"
-              class="admin-btn-primary admin-login-submit"
-              :disabled="loggingIn || !username.trim() || !password"
-            >
-              {{ t(loggingIn ? 'admin.loginPending' : 'admin.loginSubmit') }}
-            </button>
-          </form>
         </div>
       </main>
     </div>
@@ -910,9 +849,9 @@
             v-model:role="adminAccountRole"
             :items="adminAccounts"
             :busy="adminAccountsBusy"
-            :current-email="adminUser.username"
+            :current-email="adminUser.email || adminUser.username"
             @add="handleCreateAdminAccount"
-            @status-change="handleAdminAccountStatus"
+            @delete="handleDeleteAdminAccount"
           />
         </section>
       </main>
@@ -932,6 +871,7 @@ import {
   approveAdminSiteChange,
   createAdminAccount,
   createAdminUser,
+  deleteAdminAccount,
   deleteAdminUser,
   fetchAdminAccounts,
   fetchAdminApprovals,
@@ -940,11 +880,9 @@ import {
   fetchAdminSiteChanges,
   fetchAdminSites,
   getAdminSession,
-  loginAdmin,
   logoutAdmin,
   rejectAdminRegistration,
   rejectAdminSiteChange,
-  setAdminAccountStatus,
   startAdminSingleId,
 } from '@/services/auth/adminApi.js'
 
@@ -963,12 +901,7 @@ const SITE_CHANGE_STATUS_CLASSES = {
 }
 
 const checkingSession = ref(true)
-const singleIdSignIn = ref(false)
 const adminUser = ref(null)
-const username = ref('')
-const password = ref('')
-const showPassword = ref(false)
-const loggingIn = ref(false)
 const loggingOut = ref(false)
 const loginError = ref(null)
 const consoleError = ref(null)
@@ -1263,24 +1196,18 @@ const visibleSiteChanges = computed(function getVisibleSiteChanges() {
     : processedSiteChanges.value
 })
 
-/** Bật/tắt hiển thị ký tự mật khẩu ở màn hình đăng nhập quản trị. */
-function togglePasswordVisibility() {
-  showPassword.value = !showPassword.value
-}
-
 /** Dịch lỗi hoặc thông báo lúc hiển thị để nội dung đang mở cập nhật theo ngôn ngữ. */
 function renderAdminMessage({ key, params, error }) {
   return error ? translateError(error, key) : t(key, params)
 }
 
-/** Xác định loại lỗi đăng nhập để thông báo phân biệt lỗi kết nối và sai thông tin xác thực. */
+/** Xác định loại lỗi đăng nhập để phân biệt lỗi kết nối mạng với lỗi xác thực Single ID. */
 function formatAdminLoginError(error) {
   const message = String(error?.message || '')
   if (error?.name === 'TypeError' || /failed to fetch|network/i.test(message)) {
     return { key: 'admin.networkFailed' }
   }
-  const key = error?.status === 401 ? 'admin.invalidCredentials' : 'admin.loginFailed'
-  return { error, key }
+  return { error, key: 'admin.loginFailed' }
 }
 
 /** Dịch mã lỗi đã lưu trong thẻ chuyển site; bản ghi cũ thiếu mã dùng thông báo bước đích. */
@@ -1328,12 +1255,9 @@ function resetAdminConsoleState() {
   consoleError.value = null
 }
 
-/** Chuyển giao diện về màn hình đăng nhập khi cookie quản trị hết hạn hoặc trả 401. */
+/** Chuyển giao diện về trạng thái chưa xác thực khi cookie quản trị hết hạn hoặc bị thu hồi quyền. */
 function handleAdminUnauthorized(error) {
   if (error?.status !== 401 && error?.code !== 'ADMIN_ACCESS_DENIED') return false
-  if (error.code === 'ADMIN_SINGLE_ID_REQUIRED' || error.code === 'ADMIN_ACCESS_DENIED') {
-    singleIdSignIn.value = true
-  }
   resetAdminConsoleState()
   loginError.value = { error, key: 'admin.sessionExpired' }
   return true
@@ -1490,15 +1414,14 @@ async function loadInitialConsoleData() {
   await Promise.all([loadAdminSites(sessionEpoch), refreshApprovals(), refreshSiteChanges()])
 }
 
-/** Khôi phục phiên quản trị nếu trình duyệt còn cookie hợp lệ khi mở trang /admin. */
+/** Khôi phục phiên quản trị nếu trình duyệt còn cookie hợp lệ; nếu chưa đăng nhập tự chuyển sang Single ID. */
 async function initializeAdminSession() {
   let redirectingToSingleId = false
   checkingSession.value = true
   loginError.value = null
-  // Callback lỗi phải dừng ở thông báo, không tự bật lại OIDC rồi lặp chuyển hướng.
+  // Callback lỗi phải dừng ở thông báo từ chối truy cập, không tự bật lại OIDC rồi lặp chuyển hướng.
   const callbackError = new URLSearchParams(window.location.search).get('error')
   if (callbackError) {
-    singleIdSignIn.value = true
     loginError.value = { error: { code: callbackError }, key: 'admin.loginFailed' }
     checkingSession.value = false
     return
@@ -1507,7 +1430,6 @@ async function initializeAdminSession() {
     const session = await getAdminSession()
     if (!active) return
     if (session) {
-      singleIdSignIn.value = Boolean(session.role)
       adminSessionEpoch += 1
       adminUser.value = session
       checkingSession.value = false
@@ -1519,42 +1441,14 @@ async function initializeAdminSession() {
     if (!active) return
     adminUser.value = null
     if (error?.code === 'ADMIN_SINGLE_ID_REQUIRED') {
-      singleIdSignIn.value = true
       startAdminSingleId()
       redirectingToSingleId = true
       return
     }
-    if (error?.code === 'ADMIN_ACCESS_DENIED') singleIdSignIn.value = true
     loginError.value = formatAdminLoginError(error)
   } finally {
-    // Giữ màn hình chờ cho tới khi trình duyệt chuyển trang, tránh nháy nút đăng nhập.
+    // Giữ màn hình chờ cho tới khi trình duyệt chuyển trang, tránh nháy màn hình đăng nhập.
     if (active && !redirectingToSingleId) checkingSession.value = false
-  }
-}
-
-/** Xác thực tài khoản quản trị và nạp ngay dữ liệu site, phê duyệt, chuyển site sau khi đăng nhập. */
-async function handleLogin() {
-  const trimmedUsername = username.value.trim()
-  if (loggingIn.value || !trimmedUsername || !password.value) return
-  loggingIn.value = true
-  loginError.value = null
-  consoleError.value = null
-  try {
-    const data = await loginAdmin(trimmedUsername, password.value)
-    if (!active) return
-    password.value = ''
-    adminSessionEpoch += 1
-    adminUser.value = {
-      authenticated: true,
-      username: data?.username || trimmedUsername,
-      csrf_token: String(data?.csrf_token || ''),
-    }
-    await loadInitialConsoleData()
-  } catch (error) {
-    if (!active) return
-    loginError.value = formatAdminLoginError(error)
-  } finally {
-    if (active) loggingIn.value = false
   }
 }
 
@@ -1567,8 +1461,6 @@ async function handleLogout() {
     await logoutAdmin()
     if (!active) return
     resetAdminConsoleState()
-    username.value = ''
-    password.value = ''
     activeMainTab.value = 'search'
     approvalSubTab.value = 'pending'
     siteChangeSubTab.value = 'pending'
@@ -1631,57 +1523,66 @@ function showAdminAccountsError(error) {
   }
 }
 
-/** So sánh email để danh sách giữ thứ tự dễ tìm sau khi tạo hoặc thay đổi quyền. */
+/** So sánh email để danh sách giữ thứ tự dễ tìm sau khi thêm tài khoản. */
 function compareAdminAccounts(first, second) {
   return first.email.localeCompare(second.email)
 }
 
-/** Gửi thao tác quản lý quyền rồi cập nhật đúng tài khoản mà backend đã xác nhận ghi thành công. */
-async function changeAdminAccount(command, payload, successKey) {
+/** Thêm quản trị viên vào PostgreSQL rồi cập nhật danh sách khi backend xác nhận. */
+async function handleCreateAdminAccount() {
   const sessionEpoch = adminSessionEpoch
-  if (adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return false
+  const email = adminAccountEmail.value.trim()
+  if (!email || adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return
   adminAccountsBusy.value = true
   adminAccountsError.value = null
   adminAccountsNotice.value = null
   try {
-    const saved = await command(payload)
+    const saved = await createAdminAccount({ email, role: adminAccountRole.value })
     // Khi đăng xuất hoặc đổi phiên trong lúc ghi, không áp dụng kết quả lên tài khoản mới.
-    if (!isCurrentAdminAccountsSession(sessionEpoch)) return false
-    const otherAccounts = adminAccounts.value.filter((account) => account.email !== saved.email)
-    adminAccounts.value = [...otherAccounts, saved].sort(compareAdminAccounts)
-    adminAccountsNotice.value = { key: successKey, params: { email: saved.email } }
-    return true
+    if (!isCurrentAdminAccountsSession(sessionEpoch)) return
+    /** Loại bản ghi trùng email trước khi chèn tài khoản vừa được backend xác nhận. */
+    function isDifferentAccount(account) {
+      return account.email !== saved.email
+    }
+    adminAccounts.value = [...adminAccounts.value.filter(isDifferentAccount), saved].sort(
+      compareAdminAccounts,
+    )
+    adminAccountsNotice.value = { key: 'admin.accounts.created', params: { email: saved.email } }
+    adminAccountEmail.value = ''
+    adminAccountRole.value = 'admin'
   } catch (error) {
     if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
-    return false
   } finally {
     if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
   }
 }
 
-/** Thêm quản trị viên và xóa form sau khi backend xác nhận quyền mới. */
-async function handleCreateAdminAccount() {
+/** Xóa hẳn tài khoản quản trị khỏi PostgreSQL và gỡ khỏi danh sách sau khi backend xác nhận. */
+async function handleDeleteAdminAccount(email) {
   const sessionEpoch = adminSessionEpoch
-  const email = adminAccountEmail.value.trim()
-  if (!email) return
-  const created = await changeAdminAccount(
-    createAdminAccount,
-    { email, role: adminAccountRole.value },
-    'admin.accounts.created',
-  )
-  if (created && isCurrentAdminAccountsSession(sessionEpoch)) {
-    adminAccountEmail.value = ''
-    adminAccountRole.value = 'admin'
+  const targetEmail = String(email || '')
+    .trim()
+    .toLowerCase()
+  if (!targetEmail || adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch))
+    return
+  adminAccountsBusy.value = true
+  adminAccountsError.value = null
+  adminAccountsNotice.value = null
+  try {
+    const result = await deleteAdminAccount(targetEmail)
+    if (!isCurrentAdminAccountsSession(sessionEpoch)) return
+    const removedEmail = String(result?.email || targetEmail).toLowerCase()
+    /** Giữ lại các tài khoản không trùng email vừa bị xóa. */
+    function keepRemainingAccounts(account) {
+      return account.email.toLowerCase() !== removedEmail
+    }
+    adminAccounts.value = adminAccounts.value.filter(keepRemainingAccounts)
+    adminAccountsNotice.value = { key: 'admin.accounts.deleted', params: { email: removedEmail } }
+  } catch (error) {
+    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
+  } finally {
+    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
   }
-}
-
-/** Gửi yêu cầu thu hồi hoặc cấp lại quyền của tài khoản được chọn trong danh sách. */
-function handleAdminAccountStatus(account) {
-  return changeAdminAccount(
-    setAdminAccountStatus,
-    account,
-    account.enabled ? 'admin.accounts.restored' : 'admin.accounts.revoked',
-  )
 }
 
 /** Đổi site tra cứu ở tab Tìm kiếm và nạp lại bộ phận/liên hệ của site mới chọn. */
@@ -1939,13 +1840,17 @@ onUnmounted(cleanupAdminView)
 
 .admin-user-dialog {
   position: fixed;
-  inset: 0;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
   box-sizing: border-box;
-  width: min(560px, calc(100% - 32px));
+  width: min(560px, calc(100vw - 32px));
   height: fit-content;
   max-width: none;
-  max-height: calc(100% - 32px);
-  margin: auto;
+  max-height: calc(100dvh - 32px);
+  margin: 0;
   padding: 0;
   overflow: auto;
   border: 1px solid #dbe5f1;
@@ -2305,75 +2210,7 @@ onUnmounted(cleanupAdminView)
   font-size: 0.88rem;
   color: #64748b;
   line-height: 1.5;
-}
-
-.admin-login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.admin-form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.admin-form-group label {
-  font-size: 0.84rem;
-  font-weight: 600;
-  color: #334155;
-}
-
-.admin-input-box {
-  display: flex;
-  align-items: center;
-  border: 1.5px solid #cbd5e1;
-  border-radius: 10px;
-  background: #f8fafc;
-}
-
-.admin-input-box:focus-within {
-  background: #ffffff;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
-}
-
-.admin-input-icon {
-  display: block;
-  width: 18px;
-  height: 18px;
-  margin-left: 12px;
-  color: #94a3b8;
-  flex-shrink: 0;
-}
-
-.admin-input-box input {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  padding: 11px 12px 11px 10px;
-  font-size: 0.92rem;
-  color: #0f172a;
-  outline: none;
-}
-
-.admin-toggle-eye {
-  border: 0;
-  background: transparent;
-  color: #64748b;
-  padding: 8px 12px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-}
-
-.admin-toggle-eye :deep(.ui-icon) {
-  display: block;
-  width: 18px;
-  height: 18px;
+  margin-bottom: 14px;
 }
 
 .admin-btn-primary {

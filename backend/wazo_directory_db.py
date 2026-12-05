@@ -464,10 +464,7 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
 
     # Trả thông tin chẩn đoán kết nối danh bạ mà không đụng /api/health và không lộ mật khẩu.
     def pool_status(self) -> dict:
-        return {
-            "directory_source": _clean_text(getattr(self.settings, "directory_source", "dird")) or "dird",
-            **self._base_pool_status(),
-        }
+        return self._base_pool_status()
 
     # Thực thi câu truy vấn tham số hóa trên pool và chuẩn hóa lỗi DB thành DirectoryDatabaseUnavailable.
     async def _fetch_records(self, query: str, *args) -> list:

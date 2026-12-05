@@ -79,11 +79,6 @@ function isWazoDirectorySource(item) {
   return Boolean(item?.uuid && (!item.backend || item.backend === 'wazo'))
 }
 
-/** Đọc UUID nguồn danh bạ nội bộ được cấu hình sẵn qua biến môi trường Vite nếu có. */
-function getConfiguredDirectorySourceUuid() {
-  return String(import.meta.env?.VITE_WAZO_DIRECTORY_SOURCE_UUID || '').trim()
-}
-
 /** Kiểm tra thành viên trả về từ backend có khớp đúng bản ghi yêu thích đang bổ sung số không. */
 function matchesFavoriteMember(contact, member, source) {
   if (isWazoUserUuid(contact.uuid)) return member.uuid === contact.uuid
@@ -232,17 +227,9 @@ export class ContactService {
         context,
       )
       const sources = Array.isArray(data?.items) ? data.items.filter(isWazoDirectorySource) : []
-      const configured = getConfiguredDirectorySourceUuid()
-
-      /** Khớp đúng UUID nguồn đã cấu hình trong môi trường chạy, bỏ qua khác biệt hoa/thường. */
-      function matchesConfiguredSource(item) {
-        return String(item.uuid || '').toLowerCase() === configured.toLowerCase()
-      }
-
-      const source = configured
-        ? sources.find(matchesConfiguredSource)
-        : sources.find((item) => item.name === 'wazo_user') ||
-          (sources.length === 1 ? sources[0] : null)
+      const source =
+        sources.find((item) => item.name === 'wazo_user') ||
+        (sources.length === 1 ? sources[0] : null)
       if (!source) throw localizedError('logic.directory.sourceMissing')
       assertSessionContext(context)
       service.directorySource = source

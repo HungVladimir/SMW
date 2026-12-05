@@ -25,7 +25,12 @@ from directory import (
 from oidc import OidcClient, fail, log_oidc_failure
 from payload_crypto import EncryptedPayloadRequest, decode_mobile_payload
 from postgres_store import StorageConflictError, StorageDatabaseUnavailable
-from store import AdminManagementForbidden, Store
+from store import (
+    AdminLastSuperAdminError,
+    AdminManagementForbidden,
+    AdminSelfDeleteError,
+    Store,
+)
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
@@ -47,13 +52,6 @@ class SiteChangeRequestBody(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
-class AdminLoginRequest(BaseModel):
-    """Thông tin đăng nhập cổng quản trị độc lập với phiên Single ID."""
-    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
-    username: str = Field(min_length=1, max_length=128)
-    password: str = Field(min_length=1, max_length=256)
-
-
 class AdminCreateUserRequest(BaseModel):
     """Thông tin Admin cần để tạo một tài khoản tại site được chọn."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
@@ -66,17 +64,10 @@ class AdminCreateUserRequest(BaseModel):
 
 
 class AdminAccountRequest(BaseModel):
-    """Email và vai trò cho thao tác cấp quyền quản trị SmartCall."""
+    """Email (hoặc phần tên trước @ nếu chỉ có một domain) và vai trò cho thao tác cấp quyền Admin."""
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
-    email: str = Field(min_length=3, max_length=254)
+    email: str = Field(min_length=1, max_length=254)
     role: Literal["admin", "super_admin"] = "admin"
-
-
-class AdminAccountStatusRequest(BaseModel):
-    """Trạng thái quyền của một tài khoản Admin đã có trong PostgreSQL."""
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, hide_input_in_errors=True)
-    email: str = Field(min_length=3, max_length=254)
-    enabled: bool = Field(strict=True)
 
 
 class AdminApprovalEmailRequest(BaseModel):
@@ -205,8 +196,6 @@ async def callback(request: Request):
     # Chỉ giao dịch Admin do chính server tạo mới có thể cấp cookie quản trị qua callback dùng chung.
     if is_admin != (transaction.get("purpose") == "admin"):
         fail("STATE_INVALID", "Giao dịch Single ID không khớp với màn hình đăng nhập.", 400)
-    if is_admin and not settings.admin_sso_enabled:
-        fail("ADMIN_SSO_DISABLED", "Chưa bật Single ID cho trang quản trị.", 403)
     if request.query_params.get("error"):
         log_oidc_failure(request_id, "callback", "idp_denied")
         page = "/admin" if is_admin else "/callback"
@@ -526,50 +515,42 @@ async def delete_call_group(group: UUID, request: Request, x_auth_token: str = H
 # Web Admin — kiểm tra phiên, đăng nhập và chọn site
 
 
-# Trả trạng thái phiên quản trị và CSRF token hiện hành.
+# Trả trạng thái phiên quản trị Single ID và CSRF token hiện hành.
 @admin_router.get("/me")
 async def admin_me(request: Request):
     session = await require_admin_session(request)
     return {
         "authenticated": True,
-        "username": session["username"],
+        "username": session["email"],
+        "email": session["email"],
+        "role": session["role"],
         "csrf_token": session["csrf_token"],
         "expires_at": session["expires_at"],
-        **({"role": session["role"]} if session.get("identity") else {}),
     }
 
 
-# Kiểm tra cookie phiên quản trị trong Redis và CSRF cho thao tác ghi.
+# Kiểm tra cookie phiên quản trị trong Redis, CSRF cho thao tác ghi và đối chiếu quyền hiện hành trong PostgreSQL.
 async def require_admin_session(request: Request, csrf: bool = False):
-    settings = request.app.state.settings
     store = request.app.state.store
     session_id = request.cookies.get("smartcall_admin_session")
     session = await store.get("admin_sessions", session_id)
-    # Phiên tạo bằng mật khẩu cũ hết hiệu lực ở chế độ Single ID và ngược lại.
-    if (
-        not session
-        or session.get("expires_at", 0) <= time.time()
-        or bool(session.get("identity")) != settings.admin_sso_enabled
-    ):
-        if settings.admin_sso_enabled:
-            fail("ADMIN_SINGLE_ID_REQUIRED", "Cần đăng nhập Single ID để vào trang quản trị.", 401)
-        fail("ADMIN_SESSION_EXPIRED", "Phiên quản trị không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
+    admin_email = str(session.get("email") or "").strip().casefold() if isinstance(session, dict) else ""
+    if not session or session.get("expires_at", 0) <= time.time() or not admin_email:
+        fail("ADMIN_SINGLE_ID_REQUIRED", "Cần đăng nhập Single ID để vào trang quản trị.", 401)
     if csrf:
         supplied_csrf = request.headers.get("x-csrf-token", "")
         expected_csrf = str(session.get("csrf_token") or "")
         if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
             fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
-    if settings.admin_sso_enabled:
-        # Kiểm tra quyền tại DB trên mỗi request để thu hồi có hiệu lực dù cookie còn hạn.
-        admin = await store.get_active_admin(session["identity"])
-        if not admin:
-            await store.delete("admin_sessions", session_id)
-            fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
-        return {**session, "username": admin["email"], "role": admin["role"]}
-    return session
+    # Kiểm tra lại quyền tại bảng admin_users trên mỗi request để thao tác xóa có hiệu lực ngay dù cookie còn hạn.
+    admin = await store.get_active_admin_by_email(admin_email)
+    if not admin:
+        await store.delete("admin_sessions", session_id)
+        fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
+    return {**session, "username": admin["email"], "email": admin["email"], "role": admin["role"]}
 
 
-# Chỉ phiên Single ID có quyền super_admin hiện hành mới được quản lý quyền của Admin.
+# Chỉ phiên Single ID có quyền super_admin hiện hành mới được quản lý tài khoản Admin.
 async def require_super_admin(request: Request, *, csrf: bool = False):
     session = await require_admin_session(request, csrf=csrf)
     if session.get("role") != "super_admin":
@@ -577,7 +558,7 @@ async def require_super_admin(request: Request, *, csrf: bool = False):
     return session
 
 
-# Kiểm tra email theo đúng các domain đang dùng khi đăng nhập Single ID.
+# Chuẩn hóa email (hoặc local-part khi chỉ có 1 domain Single ID) từ form/API quản trị.
 def _admin_account_email(request: Request, email: str) -> str:
     try:
         return normalize_admin_email(email, request.app.state.settings.allowed_email_domains)
@@ -585,21 +566,21 @@ def _admin_account_email(request: Request, email: str) -> str:
         fail("ADMIN_ACCOUNT_EMAIL_INVALID", str(error), 422)
 
 
-# Liệt kê quyền Admin của Single ID hiện tại cho tab Quản lý Admin.
+# Liệt kê danh sách tài khoản Admin trong PostgreSQL cho tab Quản lý Admin.
 @admin_router.get("/accounts")
 async def admin_accounts(request: Request):
     await require_super_admin(request)
-    items = await request.app.state.store.list_admin_accounts(request.app.state.settings.idp_issuer)
+    items = await request.app.state.store.list_admin_accounts()
     return {"items": items}
 
 
-# Thêm email mới vào danh sách quyền để người đó liên kết bằng phiên Single ID của chính họ.
+# Thêm một tài khoản vào bảng admin_users để đăng nhập /admin qua Single ID.
 @admin_router.post("/accounts", status_code=201)
 async def admin_create_account(body: AdminAccountRequest, request: Request):
     session = await require_super_admin(request, csrf=True)
     email = _admin_account_email(request, body.email)
     try:
-        account = await request.app.state.store.create_admin_account(session["identity"], email, body.role)
+        account = await request.app.state.store.create_admin_account(session["email"], email, body.role)
     except AdminManagementForbidden:
         fail("SUPER_ADMIN_REQUIRED", "Quyền super admin đã thay đổi. Vui lòng tải lại trang.", 403)
     if account is None:
@@ -607,28 +588,27 @@ async def admin_create_account(body: AdminAccountRequest, request: Request):
     return account
 
 
-# Thu hồi hoặc cấp lại quyền mà vẫn giữ danh tính Single ID đã liên kết của tài khoản đích.
-@admin_router.patch("/accounts/status")
-async def admin_set_account_status(body: AdminAccountStatusRequest, request: Request):
+# Xóa hẳn tài khoản quản trị khỏi bảng admin_users; chặn tự xóa và chặn xóa super_admin cuối cùng.
+@admin_router.delete("/accounts/{email}")
+async def admin_delete_account(email: str, request: Request):
     session = await require_super_admin(request, csrf=True)
-    email = _admin_account_email(request, body.email)
-    # Không cho tự thu hồi phiên đang dùng để luôn còn quản trị viên có thể cấp lại quyền.
-    if email == session["username"] and not body.enabled:
-        fail("ADMIN_ACCOUNT_SELF_REVOKE", "Không thể thu hồi quyền của chính mình.", 409)
+    normalized_email = _admin_account_email(request, email)
     try:
-        account = await request.app.state.store.set_admin_enabled(session["identity"], email, body.enabled)
+        deleted = await request.app.state.store.delete_admin_account(session["email"], normalized_email)
     except AdminManagementForbidden:
         fail("SUPER_ADMIN_REQUIRED", "Quyền super admin đã thay đổi. Vui lòng tải lại trang.", 403)
-    if account is None:
-        fail("ADMIN_ACCOUNT_NOT_FOUND", "Không tìm thấy quyền quản trị của email này.", 404)
-    return account
+    except AdminSelfDeleteError:
+        fail("ADMIN_ACCOUNT_SELF_DELETE", "Không thể tự xóa tài khoản quản trị đang sử dụng.", 409)
+    except AdminLastSuperAdminError:
+        fail("ADMIN_LAST_SUPER_ADMIN", "Không thể xóa Super Admin cuối cùng trong hệ thống.", 409)
+    if not deleted:
+        fail("ADMIN_ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản quản trị cho email này.", 404)
+    return {"deleted": True, "email": normalized_email}
 
 
-# Khởi tạo Single ID cho Admin. Callback dùng cùng URL đã đăng ký với IdP của Web.
+# Khởi tạo Single ID cho cổng /admin. Callback dùng cùng URL đã đăng ký với IdP của Web.
 @admin_router.get("/sso/login")
 async def admin_sso_login(request: Request):
-    if not request.app.state.settings.admin_sso_enabled:
-        fail("ADMIN_SSO_DISABLED", "Chưa bật Single ID cho trang quản trị.", 403)
     # Cookie phiên chỉ gửi đến /api/admin nên nhớ phiên trước ở đây để thu hồi sau callback.
     return await _begin_sign_in(request, ADMIN_OIDC_COOKIE, {
         "purpose": "admin",
@@ -636,19 +616,21 @@ async def admin_sso_login(request: Request):
     })
 
 
-# Cấp cookie quản trị sau khi IdP và danh sách quyền PostgreSQL xác nhận đúng người dùng.
+# Cấp cookie quản trị khi email từ IdP nằm trong danh sách smartcall.admin_users.
 async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previous_admin_session: str | None):
     store = request.app.state.store
-    identity = session["identity"]
-    admin = await store.get_active_admin(identity)
-    if not admin and session.get("email_verified") is True:
-        admin = await store.bind_admin_by_verified_email(identity, session["profile"]["email"])
+    email = str(session.get("profile", {}).get("email") or "").strip().casefold()
+    # Không đòi lại claim email_verified hay khóa subject vì oidc.finish() đã xác thực chữ ký IdP và domain.
+    admin = await store.get_active_admin_by_email(email)
     if not admin:
         fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
     settings = request.app.state.settings
     session_id = secrets.token_urlsafe(48)
     await store.put("admin_sessions", session_id, {
-        "identity": identity,
+        "email": admin["email"],
+        "username": admin["email"],
+        "role": admin["role"],
+        "identity": session.get("identity", ""),
         "csrf_token": session["csrf_token"],
         "expires_at": session["expires_at"],
     }, ttl)
@@ -658,51 +640,6 @@ async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previ
     response.set_cookie(
         "smartcall_admin_session", session_id, httponly=True, secure=settings.secure_cookie,
         samesite="lax", max_age=ttl, path="/api/admin",
-    )
-    return response
-
-
-# Đăng nhập tài khoản quản trị cổng /admin bằng cấu hình riêng, độc lập phiên Single ID.
-@admin_router.post("/login")
-async def admin_login(body: AdminLoginRequest, request: Request):
-    settings = request.app.state.settings
-    if settings.admin_sso_enabled:
-        fail("ADMIN_SINGLE_ID_REQUIRED", "Cần đăng nhập Single ID để vào trang quản trị.", 401)
-    configured_user = str(settings.admin_login_username or "").strip()
-    configured_pass = str(settings.admin_login_password or "")
-    if not configured_user or not configured_pass:
-        fail("ADMIN_NOT_CONFIGURED", "Tài khoản quản trị chưa được cấu hình trên backend.", 503)
-    user_ok = secrets.compare_digest(body.username.strip().encode("utf-8"), configured_user.encode("utf-8"))
-    pass_ok = secrets.compare_digest(body.password.encode("utf-8"), configured_pass.encode("utf-8"))
-    if not (user_ok and pass_ok):
-        fail("ADMIN_AUTH_INVALID", "Tên đăng nhập hoặc mật khẩu quản trị không đúng.", 401)
-    ttl = max(1, int(settings.session_ttl))
-    csrf_token = secrets.token_urlsafe(32)
-    expires_at = int(time.time()) + ttl
-    session_id = secrets.token_urlsafe(48)
-    admin_session = {
-        "username": configured_user,
-        "csrf_token": csrf_token,
-        "expires_at": expires_at,
-    }
-    await request.app.state.store.put("admin_sessions", session_id, admin_session, ttl)
-    old_session_id = request.cookies.get("smartcall_admin_session")
-    if old_session_id:
-        await request.app.state.store.delete("admin_sessions", old_session_id)
-    response = JSONResponse({
-        "authenticated": True,
-        "username": configured_user,
-        "csrf_token": csrf_token,
-        "expires_at": expires_at,
-    })
-    response.set_cookie(
-        "smartcall_admin_session",
-        session_id,
-        httponly=True,
-        secure=settings.secure_cookie,
-        samesite="lax",
-        max_age=ttl,
-        path="/api/admin",
     )
     return response
 
@@ -1065,7 +1002,7 @@ async def _directory_contacts_response(
         )
     else:
         snapshot, refresh_state = await directory.contacts(
-            source_id, token, key, refresh, use_dird=bool(presence and not field), site=site,
+            source_id, token, key, refresh, site=site,
         )
     if sql_total is not None:
         result = {"items": [public_contact(row) for row in snapshot.rows]}
@@ -1186,7 +1123,7 @@ async def lifespan(app: FastAPI):
                 # Chỉ mở pool PostgreSQL khi có ít nhất một site dùng nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
                 if settings.has_postgres_directory_site():
                     await app.state.directory_db.start()
-                elif settings.directory_source == "postgres":
+                else:
                     logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
                 yield
             finally:

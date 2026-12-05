@@ -49,66 +49,34 @@ Route trả items, total, offset và có thể kèm notice về dữ liệu bộ
 Luồng Android bắt đầu bằng `POST /api/v1/auth`. Gửi payload từ launcher đã xác thực và dùng token trả về cho danh bạ, tìm kiếm và Yêu thích.
 Xem [tài liệu API Android](doc/TAI_LIEU_API_PUBLIC_CHO_APP.md#3-test-trên-postman) và [Postman Collection](doc/postman/SmartCall_Open_Endpoints.postman_collection.json).
 
-## Bật Single ID cho trang Admin
+## Single ID cho trang Admin (Cách 1)
 
-Để cấp Super Admin ban đầu từ `backend/.env`, thêm email công ty đầy đủ. Có thể khai báo nhiều email, cách nhau bằng dấu phẩy.
+Cổng `/admin` xác thực hoàn toàn bằng Single ID (đã gỡ form và biến đăng nhập mật khẩu cũ). Khi mở `/admin`, trình duyệt tự kiểm tra phiên qua `GET /api/admin/me`; nếu chưa đăng nhập (`401 ADMIN_SINGLE_ID_REQUIRED`) hệ thống tự chuyển hướng tới `/api/admin/sso/login` để xác thực với IdP.
+
+Để cấp Super Admin ban đầu từ `backend/.env`, khai báo địa chỉ email công ty hoặc phần tên tài khoản trước `@` (khi `SMARTCALL_ALLOWED_EMAIL_DOMAINS` chỉ cấu hình một domain), cách nhau bằng dấu phẩy:
 
 ```env
-SMARTCALL_ADMIN_SSO_ENABLED=true
-SMARTCALL_SUPER_ADMIN_EMAILS=admin@example.test
+SMARTCALL_SUPER_ADMIN_EMAILS=admin1,admin2@example.test
 ```
 
-Thay email ví dụ bằng email thuộc miền đang cấu hình trong `SMARTCALL_ALLOWED_EMAIL_DOMAINS`. Khởi động lại backend rồi mở `/admin`. Backend tạo dòng `super_admin` cho email mới, sau đó gắn `issuer` và `subject` ở lần đăng nhập Single ID đầu tiên nếu IdP gửi `email_verified: true`. Khi vào được bảng điều khiển, mở **Quản lý Admin** để cấp vai trò `admin` hoặc `super_admin`, thu hồi và cấp lại quyền.
+Khởi động lại backend để tạo/nâng cấp bảng `smartcall.admin_users` (`email`, `role`, `created_by`, `created_at`) và tự thêm các tài khoản chưa tồn tại vào cơ sở dữ liệu với vai trò `super_admin`. Khi đăng nhập IdP quay lại `/api/auth/callback`, backend đối chiếu trực tiếp `email` trong ID token (đã xác thực chữ ký JWKS và domain hợp lệ) với bảng `smartcall.admin_users` — không cần cột `subject` hay cờ `email_verified: true`. Nếu không có tên trong bảng, hệ thống chuyển về `/admin?error=ADMIN_ACCESS_DENIED` và dừng ở thông báo từ chối truy cập.
 
-Email đã tồn tại trong PostgreSQL giữ nguyên vai trò và trạng thái khi khởi động lại. Thu hồi trong tab quản lý có hiệu lực dù email vẫn nằm trong `.env`. Xóa email khỏi `.env` chỉ ngừng cấp từ cấu hình. Mỗi Super Admin phải nhờ Super Admin khác nếu cần thu hồi quyền của chính mình.
+Khi đã vào bảng điều khiển với vai trò `super_admin`, mở tab **Quản lý Admin** để:
 
-### Cấp quyền trực tiếp trong PostgreSQL
+- Thêm tài khoản `admin` hoặc `super_admin` theo email hoặc tên tài khoản trước `@`.
+- Xóa trực tiếp tài khoản khỏi `smartcall.admin_users` (`DELETE /api/admin/accounts/{email}`); hệ thống chặn tự xóa chính mình và chặn xóa `super_admin` cuối cùng, đồng thời từ chối phiên cũ ngay ở request kế tiếp.
 
-Khi IdP thiếu `email_verified: true`, dùng cặp `issuer` và `subject` đã xác minh. Nếu email đã được khởi tạo từ `.env` hoặc trang quản trị, dùng `UPDATE` cho dòng email và issuer đó để gắn `subject`, với điều kiện `subject IS NULL`. Khi email chưa có trong bảng, dùng các bước sau.
+### Cấp quyền trực tiếp trong PostgreSQL (tùy chọn)
 
-1. Khởi động backend để tạo bảng `smartcall.admin_users` trong schema đã cấu hình. Nếu tài khoản đã dùng Single ID trên Web, tra danh tính đã lưu theo email trong DBeaver.
+Khi cần thêm thủ công trong DBeaver, chèn trực tiếp email viết thường vào `smartcall.admin_users` (thay `smartcall` nếu `SMARTCALL_PG_SCHEMA` dùng tên khác):
 
-   ```sql
-   SELECT identity
-   FROM smartcall.user_site_assignments
-   WHERE LOWER(email) = LOWER('admin@example.test')
-   UNION
-   SELECT identity
-   FROM smartcall.sso_registration_requests
-   WHERE LOWER(email) = LOWER('admin@example.test');
-   ```
+```sql
+INSERT INTO smartcall.admin_users (email, role, created_by)
+VALUES (LOWER('admin@example.test'), 'super_admin', CURRENT_USER)
+ON CONFLICT (email) DO NOTHING;
+```
 
-   Danh tính Single ID có dạng `["issuer","subject"]`. Chọn dòng có `issuer` đúng với IdP hiện tại và sao chép nguyên giá trị thứ hai làm `subject`. Nếu chưa có dòng tương ứng, đăng nhập Web bằng Single ID hiện tại rồi tra lại, hoặc xin cặp `iss` và `sub` từ quản trị viên IdP. Thay `smartcall` nếu `SMARTCALL_PG_SCHEMA` dùng tên khác.
-
-   Với email đã có trong `admin_users` và đang chờ liên kết, dùng câu sau rồi mở `/admin`.
-
-   ```sql
-   UPDATE smartcall.admin_users
-   SET subject = '<subject đã xác minh>'
-   WHERE email = LOWER('admin@example.test')
-     AND issuer = '<issuer thực tế từ ID token>'
-     AND subject IS NULL
-   RETURNING email, role, enabled;
-   ```
-
-2. Thêm tài khoản vào bảng quyền. Dùng `admin` cho quyền vận hành hằng ngày hoặc `super_admin` để đánh dấu tài khoản quản trị cấp cao.
-
-   ```sql
-   INSERT INTO smartcall.admin_users (email, issuer, subject, role, created_by)
-   VALUES (
-       LOWER('admin@example.test'),
-       '<issuer thực tế từ ID token>',
-       '<subject của chính quản trị viên>',
-       'super_admin',
-       CURRENT_USER
-   );
-   ```
-
-   Có thể để `subject` là `NULL` khi IdP gửi `email_verified: true`. Backend sẽ gắn `subject` sau lần đăng nhập đầu tiên bằng đúng email và issuer được cấp quyền. Nếu IdP thiếu claim này, dùng `subject` đã xác minh. Hiện tại cả hai vai trò đều dùng cùng các chức năng trong trang Admin.
-3. Đặt `SMARTCALL_ADMIN_SSO_ENABLED=true` trong `backend/.env`, khởi động lại FastAPI rồi mở `/admin`. Trang dùng lại callback Single ID `/api/auth/callback` đã đăng ký. Khi có phiên Admin hợp lệ, trang vào thẳng bảng điều khiển.
-4. Thử một người có quyền, một người không có quyền và một phiên Web thường đang mở ở tab khác. Khi cần thu hồi, đặt `enabled = false` cho đúng dòng. Lần gọi Admin tiếp theo sẽ bị từ chối.
-
-Trong giai đoạn nghiệm thu, có thể đặt `SMARTCALL_ADMIN_SSO_ENABLED=false` và khởi động lại backend để dùng lại tài khoản Admin đã cấu hình. Sau khi xác nhận ổn định trên máy công ty sẽ gỡ form và biến mật khẩu cũ.
+Để gỡ quyền trực tiếp trong DB, dùng `DELETE FROM smartcall.admin_users WHERE email = LOWER('admin@example.test');`. Lần gọi API Admin tiếp theo của phiên đang mở sẽ lập tức trả `403 ADMIN_ACCESS_DENIED`.
 
 ## Đọc code từ đâu
 

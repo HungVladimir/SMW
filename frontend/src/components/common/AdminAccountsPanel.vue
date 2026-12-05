@@ -2,10 +2,12 @@
   <div class="admin-accounts">
     <form class="account-form" @submit.prevent="$emit('add')">
       <label class="account-field">
-        <span>{{ t('common.email') }}</span>
+        <span>{{ t('admin.accounts.identifier') }}</span>
         <input
           v-model="email"
-          type="email"
+          type="text"
+          inputmode="email"
+          :placeholder="t('admin.accounts.identifierPlaceholder')"
           autocomplete="off"
           maxlength="254"
           required
@@ -39,34 +41,30 @@
                   : 'admin.accounts.adminRole',
               )
             }}</span>
-            <span :class="{ 'account-active': account.enabled && account.linked }">
-              {{ t(accountStatusKey(account)) }}
-            </span>
           </div>
         </div>
         <div v-if="confirmation === account.email" class="account-confirm">
-          <span>{{ t('admin.accounts.confirmRevoke', { email: account.email }) }}</span>
-          <button type="button" class="account-button" :disabled="busy" @click="cancelRevoke">
+          <span>{{ t('admin.accounts.confirmDelete', { email: account.email }) }}</span>
+          <button type="button" class="account-button" :disabled="busy" @click="cancelDelete">
             {{ t('common.cancel') }}
           </button>
           <button
             type="button"
             class="account-button account-button--danger"
             :disabled="busy"
-            @click="confirmRevoke(account.email)"
+            @click="confirmDelete(account.email)"
           >
-            {{ t('admin.accounts.revoke') }}
+            {{ t('admin.accounts.delete') }}
           </button>
         </div>
         <button
           v-else-if="account.email !== currentEmail"
           type="button"
-          class="account-button"
-          :class="{ 'account-button--danger': account.enabled }"
+          class="account-button account-button--danger"
           :disabled="busy"
-          @click="handleAccountAction(account)"
+          @click="requestDeleteConfirm(account.email)"
         >
-          {{ t(account.enabled ? 'admin.accounts.revoke' : 'admin.accounts.restore') }}
+          {{ t('admin.accounts.delete') }}
         </button>
         <span v-else class="account-current">{{ t('admin.accounts.current') }}</span>
       </li>
@@ -80,36 +78,25 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import { t } from '@/i18n/index.js'
 
 defineProps({ items: { type: Array, required: true }, currentEmail: String, busy: Boolean })
-const emit = defineEmits(['add', 'status-change'])
+const emit = defineEmits(['add', 'delete'])
 const email = defineModel('email', { type: String, required: true })
 const role = defineModel('role', { type: String, required: true })
 const confirmation = ref('')
 
-/** Chọn nhãn theo trạng thái quyền và việc liên kết tài khoản Single ID. */
-function accountStatusKey(account) {
-  if (!account.enabled) return 'admin.accounts.disabled'
-  return account.linked ? 'admin.accounts.active' : 'admin.accounts.awaitingLink'
+/** Mở bước xác nhận ngay tại dòng tài khoản trước khi xóa khỏi PostgreSQL. */
+function requestDeleteConfirm(accountEmail) {
+  confirmation.value = accountEmail
 }
 
-/** Cấp lại quyền ngay theo yêu cầu, còn thu hồi cần xác nhận email trước khi gửi. */
-function handleAccountAction(account) {
-  if (account.enabled) {
-    confirmation.value = account.email
-    return
-  }
-  cancelRevoke()
-  emit('status-change', { email: account.email, enabled: true })
-}
-
-/** Đóng khu vực xác nhận thu hồi mà không gửi yêu cầu ghi. */
-function cancelRevoke() {
+/** Đóng hộp xác nhận xóa khi quản trị viên hủy thao tác. */
+function cancelDelete() {
   confirmation.value = ''
 }
 
-/** Gửi đúng tài khoản đã xác nhận cho view thực hiện thao tác thu hồi. */
-function confirmRevoke(accountEmail) {
-  cancelRevoke()
-  emit('status-change', { email: accountEmail, enabled: false })
+/** Gửi đúng email đã xác nhận cho view gọi API xóa tài khoản Admin. */
+function confirmDelete(accountEmail) {
+  cancelDelete()
+  emit('delete', accountEmail)
 }
 </script>
 
