@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng kiểu định danh Wazo
+
+- Tái hiện hai lỗi `42883` với schema Wazo mô phỏng có `userfeatures.uuid` và `tenant_uuid` là `varchar`. Bản sửa để PostgreSQL suy kiểu tham số theo cột Wazo và chỉ đổi sang `text` khi ghép với bảng mã nhân viên SmartCall.
+- Chạy lại câu SQL trên cả schema `varchar` và schema `uuid` cục bộ. Tìm email Android và tải thành viên Bộ phận Web đều đạt. 156 test backend đạt. Chưa kiểm tra trên PostgreSQL của công ty.
+
 ## Kiểm chứng tìm mới danh bạ Web
 
 - Kiểm thử ASGI xác nhận tìm chung và xem thành viên Bộ phận đọc mới khi user đã bị xóa, menu tên bộ phận vẫn báo `cached`, đồng thời `/api/v1/users` và `/api/v1/search` giữ hợp đồng Android.

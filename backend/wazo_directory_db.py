@@ -31,6 +31,7 @@ ORDER BY u.id ASC, l.id ASC, e.id ASC;
 
 # Giữ máy lẻ đầu tiên của từng user trước khi tìm kiếm, như danh bạ Web dùng snapshot.
 # Schema SmartCall lấy từ cấu hình đã kiểm tra tên định danh, mọi giá trị tìm kiếm đi qua tham số.
+# Wazo lưu UUID dạng varchar. Để PostgreSQL suy kiểu tham số từ cột Wazo, chỉ đổi sang text khi ghép bảng SmartCall.
 WEB_CONTACTS_SQL = r"""
 WITH contacts AS (
     SELECT DISTINCT ON (u.id)
@@ -49,8 +50,8 @@ WITH contacts AS (
         AND e.commented = 0
         AND BTRIM(e.exten) <> ''
     LEFT JOIN {schema}.directory_employee_ids profile
-        ON profile.tenant = $1::uuid::text AND profile.user_uuid = u.uuid::text
-    WHERE u.tenant_uuid = $1::uuid AND u.commented = 0 AND u.uuid <> $2::uuid
+        ON profile.tenant = u.tenant_uuid::text AND profile.user_uuid = u.uuid::text
+    WHERE u.tenant_uuid = $1 AND u.commented = 0 AND u.uuid <> $2
     ORDER BY u.id, l.id, e.id
 ), normalized AS (
     SELECT contacts.*,
@@ -117,6 +118,7 @@ OFFSET (
 """.strip()
 
 # Tìm danh bạ Android trong tenant đã xác minh, loại chủ token và chọn một máy lẻ hoạt động cho mỗi user.
+# Tham số UUID chủ token dùng kiểu của cột Wazo để hỗ trợ schema lưu định danh dạng varchar.
 SEARCH_USERS_SQL = """
 SELECT DISTINCT ON (u.id)
     u.id,
@@ -135,7 +137,7 @@ JOIN extensions e ON le.extension_id = e.id
     AND BTRIM(e.exten) <> ''
 WHERE u.tenant_uuid = $1
     AND u.commented = 0
-    AND u.uuid <> $4::uuid
+    AND u.uuid <> $4
     AND (
         u.firstname ILIKE $2
         OR u.lastname ILIKE $2
