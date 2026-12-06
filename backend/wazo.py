@@ -1533,22 +1533,13 @@ class WazoClient:
         await self.store.set_registration_approved(to_site.tenant_uuid, email, reviewer_username, approved=True)
 
         async with self.admin_token_scope("smartcall-site-change-provision", expiration=120, site=to_site) as to_token:
-            existing_to_mapping = await self.store.mapping(identity, to_site.tenant_uuid)
-            stale_to_mapping = None
-            to_user = None
-            if existing_to_mapping:
-                to_user = await self.request(
-                    "GET",
-                    "/api/confd/1.1/users/" + existing_to_mapping["user_uuid"],
-                    token=to_token,
-                    allow_not_found=True,
-                    site=to_site,
-                )
-                if to_user is None:
-                    stale_to_mapping = existing_to_mapping
-                    existing_to_mapping = None
-            if to_user is None:
-                to_user = await self.find_email(email, to_token, site=to_site, allow_other_tenant=True)
+            to_user, existing_to_mapping, stale_to_mapping = await self.find_provisioning_user(
+                identity,
+                email,
+                to_token,
+                site=to_site,
+                allow_other_tenant=True,
+            )
 
             default_username = self.username_from_email(email)
             if to_user is None:
@@ -1588,8 +1579,9 @@ class WazoClient:
                 await self.store.remember_employee_id(to_site.tenant_uuid, to_user["uuid"], employee_id)
             return to_user["uuid"], resolved_username
 
-    # Thực thi chuyển site có khóa phân tán và trạng thái trung gian để thử lại bước cấp tài khoản đích.
-    async def execute_site_change(self, request_id: str, reviewer_username: str, *, expected_source_uuid=None) -> dict:
+    # Nhóm helper chuyển site: xếp theo đúng trình tự chạy của execute_site_change() bên dưới.
+    # Bước 1: Đọc yêu cầu chuyển site và xác nhận còn ở trạng thái hợp lệ (pending hoặc migration_partial).
+    async def _load_executable_site_change(self, request_id: str) -> dict:
         if not self.settings.wazo_provisioning_enabled:
             fail("WAZO_DISABLED", "Cấp tài khoản Wazo đang tắt trong cấu hình backend.", 409)
         req = await self.store.get_site_change_request(request_id)
@@ -1597,7 +1589,10 @@ class WazoClient:
             fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
         if req.get("status") not in ("pending", "migration_partial"):
             fail("SITE_CHANGE_INVALID_STATUS", "Yêu cầu chuyển site đã được xử lý trước đó.", 409)
+        return req
 
+    # Bước 2: Phân giải site nguồn/đích của yêu cầu và kiểm tra sẵn sàng thông tin đăng nhập admin.
+    def _resolve_site_change_endpoints(self, req: dict) -> tuple:
         from_site = self.settings.site_by_key(req.get("from_site"))
         to_site = self.settings.site_by_key(req.get("to_site"))
         if from_site is None or to_site is None:
@@ -1605,132 +1600,199 @@ class WazoClient:
         self._ensure_admin_configured(site=to_site)
         if req.get("status") == "pending":
             self._ensure_admin_configured(site=from_site)
+        return from_site, to_site
 
-        identity = normalize_pg_identity(req["identity"])
+    # Bước 3: Giữ lần lượt khóa danh tính chuyển site và khóa kho máy lẻ site đích; luôn nhả khóa đầu nếu khóa sau bận hoặc ném lỗi.
+    async def _acquire_site_change_locks(self, identity: str, to_site):
         # Khóa theo từng danh tính và kho số site đích để chặn duyệt trùng hoặc cấp trùng máy lẻ đồng thời.
         site_lock = self.store.redis.lock(self.store.key("site_change", identity), timeout=180, blocking_timeout=0)
         if not await site_lock.acquire(blocking=False):
             fail("SITE_CHANGE_BUSY", "Đang xử lý yêu cầu chuyển site cho tài khoản này. Vui lòng thử lại sau.", 409)
-        provision_lock = self.store.redis.lock(self.store.key("provision", to_site.tenant_uuid), timeout=180, blocking_timeout=0)
-        if not await provision_lock.acquire(blocking=False):
-            await self._release_lock_best_effort(site_lock)
-            fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác ở site đích. Vui lòng thử lại sau.", 409)
-
+        # Bọc toàn bộ phần lấy khóa site đích: nếu Redis ném lỗi hoặc khóa đang bận, phải nhả ngay site_lock thay vì giữ tới hết TTL 180s.
         try:
-            # Đọc lại yêu cầu bên trong khóa để tránh chạy lặp khi hai yêu cầu duyệt đến sát nhau.
-            req = await self.store.get_site_change_request(request_id)
-            if not req:
-                fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
-            if req.get("status") not in ("pending", "migration_partial"):
-                fail("SITE_CHANGE_INVALID_STATUS", "Yêu cầu chuyển site đã được xử lý trước đó.", 409)
+            provision_lock = self.store.redis.lock(
+                self.store.key("provision", to_site.tenant_uuid),
+                timeout=180,
+                blocking_timeout=0,
+            )
+            if not await provision_lock.acquire(blocking=False):
+                fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác ở site đích. Vui lòng thử lại sau.", 409)
+        except Exception:
+            await self._release_lock_best_effort(site_lock)
+            raise
+        return site_lock, provision_lock
 
-            email = str(req.get("email") or "").strip().casefold()
-            employee_id = str(req.get("employee_id") or "").strip()
+    # Kiểm tra trước cho luồng Android: xác nhận UUID nguồn còn khớp và site đích còn username/số trống trước khi xóa user cũ.
+    async def _preflight_mobile_site_change(
+        self,
+        email: str,
+        old_user_uuid: str,
+        to_site,
+        expected_source_uuid: str,
+    ) -> None:
+        # Android chỉ được xóa UUID đã đối chiếu, kể cả khi Web xử lý song song.
+        if not expected_source_uuid or old_user_uuid != expected_source_uuid:
+            fail("SITE_CHANGE_CONFLICT", "Tài khoản site nguồn đã thay đổi.", 409)
+        # Phát hiện sớm site đích hết số hoặc sai cấu hình khi tài khoản nguồn vẫn còn dùng được.
+        async with self.admin_token_scope("smartcall-mobile-preflight", site=to_site) as to_token:
+            username = self.username_from_email(email)
+            if await self.find_username(username, to_token, site=to_site):
+                fail("WAZO_USERNAME_EXISTS", "Username đã tồn tại trên tổng đài site đích.", 409)
+            context = await self.load_provisioning_context(to_token, site=to_site)
+            await self.load_sip_templates(to_token, site=to_site)
+            await self.choose_extension_number(context, to_token, site=to_site)
 
-            if req["status"] == "pending":
-                assignment = await self.store.get_site_assignment(identity)
-                old_user_uuid = ""
-                if assignment and assignment.get("site_key") == from_site.key and assignment.get("user_uuid"):
-                    old_user_uuid = str(assignment["user_uuid"]).strip()
-                if not old_user_uuid:
-                    old_mapping = await self.store.mapping(identity, from_site.tenant_uuid)
-                    if old_mapping and old_mapping.get("user_uuid"):
-                        old_user_uuid = str(old_mapping["user_uuid"]).strip()
+    # Bước 4: Gỡ tài khoản tại site cũ, dọn dữ liệu tenant cũ và ghi trạng thái trung gian migration_partial/pending_provision.
+    async def _deprovision_source_site_for_migration(
+        self,
+        request_id: str,
+        identity: str,
+        email: str,
+        employee_id: str,
+        from_site,
+        to_site,
+        reviewer_username: str,
+        expected_source_uuid,
+    ) -> str:
+        assignment = await self.store.get_site_assignment(identity)
+        old_user_uuid = ""
+        if assignment and assignment.get("site_key") == from_site.key and assignment.get("user_uuid"):
+            old_user_uuid = str(assignment["user_uuid"]).strip()
+        if not old_user_uuid:
+            old_mapping = await self.store.mapping(identity, from_site.tenant_uuid)
+            if old_mapping and old_mapping.get("user_uuid"):
+                old_user_uuid = str(old_mapping["user_uuid"]).strip()
 
-                if expected_source_uuid is not None:
-                    # Android chỉ được xóa UUID đã đối chiếu, kể cả khi Web xử lý song song.
-                    if not expected_source_uuid or old_user_uuid != expected_source_uuid:
-                        fail("SITE_CHANGE_CONFLICT", "Tài khoản site nguồn đã thay đổi.", 409)
-                    # Phát hiện sớm site đích hết số hoặc sai cấu hình khi tài khoản nguồn vẫn còn dùng được.
-                    async with self.admin_token_scope("smartcall-mobile-preflight", site=to_site) as to_token:
-                        username = self.username_from_email(email)
-                        if await self.find_username(username, to_token, site=to_site):
-                            fail("WAZO_USERNAME_EXISTS", "Username đã tồn tại trên tổng đài site đích.", 409)
-                        context = await self.load_provisioning_context(to_token, site=to_site)
-                        await self.load_sip_templates(to_token, site=to_site)
-                        await self.choose_extension_number(context, to_token, site=to_site)
+        if expected_source_uuid is not None:
+            await self._preflight_mobile_site_change(email, old_user_uuid, to_site, expected_source_uuid)
 
-                async with self.admin_token_scope("smartcall-site-change-deprovision", expiration=120, site=from_site) as from_token:
-                    if not old_user_uuid and email:
-                        found_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
-                        if found_old and found_old.get("uuid"):
-                            old_user_uuid = str(found_old["uuid"]).strip()
+        async with self.admin_token_scope("smartcall-site-change-deprovision", expiration=120, site=from_site) as from_token:
+            if not old_user_uuid and email:
+                found_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
+                if found_old and found_old.get("uuid"):
+                    old_user_uuid = str(found_old["uuid"]).strip()
 
-                    if not employee_id and old_user_uuid:
-                        emp_map = await self.store.employee_ids(from_site.tenant_uuid)
-                        employee_id = str(emp_map.get(old_user_uuid) or "").strip()
+            if not employee_id and old_user_uuid:
+                emp_map = await self.store.employee_ids(from_site.tenant_uuid)
+                employee_id = str(emp_map.get(old_user_uuid) or "").strip()
 
-                    deleted_auth_user = False
-                    if old_user_uuid:
-                        deprov_result = await self.deprovision_user_in_site(from_site, old_user_uuid, from_token)
-                        deleted_auth_user = bool(deprov_result.get("deleted_auth_user"))
-                        # Nếu UUID cũ đã không còn trên Wazo nhưng vẫn còn user trùng email tại site cũ, dọn nốt để giải phóng auth_email.
-                        if expected_source_uuid is None and not deprov_result["deleted_user"] and email:
-                            fallback_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
-                            if fallback_old and fallback_old.get("uuid") and fallback_old["uuid"] != old_user_uuid:
-                                fallback_res = await self.deprovision_user_in_site(from_site, fallback_old["uuid"], from_token)
-                                deleted_auth_user = deleted_auth_user or bool(fallback_res.get("deleted_auth_user"))
-                    if expected_source_uuid is None and email and not deleted_auth_user:
-                        await self._cleanup_orphaned_auth_users_by_email(email, from_token, site=from_site)
+            deleted_auth_user = False
+            if old_user_uuid:
+                deprov_result = await self.deprovision_user_in_site(from_site, old_user_uuid, from_token)
+                deleted_auth_user = bool(deprov_result.get("deleted_auth_user"))
+                # Nếu UUID cũ đã không còn trên Wazo nhưng vẫn còn user trùng email tại site cũ, dọn nốt để giải phóng auth_email.
+                if expected_source_uuid is None and not deprov_result["deleted_user"] and email:
+                    fallback_old = await self.find_email(email, from_token, site=from_site, allow_other_tenant=True)
+                    if fallback_old and fallback_old.get("uuid") and fallback_old["uuid"] != old_user_uuid:
+                        fallback_res = await self.deprovision_user_in_site(from_site, fallback_old["uuid"], from_token)
+                        deleted_auth_user = deleted_auth_user or bool(fallback_res.get("deleted_auth_user"))
+            if expected_source_uuid is None and email and not deleted_auth_user:
+                await self._cleanup_orphaned_auth_users_by_email(email, from_token, site=from_site)
 
-                await self.store.purge_tenant_user_data(
-                    from_site.tenant_uuid,
-                    identity=identity,
-                    user_uuid=old_user_uuid,
-                    email=email,
-                )
-                # Ghi nhận migration_partial + pending_provision trước khi sang site đích để retry an toàn nếu bước sau lỗi.
+        await self.store.purge_tenant_user_data(
+            from_site.tenant_uuid,
+            identity=identity,
+            user_uuid=old_user_uuid,
+            email=email,
+        )
+        # Ghi nhận migration_partial + pending_provision trước khi sang site đích để retry an toàn nếu bước sau lỗi.
+        await self.store.update_site_change_status(
+            request_id,
+            status="migration_partial",
+            reviewed_by=reviewer_username,
+            error_detail="",
+            from_status="pending",
+        )
+        await self.store.upsert_site_assignment(
+            identity,
+            email,
+            to_site.key,
+            to_site.tenant_uuid,
+            "",
+            status="pending_provision",
+        )
+        return employee_id
+
+    # Bước 5: Cấp user ở site đích (ghi nhận error_detail khi lỗi để thử lại), kích hoạt assignment và chốt approved.
+    async def _finalize_destination_migration(
+        self,
+        request_id: str,
+        req: dict,
+        identity: str,
+        email: str,
+        employee_id: str,
+        to_site,
+        reviewer_username: str,
+        provision_lock,
+    ) -> dict:
+        try:
+            new_user_uuid, _ = await self._provision_destination_user_for_migration(
+                req, identity, email, employee_id, to_site, reviewer_username, provision_lock,
+            )
+        except Exception as error:
+            try:
                 await self.store.update_site_change_status(
                     request_id,
                     status="migration_partial",
                     reviewed_by=reviewer_username,
-                    error_detail="",
-                    from_status="pending",
+                    error_detail=_safe_error_detail(error),
+                    from_status="migration_partial",
                 )
-                await self.store.upsert_site_assignment(
+            except Exception as record_error:
+                logger.warning("Không lưu được error_detail cho migration_partial (%s).", type(record_error).__name__)
+            raise
+
+        await self.store.upsert_site_assignment(
+            identity,
+            email,
+            to_site.key,
+            to_site.tenant_uuid,
+            new_user_uuid,
+            status="active",
+        )
+        updated_request = await self.store.update_site_change_status(
+            request_id,
+            status="approved",
+            reviewed_by=reviewer_username,
+            error_detail="",
+            from_status="migration_partial",
+        )
+        if not updated_request:
+            fail("SITE_CHANGE_INVALID_STATUS", "Không thể hoàn tất trạng thái yêu cầu chuyển site.", 409)
+        return updated_request
+
+    # Thực thi chuyển site có khóa phân tán và trạng thái trung gian để thử lại bước cấp tài khoản đích.
+    async def execute_site_change(self, request_id: str, reviewer_username: str, *, expected_source_uuid=None) -> dict:
+        req = await self._load_executable_site_change(request_id)
+        from_site, to_site = self._resolve_site_change_endpoints(req)
+        identity = normalize_pg_identity(req["identity"])
+        site_lock, provision_lock = await self._acquire_site_change_locks(identity, to_site)
+        try:
+            # Đọc lại yêu cầu bên trong khóa để tránh chạy lặp khi hai yêu cầu duyệt đến sát nhau.
+            req = await self._load_executable_site_change(request_id)
+            email = str(req.get("email") or "").strip().casefold()
+            employee_id = str(req.get("employee_id") or "").strip()
+            if req["status"] == "pending":
+                employee_id = await self._deprovision_source_site_for_migration(
+                    request_id,
                     identity,
                     email,
-                    to_site.key,
-                    to_site.tenant_uuid,
-                    "",
-                    status="pending_provision",
+                    employee_id,
+                    from_site,
+                    to_site,
+                    reviewer_username,
+                    expected_source_uuid,
                 )
-
-            try:
-                new_user_uuid, _ = await self._provision_destination_user_for_migration(
-                    req, identity, email, employee_id, to_site, reviewer_username, provision_lock,
-                )
-            except Exception as error:
-                try:
-                    await self.store.update_site_change_status(
-                        request_id,
-                        status="migration_partial",
-                        reviewed_by=reviewer_username,
-                        error_detail=_safe_error_detail(error),
-                        from_status="migration_partial",
-                    )
-                except Exception as record_error:
-                    logger.warning("Không lưu được error_detail cho migration_partial (%s).", type(record_error).__name__)
-                raise
-
-            await self.store.upsert_site_assignment(
+            return await self._finalize_destination_migration(
+                request_id,
+                req,
                 identity,
                 email,
-                to_site.key,
-                to_site.tenant_uuid,
-                new_user_uuid,
-                status="active",
+                employee_id,
+                to_site,
+                reviewer_username,
+                provision_lock,
             )
-            updated_request = await self.store.update_site_change_status(
-                request_id,
-                status="approved",
-                reviewed_by=reviewer_username,
-                error_detail="",
-                from_status="migration_partial",
-            )
-            if not updated_request:
-                fail("SITE_CHANGE_INVALID_STATUS", "Không thể hoàn tất trạng thái yêu cầu chuyển site.", 409)
-            return updated_request
         finally:
             try:
                 await self._release_lock_best_effort(provision_lock)
@@ -1867,8 +1929,8 @@ class WazoClient:
                     detail=_build_site_change_conflict_detail(candidate_site, target_site, pending_req),
                 )
 
-    # Cấp phát có khóa phân tán theo site đích; kiểm tra gán site chống đăng nhập chéo site và giữ tương thích đơn site.
-    async def provision(self, session, client_id, *, site=None):
+    # Chuẩn bị thông tin site đích và kiểm tra phân bổ site để chặn sớm đăng nhập chéo site trước khi giữ khóa kho số.
+    async def _prepare_provision_target(self, session, site):
         settings = self.settings
         if not settings.wazo_provisioning_enabled:
             fail("WAZO_DISABLED", "Đã xác thực Single ID. Cấp phiên Wazo đang tắt trong cấu hình backend.", 409)
@@ -1878,7 +1940,7 @@ class WazoClient:
         identity = normalize_pg_identity(session["identity"])
         profile = session["profile"]
         clean_email = str(profile.get("email") or "").strip().casefold()
-        sites = settings.get_sites()
+        multi_site = len(settings.get_sites()) > 1
 
         # Kiểm tra phân bổ site trước khi khóa kho số của site đích để chặn sớm trường hợp lệch site.
         assignment = await self.store.get_site_assignment(identity)
@@ -1894,8 +1956,259 @@ class WazoClient:
             and assignment.get("site_key") == target_site.key
             and assignment.get("status") == "pending_provision"
         )
-        if assignment is None and len(sites) > 1:
+        if assignment is None and multi_site:
             await self._backfill_assignment_from_other_site_mappings(identity, clean_email, target_site)
+        return target_site, identity, profile, clean_email, assignment, was_pending_provision, multi_site
+
+    # Tìm tài khoản Wazo trên site đích (hoặc phát hiện xung đột site/tenant khác) và kiểm tra cổng phê duyệt đăng ký mới.
+    async def _resolve_or_gate_provision_user(
+        self,
+        identity,
+        profile,
+        clean_email,
+        assignment,
+        was_pending_provision,
+        multi_site,
+        target_site,
+        admin_token,
+    ):
+        issuer, subject = split_identity(identity)
+        digest = hashlib.sha256(identity.encode()).hexdigest()
+        marker = "smartcall:sso:" + digest
+        # Chấp nhận thêm hash theo định dạng cũ (iss\0sub) để không mất liên kết tài khoản Wazo đã cấp trước đó.
+        legacy_markers = {marker}
+        if subject:
+            legacy_identity = f"{issuer}\0{subject}"
+            legacy_markers.add("smartcall:sso:" + hashlib.sha256(legacy_identity.encode()).hexdigest())
+        default_username = self.username_from_email(profile["email"])
+        user, mapping, stale_mapping = await self.find_provisioning_user(
+            identity,
+            profile["email"],
+            admin_token,
+            site=target_site,
+            allow_other_tenant=multi_site,
+        )
+
+        # Nếu chưa có assignment và chưa có user tại site đích ở chế độ multi-site, kiểm tra toàn bộ các site trước khi duyệt/tạo mới.
+        if assignment is None and not user and multi_site:
+            matched_site, matched_user, other_tenant_uuid = await self.find_email_across_sites(
+                clean_email, admin_token, token_site=target_site,
+            )
+            if matched_site is not None and matched_user is not None and matched_site.key != target_site.key:
+                await self.store.upsert_site_assignment(
+                    identity,
+                    clean_email,
+                    matched_site.key,
+                    matched_site.tenant_uuid,
+                    str(matched_user.get("uuid") or ""),
+                    status="active",
+                )
+                pending_req = await self.store.get_open_site_change_request(identity)
+                raise HTTPException(
+                    409,
+                    detail=_build_site_change_conflict_detail(matched_site, target_site, pending_req),
+                )
+            if other_tenant_uuid:
+                fail(
+                    "WAZO_EMAIL_OTHER_TENANT",
+                    "Email tồn tại ở tenant khác. Kiểm tra tenant đích; không tự liên kết hoặc tạo trùng.",
+                    409,
+                )
+
+        # Tài khoản bị khóa hoặc thuộc tenant khác không được phép liên kết vào phiên hiện tại.
+        if user and (user.get("tenant_uuid") not in (None, target_site.tenant_uuid) or user.get("enabled") is False):
+            fail("WAZO_USER_UNAVAILABLE", "Tài khoản Wazo bị khóa hoặc không thuộc tenant cấu hình.", 403)
+
+        # Khi pending_provision từ yêu cầu chuyển site đã được duyệt, cho phép cấp luôn ở site đích mà không chặn lại gate phê duyệt.
+        if not user and bool(self.settings.sso_approval_required) and not was_pending_provision:
+            approval = await self.store.get_registration_approval(target_site.tenant_uuid, clean_email)
+            if not approval or not approval.get("approved"):
+                await self.store.upsert_pending_approval(
+                    target_site.tenant_uuid, clean_email, profile, identity,
+                )
+                default_contact = "quản trị viên hệ thống"
+                contact_text = str(self.settings.approval_contact_text or "").strip() or default_contact
+                detail = {
+                    "code": "WAZO_APPROVAL_REQUIRED",
+                    "message": f"Tài khoản chưa được phê duyệt sử dụng. Vui lòng liên hệ {contact_text} để được phê duyệt.",
+                }
+                # Web dịch vai trò mặc định, còn dữ liệu liên hệ do công ty cung cấp được giữ nguyên.
+                if contact_text != default_contact:
+                    detail["contact"] = contact_text
+                raise HTTPException(403, detail=detail)
+
+        return user, mapping, stale_mapping, issuer, marker, legacy_markers, default_username
+
+    # Liên kết tài khoản hiện có hoặc tạo user+máy lẻ mới, kiểm tra trùng danh tính, gia hạn khóa và lưu mapping ngay khi vừa tạo.
+    async def _link_or_create_provision_user(
+        self,
+        identity,
+        profile,
+        target_site,
+        admin_token,
+        lock,
+        user,
+        mapping,
+        stale_mapping,
+        issuer,
+        marker,
+        legacy_markers,
+        default_username,
+    ):
+        settings = self.settings
+        auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
+        can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
+        userfield = str(user.get("userfield") or "") if user else ""
+        # Tài khoản Android do SmartCall cấp mang tiền tố smartcall:register:, cho phép Web SSO liên kết.
+        was_originally_managed = (
+            bool(mapping and mapping["managed"])
+            or userfield in legacy_markers
+            or userfield.startswith("smartcall:register:")
+        )
+        created = False
+        if not user:
+            user, _ = await self._create_user_with_extension(
+                profile,
+                default_username,
+                marker,
+                admin_token,
+                lock,
+                site=target_site,
+            )
+            was_originally_managed = True
+            created = True
+        if not user.get("uuid"):
+            fail("WAZO_RESPONSE_INVALID", "Wazo chưa trả UUID user sau cấp phát.", 502)
+        if not was_originally_managed and not can_login_existing:
+            fail(
+                "WAZO_ACCOUNT_LINK_REQUIRED",
+                "Email đã có tài khoản Wazo. Cần cơ chế SSO hoặc cho phép thử mật khẩu cấu hình; backend không đổi mật khẩu cũ.",
+                409,
+            )
+        managed = bool(was_originally_managed or auto_link_old_issuer)
+        if was_originally_managed and not created:
+            await self.repair_managed_sip_name(user["uuid"], admin_token, site=target_site)
+        username = await self.resolve_account_username(
+            user, mapping, created, default_username, admin_token, site=target_site,
+        )
+        # Không để hai sub thuộc cùng một issuer chiếm chung tài khoản trước khi thử reset mật khẩu.
+        if not created and not mapping:
+            existing_binding = await self.store.user_mapping(target_site.tenant_uuid, user["uuid"])
+            if existing_binding and normalize_pg_identity(existing_binding["identity"]) != identity:
+                old_issuer = split_identity(existing_binding["identity"])[0]
+                if not auto_link_old_issuer or old_issuer == issuer:
+                    fail("IDENTITY_CONFLICT", "Tài khoản Wazo đã được liên kết với danh tính khác.", 409)
+        # Gia hạn khóa trước khi ghi mapping để tránh mất quyền giữ chỗ khi Wazo phản hồi chậm.
+        if not await lock.owned():
+            fail("WAZO_PROVISION_BUSY", "Khóa cấp phát đã hết hạn; vui lòng thử lại.", 409)
+        await lock.extend(180, replace_ttl=True)
+        mapping_value = dict(user_uuid=user["uuid"], username=username, managed=managed)
+        if created:
+            # Lưu ngay sau khi tạo mới: retry không được phép tạo trùng user thứ hai.
+            if stale_mapping:
+                await self.store.replace_mapping(
+                    identity, target_site.tenant_uuid, stale_mapping["user_uuid"], mapping_value,
+                )
+            else:
+                await self.store.mapping(identity, target_site.tenant_uuid, mapping_value)
+        return user, created, username, mapping_value, auto_link_old_issuer
+
+    # Lấy token Wazo cho user, cập nhật mapping/mô tả phòng ban, kích hoạt assignment và chốt yêu cầu chuyển site đang chờ.
+    async def _finalize_provision_session(
+        self,
+        identity,
+        profile,
+        clean_email,
+        target_site,
+        admin_token,
+        client_id,
+        user,
+        created,
+        username,
+        mapping,
+        stale_mapping,
+        mapping_value,
+        auto_link_old_issuer,
+        was_pending_provision,
+    ):
+        user_token = await self._login_or_reset_user(
+            username,
+            self.settings.wazo_default_password,
+            client_id,
+            user["uuid"],
+            admin_token,
+            allow_reset=bool(self.settings.wazo_sso_reset_password),
+            site=target_site,
+        )
+        if not created:
+            if stale_mapping:
+                await self.store.replace_mapping(
+                    identity, target_site.tenant_uuid, stale_mapping["user_uuid"], mapping_value,
+                )
+            elif auto_link_old_issuer:
+                await self.store.migrate_issuer_mapping(identity, target_site.tenant_uuid, mapping_value)
+            elif not mapping:
+                await self.store.mapping(identity, target_site.tenant_uuid, mapping_value)
+        # Chỉ cập nhật tài khoản cũ sau khi token đã được xác nhận đúng UUID đã liên kết.
+        await self._sync_description_or_rollback(
+            user,
+            profile,
+            admin_token,
+            user["uuid"],
+            user_token["token"],
+            client_id,
+            site=target_site,
+        )
+        # Lưu hoặc kích hoạt phân bổ site ngay sau khi phiên user trên site đích đã hợp lệ hoàn toàn.
+        if target_site.tenant_uuid:
+            await self.store.upsert_site_assignment(
+                identity,
+                clean_email,
+                target_site.key,
+                target_site.tenant_uuid,
+                user["uuid"],
+                status="active",
+            )
+        if was_pending_provision:
+            open_req = await self.store.get_open_site_change_request(identity)
+            if (
+                open_req
+                and open_req.get("status") == "migration_partial"
+                and open_req.get("to_site") == target_site.key
+            ):
+                await self.store.update_site_change_status(
+                    open_req["id"],
+                    status="approved",
+                    reviewed_by=open_req.get("reviewed_by") or "system",
+                    error_detail="",
+                    from_status="migration_partial",
+                )
+                if open_req.get("employee_id") and target_site.tenant_uuid:
+                    await self.store.remember_employee_id(
+                        target_site.tenant_uuid, user["uuid"], open_req["employee_id"],
+                    )
+        return dict(
+            token=user_token["token"],
+            refresh_token=user_token.get("refresh_token", ""),
+            user_uuid=user["uuid"],
+            host=target_site.wazo_url,
+            username=username,
+            created=created,
+            profile=profile,
+            site=_site_summary(target_site),
+        )
+
+    # Cấp phát có khóa phân tán theo site đích; kiểm tra gán site chống đăng nhập chéo site và giữ tương thích đơn site.
+    async def provision(self, session, client_id, *, site=None):
+        (
+            target_site,
+            identity,
+            profile,
+            clean_email,
+            assignment,
+            was_pending_provision,
+            multi_site,
+        ) = await self._prepare_provision_target(session, site)
 
         # Khóa tenant của site đích bảo vệ cả kho máy lẻ, không chỉ việc tạo trùng cùng một người.
         lock = self.store.redis.lock(
@@ -1907,192 +2220,53 @@ class WazoClient:
             fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác. Vui lòng thử lại sau.", 409)
         try:
             async with self.admin_token_scope("smartcall-provision", expiration=3600, site=target_site) as admin_token:
-                issuer, subject = split_identity(identity)
-                digest = hashlib.sha256(identity.encode()).hexdigest()
-                marker = "smartcall:sso:" + digest
-                # Chấp nhận thêm hash theo định dạng cũ (iss\0sub) để không mất liên kết tài khoản Wazo đã cấp trước đó.
-                legacy_markers = {marker}
-                if subject:
-                    legacy_identity = f"{issuer}\0{subject}"
-                    legacy_markers.add("smartcall:sso:" + hashlib.sha256(legacy_identity.encode()).hexdigest())
-                default_username = self.username_from_email(profile["email"])
-                user, mapping, stale_mapping = await self.find_provisioning_user(
-                    identity,
-                    profile["email"],
-                    admin_token,
-                    site=target_site,
-                    allow_other_tenant=len(sites) > 1,
-                )
-
-                # Nếu chưa có assignment và chưa có user tại site đích ở chế độ multi-site, kiểm tra toàn bộ các site trước khi duyệt/tạo mới.
-                if assignment is None and not user and len(sites) > 1:
-                    matched_site, matched_user, other_tenant_uuid = await self.find_email_across_sites(
-                        clean_email, admin_token, token_site=target_site,
-                    )
-                    if matched_site is not None and matched_user is not None and matched_site.key != target_site.key:
-                        await self.store.upsert_site_assignment(
-                            identity,
-                            clean_email,
-                            matched_site.key,
-                            matched_site.tenant_uuid,
-                            str(matched_user.get("uuid") or ""),
-                            status="active",
-                        )
-                        pending_req = await self.store.get_open_site_change_request(identity)
-                        raise HTTPException(
-                            409,
-                            detail=_build_site_change_conflict_detail(matched_site, target_site, pending_req),
-                        )
-                    if other_tenant_uuid:
-                        fail(
-                            "WAZO_EMAIL_OTHER_TENANT",
-                            "Email tồn tại ở tenant khác. Kiểm tra tenant đích; không tự liên kết hoặc tạo trùng.",
-                            409,
-                        )
-
-                # Tài khoản bị khóa hoặc thuộc tenant khác không được phép liên kết vào phiên hiện tại.
-                if user and (user.get("tenant_uuid") not in (None, target_site.tenant_uuid) or user.get("enabled") is False):
-                    fail("WAZO_USER_UNAVAILABLE", "Tài khoản Wazo bị khóa hoặc không thuộc tenant cấu hình.", 403)
-
-                # Khi pending_provision từ yêu cầu chuyển site đã được duyệt, cho phép cấp luôn ở site đích mà không chặn lại gate phê duyệt.
-                if not user and bool(settings.sso_approval_required) and not was_pending_provision:
-                    approval = await self.store.get_registration_approval(target_site.tenant_uuid, clean_email)
-                    if not approval or not approval.get("approved"):
-                        await self.store.upsert_pending_approval(
-                            target_site.tenant_uuid, clean_email, profile, identity,
-                        )
-                        default_contact = "quản trị viên hệ thống"
-                        contact_text = str(settings.approval_contact_text or "").strip() or default_contact
-                        detail = {
-                            "code": "WAZO_APPROVAL_REQUIRED",
-                            "message": f"Tài khoản chưa được phê duyệt sử dụng. Vui lòng liên hệ {contact_text} để được phê duyệt.",
-                        }
-                        # Web dịch vai trò mặc định, còn dữ liệu liên hệ do công ty cung cấp được giữ nguyên.
-                        if contact_text != default_contact:
-                            detail["contact"] = contact_text
-                        raise HTTPException(403, detail=detail)
-
-                auto_link_old_issuer = bool(settings.wazo_sso_auto_link_old_issuer)
-                can_login_existing = bool(settings.wazo_existing_password_login or auto_link_old_issuer)
-                userfield = str(user.get("userfield") or "") if user else ""
-                # Tài khoản Android do SmartCall cấp mang tiền tố smartcall:register:, cho phép Web SSO liên kết.
-                was_originally_managed = (
-                    bool(mapping and mapping["managed"])
-                    or userfield in legacy_markers
-                    or userfield.startswith("smartcall:register:")
-                )
-                created = False
-                if not user:
-                    user, _ = await self._create_user_with_extension(
-                        profile,
-                        default_username,
-                        marker,
-                        admin_token,
-                        lock,
-                        site=target_site,
-                    )
-                    was_originally_managed = True
-                    created = True
-                if not user.get("uuid"):
-                    fail("WAZO_RESPONSE_INVALID", "Wazo chưa trả UUID user sau cấp phát.", 502)
-                if not was_originally_managed and not can_login_existing:
-                    fail(
-                        "WAZO_ACCOUNT_LINK_REQUIRED",
-                        "Email đã có tài khoản Wazo. Cần cơ chế SSO hoặc cho phép thử mật khẩu cấu hình; backend không đổi mật khẩu cũ.",
-                        409,
-                    )
-                managed = bool(was_originally_managed or auto_link_old_issuer)
-                if was_originally_managed and not created:
-                    await self.repair_managed_sip_name(user["uuid"], admin_token, site=target_site)
-                username = await self.resolve_account_username(
-                    user, mapping, created, default_username, admin_token, site=target_site,
-                )
-                # Không để hai sub thuộc cùng một issuer chiếm chung tài khoản trước khi thử reset mật khẩu.
-                if not created and not mapping:
-                    existing_binding = await self.store.user_mapping(target_site.tenant_uuid, user["uuid"])
-                    if existing_binding and normalize_pg_identity(existing_binding["identity"]) != identity:
-                        old_issuer = split_identity(existing_binding["identity"])[0]
-                        new_issuer = issuer
-                        if not auto_link_old_issuer or old_issuer == new_issuer:
-                            fail("IDENTITY_CONFLICT", "Tài khoản Wazo đã được liên kết với danh tính khác.", 409)
-                # Gia hạn khóa trước khi ghi mapping để tránh mất quyền giữ chỗ khi Wazo phản hồi chậm.
-                if not await lock.owned():
-                    fail("WAZO_PROVISION_BUSY", "Khóa cấp phát đã hết hạn; vui lòng thử lại.", 409)
-                await lock.extend(180, replace_ttl=True)
-                mapping_value = dict(user_uuid=user["uuid"], username=username, managed=managed)
-                if created:
-                    # Lưu ngay sau khi tạo mới: retry không được phép tạo trùng user thứ hai.
-                    if stale_mapping:
-                        await self.store.replace_mapping(
-                            identity, target_site.tenant_uuid, stale_mapping["user_uuid"], mapping_value,
-                        )
-                    else:
-                        await self.store.mapping(identity, target_site.tenant_uuid, mapping_value)
-                user_token = await self._login_or_reset_user(
-                    username,
-                    settings.wazo_default_password,
-                    client_id,
-                    user["uuid"],
-                    admin_token,
-                    allow_reset=bool(settings.wazo_sso_reset_password),
-                    site=target_site,
-                )
-                if not created:
-                    if stale_mapping:
-                        await self.store.replace_mapping(
-                            identity, target_site.tenant_uuid, stale_mapping["user_uuid"], mapping_value,
-                        )
-                    elif auto_link_old_issuer:
-                        await self.store.migrate_issuer_mapping(identity, target_site.tenant_uuid, mapping_value)
-                    elif not mapping:
-                        await self.store.mapping(identity, target_site.tenant_uuid, mapping_value)
-                # Chỉ cập nhật tài khoản cũ sau khi token đã được xác nhận đúng UUID đã liên kết.
-                await self._sync_description_or_rollback(
+                (
                     user,
+                    mapping,
+                    stale_mapping,
+                    issuer,
+                    marker,
+                    legacy_markers,
+                    default_username,
+                ) = await self._resolve_or_gate_provision_user(
+                    identity,
                     profile,
+                    clean_email,
+                    assignment,
+                    was_pending_provision,
+                    multi_site,
+                    target_site,
                     admin_token,
-                    user["uuid"],
-                    user_token["token"],
-                    client_id,
-                    site=target_site,
                 )
-                # Lưu hoặc kích hoạt phân bổ site ngay sau khi phiên user trên site đích đã hợp lệ hoàn toàn.
-                if target_site.tenant_uuid:
-                    await self.store.upsert_site_assignment(
-                        identity,
-                        clean_email,
-                        target_site.key,
-                        target_site.tenant_uuid,
-                        user["uuid"],
-                        status="active",
-                    )
-                if was_pending_provision:
-                    open_req = await self.store.get_open_site_change_request(identity)
-                    if (
-                        open_req
-                        and open_req.get("status") == "migration_partial"
-                        and open_req.get("to_site") == target_site.key
-                    ):
-                        await self.store.update_site_change_status(
-                            open_req["id"],
-                            status="approved",
-                            reviewed_by=open_req.get("reviewed_by") or "system",
-                            error_detail="",
-                            from_status="migration_partial",
-                        )
-                        if open_req.get("employee_id") and target_site.tenant_uuid:
-                            await self.store.remember_employee_id(
-                                target_site.tenant_uuid, user["uuid"], open_req["employee_id"],
-                            )
-                return dict(
-                    token=user_token["token"],
-                    refresh_token=user_token.get("refresh_token", ""),
-                    user_uuid=user["uuid"],
-                    host=target_site.wazo_url,
-                    username=username,
-                    created=created,
-                    profile=profile,
-                    site=_site_summary(target_site),
+                user, created, username, mapping_value, auto_link_old_issuer = await self._link_or_create_provision_user(
+                    identity,
+                    profile,
+                    target_site,
+                    admin_token,
+                    lock,
+                    user,
+                    mapping,
+                    stale_mapping,
+                    issuer,
+                    marker,
+                    legacy_markers,
+                    default_username,
+                )
+                return await self._finalize_provision_session(
+                    identity,
+                    profile,
+                    clean_email,
+                    target_site,
+                    admin_token,
+                    client_id,
+                    user,
+                    created,
+                    username,
+                    mapping,
+                    stale_mapping,
+                    mapping_value,
+                    auto_link_old_issuer,
+                    was_pending_provision,
                 )
         finally:
             await self._release_lock_best_effort(lock)

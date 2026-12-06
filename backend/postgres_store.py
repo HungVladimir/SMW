@@ -308,7 +308,7 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
         executor = _QueryExecutor(target, timeout)
         for statement in self._schema_statements:
             await executor.execute(statement)
-        # Xóa các tài khoản từng bị thu hồi (enabled = FALSE) trước khi bỏ cột enabled để không làm sống lại quyền khi nâng cấp DB cũ.
+        # Ghi nhận và xóa các tài khoản từng bị thu hồi (enabled = FALSE) trước khi bỏ cột enabled để không làm sống lại quyền khi nâng cấp DB cũ.
         enabled_columns = await executor.fetch(
             """SELECT column_name
                FROM information_schema.columns
@@ -317,7 +317,19 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
                  AND column_name = 'enabled'""",
             self.schema.lower(),
         )
+        revoked_emails: set[str] = set()
         if enabled_columns:
+            # Đọc trước email bị thu hồi để bước bootstrap từ .env ngay bên dưới không cấp lại đúng người vừa xóa nếu bảng hết super_admin.
+            revoked_rows = await executor.fetch(
+                f"""SELECT email
+                    FROM {self.schema}.admin_users
+                    WHERE enabled = FALSE"""
+            )
+            revoked_emails = {
+                str(row["email"]).strip().casefold()
+                for row in revoked_rows
+                if row and row["email"]
+            }
             await executor.execute(
                 f"""DELETE FROM {self.schema}.admin_users
                     WHERE enabled = FALSE"""
@@ -325,7 +337,7 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
             await executor.execute(
                 f"ALTER TABLE {self.schema}.admin_users DROP COLUMN IF EXISTS enabled"
             )
-        # Chỉ seed danh sách siêu quản trị ban đầu từ .env khi bảng chưa có bất kỳ super_admin nào.
+        # Chỉ seed danh sách siêu quản trị ban đầu từ .env khi bảng chưa có bất kỳ super_admin nào (và bỏ qua email vừa thu hồi khi nâng cấp).
         # Nhờ vậy, tài khoản .env bị xóa trên giao diện (khi vẫn còn super_admin khác) không bị tự động tạo lại khi backend khởi động lại.
         if self._bootstrap_admins:
             existing_supers = await executor.fetch(
@@ -334,13 +346,18 @@ class PostgresAppDB(_AsyncpgPoolLifecycle):
                     WHERE role = 'super_admin'"""
             )
             if not existing_supers:
-                bootstrap_rows = [(email, secrets.token_urlsafe(24)) for (email,) in self._bootstrap_admins]
-                await executor.executemany(
-                    f"""INSERT INTO {self.schema}.admin_users (email, role, grant_id, created_by)
-                        VALUES ($1, 'super_admin', $2, 'env')
-                        ON CONFLICT (email) DO NOTHING""",
-                    bootstrap_rows,
-                )
+                bootstrap_rows = [
+                    (email, secrets.token_urlsafe(24))
+                    for (email,) in self._bootstrap_admins
+                    if str(email).strip().casefold() not in revoked_emails
+                ]
+                if bootstrap_rows:
+                    await executor.executemany(
+                        f"""INSERT INTO {self.schema}.admin_users (email, role, grant_id, created_by)
+                            VALUES ($1, 'super_admin', $2, 'env')
+                            ON CONFLICT (email) DO NOTHING""",
+                        bootstrap_rows,
+                    )
 
     # Đảm bảo schema và quyền khởi tạo sẵn sàng một lần cho vòng đời pool hiện tại.
     async def ensure_schema(self) -> None:

@@ -187,8 +187,6 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     redis_prefix: str = "smartcall"
     session_ttl: int = 3600
-    # Chỉ giữ mặc định CLI --sqlite cho script migrate_sqlite_to_postgres.py; runtime dùng PostgreSQL.
-    database_path: Path = ROOT / "data" / "identity.sqlite3"
     tls_ca_file: str = ""
     wazo_url: str = "https://107.126.11.126:9443"
     auth_aes_key_base64: SecretStr = SecretStr("")

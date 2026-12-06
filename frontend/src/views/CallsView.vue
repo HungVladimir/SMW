@@ -723,15 +723,6 @@ onUnmounted(disposeCallsView)
     box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
   }
 }
-
-@keyframes calls-view-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
 @media (max-width: 1199px) and (min-width: 768px) {
   .calls-view .calls-grid-layout {
     display: flex;

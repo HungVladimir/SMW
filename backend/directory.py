@@ -546,10 +546,6 @@ class Directory:
         favorites = [public_contact(row) for row in rows]
         return await self._enrich_favorites(favorites, token, key, site=resolved_site)
 
-    # Kiểm tra nguồn đã phân giải có phải nguồn danh bạ nội bộ đọc từ PostgreSQL hay nguồn Dird ngoài.
-    def _is_postgres_source(self, is_internal):
-        return bool(is_internal)
-
     # Đối chiếu nguồn Dird được cấp phép theo site, đồng thời xác định nguồn nội bộ mặc định nếu client bỏ qua source.
     def _resolve_source(self, sources, requested, *, site=None):
         resolved_site = self._resolve_site(site)
@@ -648,7 +644,7 @@ class Directory:
     ):
         resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(source, token, key, site=site)
         # Nguồn ngoài danh bạ nội bộ chỉ được đọc qua chính nguồn Dird đã xác minh quyền.
-        if not self._is_postgres_source(is_internal):
+        if not is_internal:
             snapshot, state = await self._load_dird_snapshot(
                 resolved_uuid, resolved_name, path, token, key, refresh=refresh, site=site,
             )
@@ -733,7 +729,7 @@ class Directory:
         resolved_uuid, resolved_name, is_internal, path = await self.authorize_source(
             source, token, key, site=resolved_site,
         )
-        if self._is_postgres_source(is_internal):
+        if is_internal:
             return await self._load_postgres_snapshot(
                 resolved_site.tenant_uuid,
                 resolved_uuid,
@@ -939,7 +935,7 @@ class Directory:
         requested_set = set(requested_ids)
         entries = {entry for entry in (entry_ids or ()) if isinstance(entry, str) and 0 < len(entry) <= 160}
 
-        if not self._is_postgres_source(is_internal):
+        if not is_internal:
             snapshot, _ = await self._load_dird_snapshot(
                 resolved_uuid, resolved_name, path, token, key, site=resolved_site,
             )

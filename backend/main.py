@@ -395,8 +395,7 @@ async def logout(request: Request):
 # Danh bạ, ảnh đại diện và nhóm gọi
 
 
-# Dùng chung _directory_contacts_response ở mục API App, ngay dưới GET /api/v1/users.
-# Lọc nguồn mà user được đọc trước khi cắt trang cố định.
+# Đọc danh bạ Web (ưu tiên truy vấn SQL khi tìm kiếm/lọc) và giữ nguyên đường dẫn tương thích GET /api/user.
 @directory_router.get("/contacts")
 @app_directory_router.get("/user", name="app_users")
 async def directory_contacts(
@@ -411,9 +410,52 @@ async def directory_contacts(
     refresh: bool = False,
     x_auth_token: str = Header(""),
 ):
-    return await _directory_contacts_response(
-        request, source, term, department, presence, field, offset, limit, refresh, x_auth_token,
-        web_search=request.url.path == "/api/directory/contacts",
+    directory = request.app.state.directory
+    owner, token, key, site = await directory.actor_with_site(x_auth_token)
+    source_id = str(source) if source else None
+    normalized_term = term.strip() if field else term
+    # Yêu cầu tìm theo trường quá ngắn vẫn phải kiểm tra quyền đọc nguồn, nhưng không nạp danh bạ.
+    if field and not _is_matchable_directory_field_query(field, normalized_term, department):
+        await directory.authorize_source(source_id, token, key, site=site)
+        return {"items": [], "limited": False}
+    use_web_sql_search = request.url.path == "/api/directory/contacts" and bool(
+        field or (not presence and (term.strip() or department.strip()))
+    )
+    sql_total = None
+    if use_web_sql_search:
+        snapshot, refresh_state, sql_total = await directory.web_contacts(
+            source_id,
+            token,
+            key,
+            site=site,
+            owner=owner,
+            term=normalized_term,
+            department=department,
+            field=field,
+            offset=offset,
+            limit=limit,
+            refresh=refresh,
+        )
+    else:
+        snapshot, refresh_state = await directory.contacts(
+            source_id, token, key, refresh, site=site,
+        )
+    return await _format_directory_contacts_result(
+        directory,
+        request.app.state.settings,
+        owner,
+        token,
+        key,
+        site,
+        snapshot,
+        refresh_state,
+        term=normalized_term,
+        department=department,
+        presence=presence,
+        field=field,
+        offset=offset,
+        limit=limit,
+        sql_total=sql_total,
     )
 
 
@@ -850,15 +892,9 @@ async def admin_directory_contacts(
     settings = request.app.state.settings
     target_site = _resolve_requested_site(settings, site)
     directory = request.app.state.directory
-    if field:
-        clean_term = term.strip()
-        matchable = (
-            field == "department" and department.strip()
-            or field == "extension" and len(clean_term) in (4, 5) and clean_term.isascii() and clean_term.isdecimal()
-            or field in ("name", "employee_id", "email") and len(clean_term) >= 2
-        )
-        if not matchable:
-            return {"items": [], "total": 0, "offset": 0, "limited": False, "notice": ""}
+    # Tìm theo trường quá ngắn vẫn trả rỗng như Web, tránh tải danh bạ quản trị không cần thiết.
+    if field and not _is_matchable_directory_field_query(field, term.strip(), department):
+        return {"items": [], "total": 0, "offset": 0, "limited": False, "notice": ""}
     snapshot, refresh_state = await directory.admin_contacts(refresh=refresh, site=target_site)
     if field:
         page_result = search_contacts(
@@ -954,8 +990,7 @@ async def hide_mobile_payload_input(request: Request, error: RequestValidationEr
     return await request_validation_exception_handler(request, error)
 
 
-# Bộ lọc chung nằm ngay dưới route. Directory.app_contacts trong directory.py đọc PostgreSQL mới.
-# Đọc danh bạ Android trực tiếp theo site của token, giữ bộ lọc và định dạng hiện tại.
+# Đọc danh bạ Android trực tiếp từ PostgreSQL theo site của token, giữ bộ lọc và định dạng response v1.
 @app_directory_router.get("/v1/users", name="app_users_v1")
 async def app_users_v1(
     request: Request,
@@ -969,50 +1004,65 @@ async def app_users_v1(
     refresh: bool = False,
     x_auth_token: str = Header(""),
 ):
-    result = await _directory_contacts_response(
-        request, source, term, department, presence, field, offset, limit, refresh, x_auth_token,
-        fresh_postgres=True,
-    )
+    directory = request.app.state.directory
+    owner, token, key, site = await directory.actor_with_site(x_auth_token)
+    source_id = str(source) if source else None
+    normalized_term = term.strip() if field else term
+    # Tìm theo trường quá ngắn chỉ xác minh quyền nguồn nội bộ rồi trả rỗng ngay.
+    if field and not _is_matchable_directory_field_query(field, normalized_term, department):
+        await directory.authorize_postgres_source(source_id, token, key, site=site)
+        result = {"items": [], "limited": False}
+    else:
+        snapshot = await directory.app_contacts(source_id, token, key, site=site)
+        result = await _format_directory_contacts_result(
+            directory,
+            request.app.state.settings,
+            owner,
+            token,
+            key,
+            site,
+            snapshot,
+            "updated",
+            term=normalized_term,
+            department=department,
+            presence=presence,
+            field=field,
+            offset=offset,
+            limit=limit,
+        )
     data = result.pop("items")
     return {"status": "ok", "count": len(data), "data": data, **result}
 
 
-# Dùng chung bộ lọc và định dạng danh bạ sau khi chọn cách nạp riêng cho từng API.
-async def _directory_contacts_response(
-    request, source, term, department, presence, field, offset, limit, refresh, x_auth_token,
-    *, fresh_postgres=False, web_search=False,
+# Hai helper dùng chung cho cả danh bạ Web (/api/directory/contacts, /api/user), Admin (/api/admin/directory/contacts) và Android (/api/v1/users).
+# Kiểm tra truy vấn tìm kiếm theo trường cụ thể đã đủ độ dài/định dạng trước khi đọc dữ liệu.
+def _is_matchable_directory_field_query(field, term, department):
+    return bool(
+        field == "department" and department.strip()
+        or field == "extension" and len(term) in (4, 5) and term.isascii() and term.isdecimal()
+        or field in ("name", "employee_id", "email") and len(term) >= 2
+    )
+
+
+# Định dạng kết quả lọc, phân trang và gắn trạng thái hiện diện dùng chung cho Web và Android.
+async def _format_directory_contacts_result(
+    directory,
+    settings,
+    owner,
+    token,
+    key,
+    site,
+    snapshot,
+    refresh_state,
+    *,
+    term,
+    department,
+    presence,
+    field,
+    offset,
+    limit,
+    sql_total=None,
 ):
-    directory = request.app.state.directory
-    owner, token, key, site = await directory.actor_with_site(x_auth_token)
-    source_id = str(source) if source else None
-    # Tìm kiếm mới phải có phạm vi. Máy lẻ chỉ khớp toàn bộ 4 hoặc 5 chữ số.
-    if field:
-        term = term.strip()
-        matchable = (
-            field == "department" and department.strip()
-            or field == "extension" and len(term) in (4, 5) and term.isascii() and term.isdecimal()
-            or field in ("name", "employee_id", "email") and len(term) >= 2
-        )
-        if not matchable:
-            # Yêu cầu tìm quá ngắn vẫn phải qua quyền nguồn, nhưng không cần tải snapshot.
-            if fresh_postgres:
-                await directory.authorize_postgres_source(source_id, token, key, site=site)
-            else:
-                await directory.authorize_source(source_id, token, key, site=site)
-            return {"items": [], "limited": False}
-    sql_total = None
-    if fresh_postgres:
-        snapshot = await directory.app_contacts(source_id, token, key, site=site)
-        refresh_state = "updated"
-    elif web_search and (field or (not presence and (term.strip() or department.strip()))):
-        snapshot, refresh_state, sql_total = await directory.web_contacts(
-            source_id, token, key, site=site, owner=owner, term=term, department=department,
-            field=field, offset=offset, limit=limit, refresh=refresh,
-        )
-    else:
-        snapshot, refresh_state = await directory.contacts(
-            source_id, token, key, refresh, site=site,
-        )
     if sql_total is not None:
         result = {"items": [public_contact(row) for row in snapshot.rows]}
         if field:
@@ -1021,8 +1071,12 @@ async def _directory_contacts_response(
             result.update(total=sql_total, offset=directory_page_offset(sql_total, offset, limit))
     elif field:
         result = search_contacts(
-            snapshot.rows, field, term, department, owner,
-            allowed_email_domains=request.app.state.settings.allowed_email_domains,
+            snapshot.rows,
+            field,
+            term,
+            department,
+            owner,
+            allowed_email_domains=settings.allowed_email_domains,
         )
     else:
         states = await directory.status(snapshot.source, owner, token, key, snapshot, site=site) if presence else {}

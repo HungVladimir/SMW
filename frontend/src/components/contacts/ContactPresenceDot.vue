@@ -49,8 +49,22 @@ const label = computed(function getPresenceLabel() {
   background: #22c55e;
 }
 
+/* Chấm xanh dương kèm hiệu ứng tỏa vòng sáng xanh lá khi liên hệ đang đổ chuông (khớp bản gốc). */
 .contact-presence-dot.is-ringing {
   background: #3b82f6;
+  animation: contact-presence-pulse-ring 1s infinite;
+}
+
+@keyframes contact-presence-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.4);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
 }
 
 .contact-presence-dot.is-busy {

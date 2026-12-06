@@ -900,19 +900,15 @@ const SITE_CHANGE_STATUS_CLASSES = {
   rejected: 'is-rejected',
 }
 
+// ==================== Trạng thái dùng chung, phiên quản trị và điều hướng ====================
+
 const checkingSession = ref(true)
 const adminUser = ref(null)
 const loggingOut = ref(false)
 const loginError = ref(null)
 const consoleError = ref(null)
-
 const activeMainTab = ref('search')
-const adminAccounts = ref([])
-const adminAccountsBusy = ref(false)
-const adminAccountsError = ref(null)
-const adminAccountsNotice = ref(null)
-const adminAccountEmail = ref('')
-const adminAccountRole = ref('admin')
+
 const adminSites = ref([])
 const selectedDirectorySite = ref('')
 const directorySiteRefreshing = ref(false)
@@ -924,6 +920,423 @@ const userToDelete = ref(null)
 const userSaving = ref(false)
 const userError = ref(null)
 const userNotice = ref('')
+
+const approvalSubTab = ref('pending')
+const selectedApprovalSite = ref('')
+const approvals = ref([])
+const loadingApprovals = ref(false)
+const approvalError = ref(null)
+const approvalNotice = ref(null)
+const pendingApprovalKeys = ref({})
+const confirmingRejectKey = ref('')
+
+const siteChangeSubTab = ref('pending')
+const siteChanges = ref([])
+const loadingSiteChanges = ref(false)
+const siteChangeError = ref(null)
+const siteChangeNotice = ref(null)
+const pendingSiteChangeIds = ref({})
+const confirmingSiteChangeAction = ref(null)
+const siteChangeRejectReason = ref('')
+
+const adminAccounts = ref([])
+const adminAccountsBusy = ref(false)
+const adminAccountsError = ref(null)
+const adminAccountsNotice = ref(null)
+const adminAccountEmail = ref('')
+const adminAccountRole = ref('admin')
+
+let active = true
+let adminSessionEpoch = 0
+let approvalRequestToken = 0
+let siteChangeRequestToken = 0
+let directorySwitchToken = 0
+let pendingDirectorySiteReload = false
+let hasDirectoryRequestStarted = false
+
+/** Kiểm tra component còn mount và vẫn ở đúng thế hệ phiên quản trị đã gửi request. */
+function isCurrentAdminSession(sessionEpoch) {
+  return active && sessionEpoch === adminSessionEpoch
+}
+
+/** Lấy CSRF token hiện tại của phiên quản trị để truyền xuống các thao tác ghi. */
+function getAdminCsrfToken() {
+  return String(adminUser.value?.csrf_token || '')
+}
+
+/** Dịch lỗi hoặc thông báo lúc hiển thị để nội dung đang mở cập nhật theo ngôn ngữ. */
+function renderAdminMessage({ key, params, error }) {
+  return error ? translateError(error, key) : t(key, params)
+}
+
+/** Định dạng mốc thời gian ISO từ backend để hiển thị dễ đọc trong bảng quản trị. */
+function formatTimestamp(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return '---'
+  const parsed = Date.parse(raw)
+  if (Number.isNaN(parsed)) return raw
+  return new Intl.DateTimeFormat(languageTag.value, {
+    dateStyle: 'short',
+    timeStyle: 'medium',
+  }).format(new Date(parsed))
+}
+
+/** Xác định loại lỗi đăng nhập để phân biệt lỗi kết nối mạng với lỗi xác thực Single ID. */
+function formatAdminLoginError(error) {
+  const message = String(error?.message || '')
+  if (error?.name === 'TypeError' || /failed to fetch|network/i.test(message)) {
+    return { key: 'admin.networkFailed' }
+  }
+  return { error, key: 'admin.loginFailed' }
+}
+
+/** Xóa toàn bộ dữ liệu nhạy cảm và trạng thái tạm thời của bảng điều khiển quản trị. */
+function resetAdminConsoleState() {
+  adminSessionEpoch += 1
+  activeMainTab.value = 'search'
+  adminAccounts.value = []
+  adminAccountsBusy.value = false
+  adminAccountsError.value = null
+  adminAccountsNotice.value = null
+  adminAccountEmail.value = ''
+  adminAccountRole.value = 'admin'
+  cancelUserAction()
+  userSaving.value = false
+  approvalRequestToken += 1
+  siteChangeRequestToken += 1
+  directorySwitchToken += 1
+  pendingDirectorySiteReload = false
+  hasDirectoryRequestStarted = false
+  directorySiteRefreshing.value = false
+  loadingApprovals.value = false
+  loadingSiteChanges.value = false
+  adminUser.value = null
+  adminSites.value = []
+  selectedDirectorySite.value = ''
+  selectedApprovalSite.value = ''
+  approvals.value = []
+  approvalError.value = null
+  approvalNotice.value = null
+  confirmingRejectKey.value = ''
+  pendingApprovalKeys.value = {}
+  siteChanges.value = []
+  siteChangeError.value = null
+  siteChangeNotice.value = null
+  confirmingSiteChangeAction.value = null
+  siteChangeRejectReason.value = ''
+  pendingSiteChangeIds.value = {}
+  consoleError.value = null
+}
+
+/** Chuyển giao diện về trạng thái chưa xác thực khi cookie quản trị hết hạn hoặc bị thu hồi quyền. */
+function handleAdminUnauthorized(error) {
+  if (error?.status !== 401 && error?.code !== 'ADMIN_ACCESS_DENIED') return false
+  resetAdminConsoleState()
+  loginError.value = { error, key: 'admin.sessionExpired' }
+  return true
+}
+
+/** Khôi phục phiên quản trị nếu trình duyệt còn cookie hợp lệ; nếu chưa đăng nhập tự chuyển sang Single ID. */
+async function initializeAdminSession() {
+  let redirectingToSingleId = false
+  checkingSession.value = true
+  loginError.value = null
+  // Callback lỗi phải dừng ở thông báo từ chối truy cập, không tự bật lại OIDC rồi lặp chuyển hướng.
+  const callbackError = new URLSearchParams(window.location.search).get('error')
+  if (callbackError) {
+    loginError.value = { error: { code: callbackError }, key: 'admin.loginFailed' }
+    checkingSession.value = false
+    return
+  }
+  try {
+    const session = await getAdminSession()
+    if (!active) return
+    if (session) {
+      adminSessionEpoch += 1
+      adminUser.value = session
+      checkingSession.value = false
+      await loadInitialConsoleData()
+    } else {
+      adminUser.value = null
+    }
+  } catch (error) {
+    if (!active) return
+    adminUser.value = null
+    if (error?.code === 'ADMIN_SINGLE_ID_REQUIRED') {
+      startAdminSingleId()
+      redirectingToSingleId = true
+      return
+    }
+    loginError.value = formatAdminLoginError(error)
+  } finally {
+    // Giữ màn hình chờ cho tới khi trình duyệt chuyển trang, tránh nháy màn hình đăng nhập.
+    if (active && !redirectingToSingleId) checkingSession.value = false
+  }
+}
+
+/** Nạp đồng thời danh sách site, yêu cầu phê duyệt và yêu cầu chuyển site khi vào console. */
+async function loadInitialConsoleData() {
+  const sessionEpoch = adminSessionEpoch
+  await Promise.all([loadAdminSites(sessionEpoch), refreshApprovals(), refreshSiteChanges()])
+}
+
+/** Đăng xuất phiên quản trị và xóa toàn bộ state nhạy cảm khỏi bộ nhớ trang. */
+async function handleLogout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  consoleError.value = null
+  try {
+    await logoutAdmin()
+    if (!active) return
+    resetAdminConsoleState()
+    activeMainTab.value = 'search'
+    approvalSubTab.value = 'pending'
+    siteChangeSubTab.value = 'pending'
+  } catch (error) {
+    if (!active) return
+    if (!handleAdminUnauthorized(error)) {
+      consoleError.value = { error, key: 'admin.logoutFailed' }
+    }
+  } finally {
+    if (active) loggingOut.value = false
+  }
+}
+
+/** Chuyển tab chính và tải đúng dữ liệu của chức năng vừa được mở. */
+function selectMainTab(tab) {
+  activeMainTab.value = tab
+  consoleError.value = null
+  if (tab === 'approvals') {
+    void refreshApprovals()
+    return
+  }
+  if (tab === 'site-changes') {
+    void refreshSiteChanges()
+  } else if (tab === 'accounts') {
+    void loadAdminAccounts()
+  }
+}
+
+/** Đánh dấu view đã unmount để bỏ qua phản hồi bất đồng bộ đến muộn. */
+function cleanupAdminView() {
+  active = false
+}
+
+// ==================== Cấu hình Site & Helper vòng đời request dùng chung ====================
+
+/** Kiểm tra một phần tử site có khớp khóa site tra cứu danh bạ đang chọn hay không. */
+function matchesCurrentDirectorySite(site) {
+  return site?.key === selectedDirectorySite.value
+}
+
+/** Kiểm tra một phần tử site có khớp bộ lọc site của tab Phê duyệt hay không. */
+function matchesCurrentApprovalSite(site) {
+  return site?.key === selectedApprovalSite.value
+}
+
+/** Tìm cấu hình site theo key trong danh sách site đã tải từ backend. */
+function findSiteByKey(siteKey) {
+  const normalized = String(siteKey || '').trim()
+  if (!normalized) return null
+  /** Kiểm tra site trong danh sách có khớp khóa cần tìm hay không. */
+  function matchesSiteKey(site) {
+    return site?.key === normalized
+  }
+  return adminSites.value.find(matchesSiteKey) || null
+}
+
+/** Lấy nhãn hiển thị cho một site từ trường nhãn backend hoặc cấu hình site đã tải. */
+function getSiteLabel(siteKey, explicitLabel = '') {
+  const cleanedLabel = String(explicitLabel || '').trim()
+  if (cleanedLabel) return cleanedLabel
+  const matched = findSiteByKey(siteKey)
+  if (matched?.label) return matched.label
+  return String(siteKey || '').trim() || '---'
+}
+
+/** Tải danh sách site Wazo từ backend; tự chọn site mặc định khi chưa chọn site tra cứu. */
+async function loadAdminSites(sessionEpoch = adminSessionEpoch) {
+  try {
+    const data = await fetchAdminSites()
+    // Bỏ qua phản hồi đến muộn sau khi phiên quản trị đã đăng xuất hoặc đổi sang phiên mới.
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    adminSites.value = data.items
+    const previousSite = selectedDirectorySite.value
+    const hasSelectedSite = adminSites.value.some(matchesCurrentDirectorySite)
+    if (!hasSelectedSite) {
+      selectedDirectorySite.value = data.defaultSite || adminSites.value[0]?.key || ''
+    }
+    if (selectedApprovalSite.value && !adminSites.value.some(matchesCurrentApprovalSite)) {
+      selectedApprovalSite.value = ''
+    }
+    if (
+      hasDirectoryRequestStarted &&
+      selectedDirectorySite.value &&
+      selectedDirectorySite.value !== previousSite
+    ) {
+      void triggerDirectorySiteReload()
+    }
+  } catch (error) {
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    if (handleAdminUnauthorized(error)) return
+    consoleError.value = { error, key: 'admin.sitesLoadFailed' }
+  }
+}
+
+/** Điều phối tải danh sách có kiểm tra trùng lượt gọi, thế hệ phiên, mã lượt mới nhất và lỗi 401. */
+async function runAdminListFetch({
+  loadingRef,
+  errorRef,
+  errorKey,
+  force = false,
+  bumpToken,
+  isCurrentToken,
+  executeFetch,
+  onSuccess,
+}) {
+  if (loadingRef.value && force !== true) return
+  const sessionEpoch = adminSessionEpoch
+  const requestToken = bumpToken()
+  loadingRef.value = true
+  errorRef.value = null
+  try {
+    const data = await executeFetch()
+    if (!isCurrentAdminSession(sessionEpoch) || !isCurrentToken(requestToken)) return
+    onSuccess(data)
+  } catch (error) {
+    if (!isCurrentAdminSession(sessionEpoch) || !isCurrentToken(requestToken)) return
+    if (handleAdminUnauthorized(error)) return
+    errorRef.value = { error, key: errorKey }
+  } finally {
+    if (isCurrentAdminSession(sessionEpoch) && isCurrentToken(requestToken)) {
+      loadingRef.value = false
+    }
+  }
+}
+
+/** Điều phối thao tác ghi trên từng thẻ quản trị: khóa bấm trùng, kiểm tra phiên và xử lý 401/lỗi. */
+async function runAdminItemSubmission({
+  itemKey,
+  isSubmitting,
+  setSubmitting,
+  errorRef,
+  noticeRef,
+  errorKey,
+  executeSubmit,
+  onErrorAfterUnauthorized,
+}) {
+  if (!itemKey || isSubmitting()) return
+  const sessionEpoch = adminSessionEpoch
+  setSubmitting(true)
+  errorRef.value = null
+  noticeRef.value = null
+  try {
+    await executeSubmit(sessionEpoch)
+  } catch (error) {
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    if (handleAdminUnauthorized(error)) return
+    errorRef.value = { error, key: errorKey }
+    await onErrorAfterUnauthorized?.()
+  } finally {
+    if (isCurrentAdminSession(sessionEpoch)) setSubmitting(false)
+  }
+}
+
+/** Cập nhật đúng một thẻ trong danh sách theo khóa hoặc nạp lại danh sách nếu API không trả bản ghi mới. */
+async function applyUpdatedAdminItem({
+  itemsRef,
+  targetKey,
+  updatedItem,
+  getItemKey,
+  refreshList,
+}) {
+  if (updatedItem) {
+    /** Thay thế thẻ trùng khóa bằng dữ liệu mới do backend xác nhận. */
+    function replaceMatchedItem(entry) {
+      return getItemKey(entry) === targetKey ? updatedItem : entry
+    }
+    itemsRef.value = itemsRef.value.map(replaceMatchedItem)
+    return
+  }
+  await refreshList()
+}
+
+// ==================== Tab Tìm kiếm danh bạ & Tạo/Xóa User ====================
+
+/** Xác định cấu hình site đang chọn cho tab Tìm kiếm danh bạ. */
+const selectedDirectorySiteConfig = computed(function getSelectedDirectorySiteConfig() {
+  if (!adminSites.value.length) return null
+  return adminSites.value.find(matchesCurrentDirectorySite) || adminSites.value[0]
+})
+
+/** Trả số chữ số máy lẻ (4 hoặc 5) của site đang chọn để DirectoryPanel kiểm tra đầu vào. */
+const selectedDirectoryExtensionDigits = computed(function getSelectedDirectoryExtensionDigits() {
+  const digits = Number(selectedDirectorySiteConfig.value?.extension_digits)
+  if (digits === 4 || digits === 5) return digits
+  return undefined
+})
+
+/** Xác định trạng thái active truyền xuống DirectoryPanel, tạm tắt một nhịp khi đổi site để nạp lại dữ liệu. */
+const directoryPanelActive = computed(function isDirectoryPanelActive() {
+  return activeMainTab.value === 'search' && !directorySiteRefreshing.value
+})
+
+/** Kích hoạt lại việc nạp bộ phận và danh bạ trên DirectoryPanel sau khi đổi site tra cứu. */
+async function triggerDirectorySiteReload() {
+  const currentToken = ++directorySwitchToken
+  pendingDirectorySiteReload = true
+  directorySiteRefreshing.value = true
+  await nextTick()
+  // Bỏ qua nếu view đã unmount hoặc quản trị viên vừa chuyển tiếp sang site khác mới hơn.
+  if (!active || currentToken !== directorySwitchToken) return
+  directorySiteRefreshing.value = false
+  await nextTick()
+  if (!active || currentToken !== directorySwitchToken) return
+  pendingDirectorySiteReload = false
+}
+
+/** Đổi site tra cứu ở tab Tìm kiếm và nạp lại bộ phận/liên hệ của site mới chọn. */
+function selectDirectorySite(siteKey) {
+  const normalized = String(siteKey || '').trim()
+  if (!normalized || normalized === selectedDirectorySite.value) return
+  selectedDirectorySite.value = normalized
+  void triggerDirectorySiteReload()
+}
+
+/** Báo cho DirectoryPanel xóa kết quả site cũ và nạp ngay site mới khi vừa chuyển site tra cứu. */
+function peekAdminContacts() {
+  if (!pendingDirectorySiteReload) return null
+  return { contacts: [], notice: '', fresh: false }
+}
+
+/** Tải danh bạ quản trị theo site đang chọn và đưa về đăng nhập nếu phiên hết hạn (401). */
+async function loadAdminContacts(query) {
+  hasDirectoryRequestStarted = true
+  try {
+    return await fetchAdminDirectoryContacts({
+      ...query,
+      site: query?.site || selectedDirectorySite.value,
+    })
+  } catch (error) {
+    if (active && error?.name !== 'AbortError') handleAdminUnauthorized(error)
+    throw error
+  }
+}
+
+/** Tải danh sách bộ phận quản trị theo site đang chọn và đưa về đăng nhập nếu phiên hết hạn (401). */
+async function loadAdminDepartments(signal, force) {
+  hasDirectoryRequestStarted = true
+  try {
+    return await fetchAdminDirectoryDepartments({
+      signal,
+      refresh: force === true,
+      site: selectedDirectorySite.value,
+    })
+  } catch (error) {
+    if (active && error?.name !== 'AbortError') handleAdminUnauthorized(error)
+    throw error
+  }
+}
 
 /** Dựng form theo site đang tra cứu rồi mở dialog để trình duyệt đặt focus vào email. */
 async function openUserForm() {
@@ -957,7 +1370,7 @@ function askToDeleteUser(contact) {
   userToDelete.value = {
     uuid: contact.uuid,
     site,
-    siteLabel: adminSites.value.find((item) => item.key === site)?.label || site,
+    siteLabel: getSiteLabel(site),
     name: contact.name || contact.number,
     email: contact.email || '—',
   }
@@ -1003,102 +1416,27 @@ async function runAdminUserAction(request, site, successKey) {
   userError.value = null
   try {
     await request
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     cancelUserAction()
     userNotice.value = successKey
     if (site === selectedDirectorySite.value) adminDirectory.value?.refresh()
     void refreshApprovals(true)
     void refreshSiteChanges(true)
   } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     if (!handleAdminUnauthorized(error)) userError.value = error
   } finally {
     if (sessionEpoch === adminSessionEpoch) userSaving.value = false
   }
 }
 
-const approvalSubTab = ref('pending')
-const selectedApprovalSite = ref('')
-const approvals = ref([])
-const loadingApprovals = ref(false)
-const approvalError = ref(null)
-const approvalNotice = ref(null)
-const pendingApprovalKeys = ref({})
-const confirmingRejectKey = ref('')
-
-const siteChangeSubTab = ref('pending')
-const siteChanges = ref([])
-const loadingSiteChanges = ref(false)
-const siteChangeError = ref(null)
-const siteChangeNotice = ref(null)
-const pendingSiteChangeIds = ref({})
-const confirmingSiteChangeAction = ref(null)
-const siteChangeRejectReason = ref('')
-
-let active = true
-let adminSessionEpoch = 0
-let approvalRequestToken = 0
-let siteChangeRequestToken = 0
-let directorySwitchToken = 0
-let pendingDirectorySiteReload = false
-let pendingDirectorySwitchWhileInactive = false
-let hasDirectoryRequestStarted = false
-
-/** Lấy CSRF token hiện tại của phiên quản trị để truyền xuống các thao tác ghi. */
-function getAdminCsrfToken() {
-  return String(adminUser.value?.csrf_token || '')
-}
+// ==================== Tab Phê duyệt đăng ký ====================
 
 /** Tạo khóa duy nhất theo site và email để tránh trùng thẻ khi cùng email tồn tại trên nhiều site. */
 function getApprovalKey(item) {
   const siteScope = String(item?.site_key || item?.tenant || '').trim()
   const email = String(item?.email || '').trim()
   return `${siteScope}:${email}`
-}
-
-/** Kiểm tra một phần tử site có khớp khóa site tra cứu danh bạ đang chọn hay không. */
-function matchesCurrentDirectorySite(site) {
-  return site?.key === selectedDirectorySite.value
-}
-
-/** Kiểm tra một phần tử site có khớp bộ lọc site của tab Phê duyệt hay không. */
-function matchesCurrentApprovalSite(site) {
-  return site?.key === selectedApprovalSite.value
-}
-
-/** Tìm cấu hình site theo key trong danh sách site đã tải từ backend. */
-function findSiteByKey(siteKey) {
-  const normalized = String(siteKey || '').trim()
-  if (!normalized) return null
-  /** Kiểm tra site trong danh sách có khớp khóa cần tìm hay không. */
-  function matchesSiteKey(site) {
-    return site?.key === normalized
-  }
-  return adminSites.value.find(matchesSiteKey) || null
-}
-
-/** Lấy nhãn hiển thị cho một site từ trường nhãn backend hoặc cấu hình site đã tải. */
-function getSiteLabel(siteKey, explicitLabel = '') {
-  const cleanedLabel = String(explicitLabel || '').trim()
-  if (cleanedLabel) return cleanedLabel
-  const matched = findSiteByKey(siteKey)
-  if (matched?.label) return matched.label
-  return String(siteKey || '').trim() || '---'
-}
-
-/** Lấy nhãn site nguồn của một yêu cầu chuyển site. */
-function getFromSiteLabel(item) {
-  return getSiteLabel(item?.from_site, item?.from_site_label)
-}
-
-/** Lấy nhãn site đích của một yêu cầu chuyển site. */
-function getToSiteLabel(item) {
-  return getSiteLabel(item?.to_site, item?.to_site_label)
-}
-
-/** Định dạng tuyến chuyển site dạng "V1 → V3" để hiển thị trên thẻ yêu cầu. */
-function formatSiteRoute(item) {
-  return `${getFromSiteLabel(item)} → ${getToSiteLabel(item)}`
 }
 
 /** Kiểm tra bản ghi đăng ký có đang chờ phê duyệt hay không. */
@@ -1117,47 +1455,6 @@ function matchesApprovalSite(item) {
   if (!item?.site_key) return true
   return item.site_key === selectedApprovalSite.value
 }
-
-/** Kiểm tra yêu cầu chuyển site còn đang chờ xử lý hoặc đang lỗi bước đích cần thử lại. */
-function isPendingSiteChange(item) {
-  return item?.status === 'pending' || item?.status === 'migration_partial'
-}
-
-/** Kiểm tra yêu cầu chuyển site đã hoàn tất phê duyệt hoặc đã bị từ chối. */
-function isProcessedSiteChange(item) {
-  return item?.status === 'approved' || item?.status === 'rejected'
-}
-
-/** Dịch mã trạng thái yêu cầu chuyển site sang nhãn theo ngôn ngữ giao diện. */
-function getSiteChangeStatusLabel(status) {
-  const translationKey = Object.hasOwn(SITE_CHANGE_STATUS_KEYS, status)
-    ? SITE_CHANGE_STATUS_KEYS[status]
-    : 'admin.siteChangeStatusUnknown'
-  return t(translationKey)
-}
-
-/** Chuyển mã trạng thái yêu cầu chuyển site sang lớp CSS huy hiệu tương ứng. */
-function getSiteChangeStatusClass(status) {
-  return SITE_CHANGE_STATUS_CLASSES[status] || 'is-pending'
-}
-
-/** Xác định cấu hình site đang chọn cho tab Tìm kiếm danh bạ. */
-const selectedDirectorySiteConfig = computed(function getSelectedDirectorySiteConfig() {
-  if (!adminSites.value.length) return null
-  return adminSites.value.find(matchesCurrentDirectorySite) || adminSites.value[0]
-})
-
-/** Trả số chữ số máy lẻ (4 hoặc 5) của site đang chọn để DirectoryPanel kiểm tra đầu vào. */
-const selectedDirectoryExtensionDigits = computed(function getSelectedDirectoryExtensionDigits() {
-  const digits = Number(selectedDirectorySiteConfig.value?.extension_digits)
-  if (digits === 4 || digits === 5) return digits
-  return undefined
-})
-
-/** Xác định trạng thái active truyền xuống DirectoryPanel, tạm tắt một nhịp khi đổi site để nạp lại dữ liệu. */
-const directoryPanelActive = computed(function isDirectoryPanelActive() {
-  return activeMainTab.value === 'search' && !directorySiteRefreshing.value
-})
 
 /** Lọc danh sách phê duyệt theo bộ lọc site đang chọn ở thanh công cụ. */
 const siteFilteredApprovals = computed(function getSiteFilteredApprovals() {
@@ -1179,102 +1476,6 @@ const visibleApprovals = computed(function getVisibleApprovals() {
   return approvalSubTab.value === 'pending' ? pendingApprovals.value : approvedApprovals.value
 })
 
-/** Danh sách yêu cầu chuyển site đang chờ duyệt hoặc chưa hoàn tất bước đích. */
-const pendingSiteChanges = computed(function getPendingSiteChanges() {
-  return siteChanges.value.filter(isPendingSiteChange)
-})
-
-/** Danh sách yêu cầu chuyển site đã được phê duyệt hoặc từ chối. */
-const processedSiteChanges = computed(function getProcessedSiteChanges() {
-  return siteChanges.value.filter(isProcessedSiteChange)
-})
-
-/** Tập yêu cầu chuyển site hiển thị theo sub-tab hiện hành. */
-const visibleSiteChanges = computed(function getVisibleSiteChanges() {
-  return siteChangeSubTab.value === 'pending'
-    ? pendingSiteChanges.value
-    : processedSiteChanges.value
-})
-
-/** Dịch lỗi hoặc thông báo lúc hiển thị để nội dung đang mở cập nhật theo ngôn ngữ. */
-function renderAdminMessage({ key, params, error }) {
-  return error ? translateError(error, key) : t(key, params)
-}
-
-/** Xác định loại lỗi đăng nhập để phân biệt lỗi kết nối mạng với lỗi xác thực Single ID. */
-function formatAdminLoginError(error) {
-  const message = String(error?.message || '')
-  if (error?.name === 'TypeError' || /failed to fetch|network/i.test(message)) {
-    return { key: 'admin.networkFailed' }
-  }
-  return { error, key: 'admin.loginFailed' }
-}
-
-/** Dịch mã lỗi đã lưu trong thẻ chuyển site; bản ghi cũ thiếu mã dùng thông báo bước đích. */
-function formatSiteChangeFailure(detail) {
-  const code = String(detail || '').match(/^([A-Z][A-Z0-9_]+):/)?.[1]
-  return translateError({ code }, 'admin.siteChangePartialFailure')
-}
-
-/** Xóa toàn bộ dữ liệu nhạy cảm và trạng thái tạm thời của bảng điều khiển quản trị. */
-function resetAdminConsoleState() {
-  adminSessionEpoch += 1
-  activeMainTab.value = 'search'
-  adminAccounts.value = []
-  adminAccountsBusy.value = false
-  adminAccountsError.value = null
-  adminAccountsNotice.value = null
-  adminAccountEmail.value = ''
-  adminAccountRole.value = 'admin'
-  cancelUserAction()
-  userSaving.value = false
-  approvalRequestToken += 1
-  siteChangeRequestToken += 1
-  directorySwitchToken += 1
-  pendingDirectorySiteReload = false
-  pendingDirectorySwitchWhileInactive = false
-  hasDirectoryRequestStarted = false
-  directorySiteRefreshing.value = false
-  loadingApprovals.value = false
-  loadingSiteChanges.value = false
-  adminUser.value = null
-  adminSites.value = []
-  selectedDirectorySite.value = ''
-  selectedApprovalSite.value = ''
-  approvals.value = []
-  approvalError.value = null
-  approvalNotice.value = null
-  confirmingRejectKey.value = ''
-  pendingApprovalKeys.value = {}
-  siteChanges.value = []
-  siteChangeError.value = null
-  siteChangeNotice.value = null
-  confirmingSiteChangeAction.value = null
-  siteChangeRejectReason.value = ''
-  pendingSiteChangeIds.value = {}
-  consoleError.value = null
-}
-
-/** Chuyển giao diện về trạng thái chưa xác thực khi cookie quản trị hết hạn hoặc bị thu hồi quyền. */
-function handleAdminUnauthorized(error) {
-  if (error?.status !== 401 && error?.code !== 'ADMIN_ACCESS_DENIED') return false
-  resetAdminConsoleState()
-  loginError.value = { error, key: 'admin.sessionExpired' }
-  return true
-}
-
-/** Định dạng mốc thời gian ISO từ backend để hiển thị dễ đọc trong bảng quản trị. */
-function formatTimestamp(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return '---'
-  const parsed = Date.parse(raw)
-  if (Number.isNaN(parsed)) return raw
-  return new Intl.DateTimeFormat(languageTag.value, {
-    dateStyle: 'short',
-    timeStyle: 'medium',
-  }).format(new Date(parsed))
-}
-
 /** Kiểm tra một bản ghi phê duyệt có đang gửi thao tác lên backend để khóa bấm trùng. */
 function isApprovalSubmitting(item) {
   return Boolean(pendingApprovalKeys.value[getApprovalKey(item)])
@@ -1289,312 +1490,6 @@ function setApprovalSubmitting(item, value) {
   }
   const { [key]: _removed, ...rest } = pendingApprovalKeys.value
   pendingApprovalKeys.value = rest
-}
-
-/** Kiểm tra một yêu cầu chuyển site có đang gửi thao tác lên backend hay không. */
-function isSiteChangeSubmitting(requestId) {
-  return Boolean(pendingSiteChangeIds.value[requestId])
-}
-
-/** Đánh dấu hoặc gỡ cờ đang gửi thao tác cho một yêu cầu chuyển site cụ thể. */
-function setSiteChangeSubmitting(requestId, value) {
-  if (value) {
-    pendingSiteChangeIds.value = { ...pendingSiteChangeIds.value, [requestId]: true }
-    return
-  }
-  const { [requestId]: _removed, ...rest } = pendingSiteChangeIds.value
-  pendingSiteChangeIds.value = rest
-}
-
-/** Kích hoạt lại việc nạp bộ phận và danh bạ trên DirectoryPanel sau khi đổi site tra cứu. */
-async function triggerDirectorySiteReload() {
-  const currentToken = ++directorySwitchToken
-  pendingDirectorySiteReload = true
-  directorySiteRefreshing.value = true
-  await nextTick()
-  // Bỏ qua nếu view đã unmount hoặc quản trị viên vừa chuyển tiếp sang site khác mới hơn.
-  if (!active || currentToken !== directorySwitchToken) return
-  directorySiteRefreshing.value = false
-  await nextTick()
-  if (!active || currentToken !== directorySwitchToken) return
-  pendingDirectorySiteReload = false
-}
-
-/** Tải danh sách site Wazo từ backend; tự chọn site mặc định khi chưa chọn site tra cứu. */
-async function loadAdminSites(sessionEpoch = adminSessionEpoch) {
-  try {
-    const data = await fetchAdminSites()
-    // Bỏ qua phản hồi đến muộn sau khi phiên quản trị đã đăng xuất hoặc đổi sang phiên mới.
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    adminSites.value = data.items
-    const previousSite = selectedDirectorySite.value
-    const hasSelectedSite = adminSites.value.some(matchesCurrentDirectorySite)
-    if (!hasSelectedSite) {
-      selectedDirectorySite.value = data.defaultSite || adminSites.value[0]?.key || ''
-    }
-    if (selectedApprovalSite.value && !adminSites.value.some(matchesCurrentApprovalSite)) {
-      selectedApprovalSite.value = ''
-    }
-    if (
-      hasDirectoryRequestStarted &&
-      selectedDirectorySite.value &&
-      selectedDirectorySite.value !== previousSite
-    ) {
-      void triggerDirectorySiteReload()
-    }
-  } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    if (handleAdminUnauthorized(error)) return
-    consoleError.value = { error, key: 'admin.sitesLoadFailed' }
-  }
-}
-
-/** Tải danh sách yêu cầu phê duyệt từ backend quản trị theo bộ lọc site đang chọn. */
-async function refreshApprovals(force = false) {
-  if (loadingApprovals.value && force !== true) return
-  const sessionEpoch = adminSessionEpoch
-  const requestToken = ++approvalRequestToken
-  const requestedSite = selectedApprovalSite.value
-  loadingApprovals.value = true
-  approvalError.value = null
-  try {
-    const data = await fetchAdminApprovals(requestedSite)
-    // Kiểm tra thế hệ phiên, mã lượt gọi và bộ lọc site để không ghi đè dữ liệu từ request cũ hơn.
-    if (
-      !active ||
-      sessionEpoch !== adminSessionEpoch ||
-      requestToken !== approvalRequestToken ||
-      requestedSite !== selectedApprovalSite.value
-    ) {
-      return
-    }
-    approvals.value = data.items
-  } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch || requestToken !== approvalRequestToken) {
-      return
-    }
-    if (handleAdminUnauthorized(error)) return
-    approvalError.value = { error, key: 'admin.approvalsLoadFailed' }
-  } finally {
-    if (active && sessionEpoch === adminSessionEpoch && requestToken === approvalRequestToken) {
-      loadingApprovals.value = false
-    }
-  }
-}
-
-/** Tải danh sách yêu cầu chuyển site từ backend quản trị. */
-async function refreshSiteChanges(force = false) {
-  if (loadingSiteChanges.value && force !== true) return
-  const sessionEpoch = adminSessionEpoch
-  const requestToken = ++siteChangeRequestToken
-  loadingSiteChanges.value = true
-  siteChangeError.value = null
-  try {
-    const data = await fetchAdminSiteChanges()
-    if (!active || sessionEpoch !== adminSessionEpoch || requestToken !== siteChangeRequestToken) {
-      return
-    }
-    siteChanges.value = data.items
-  } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch || requestToken !== siteChangeRequestToken) {
-      return
-    }
-    if (handleAdminUnauthorized(error)) return
-    siteChangeError.value = { error, key: 'admin.siteChangesLoadFailed' }
-  } finally {
-    if (active && sessionEpoch === adminSessionEpoch && requestToken === siteChangeRequestToken) {
-      loadingSiteChanges.value = false
-    }
-  }
-}
-
-/** Nạp đồng thời danh sách site, yêu cầu phê duyệt và yêu cầu chuyển site khi vào console. */
-async function loadInitialConsoleData() {
-  const sessionEpoch = adminSessionEpoch
-  await Promise.all([loadAdminSites(sessionEpoch), refreshApprovals(), refreshSiteChanges()])
-}
-
-/** Khôi phục phiên quản trị nếu trình duyệt còn cookie hợp lệ; nếu chưa đăng nhập tự chuyển sang Single ID. */
-async function initializeAdminSession() {
-  let redirectingToSingleId = false
-  checkingSession.value = true
-  loginError.value = null
-  // Callback lỗi phải dừng ở thông báo từ chối truy cập, không tự bật lại OIDC rồi lặp chuyển hướng.
-  const callbackError = new URLSearchParams(window.location.search).get('error')
-  if (callbackError) {
-    loginError.value = { error: { code: callbackError }, key: 'admin.loginFailed' }
-    checkingSession.value = false
-    return
-  }
-  try {
-    const session = await getAdminSession()
-    if (!active) return
-    if (session) {
-      adminSessionEpoch += 1
-      adminUser.value = session
-      checkingSession.value = false
-      await loadInitialConsoleData()
-    } else {
-      adminUser.value = null
-    }
-  } catch (error) {
-    if (!active) return
-    adminUser.value = null
-    if (error?.code === 'ADMIN_SINGLE_ID_REQUIRED') {
-      startAdminSingleId()
-      redirectingToSingleId = true
-      return
-    }
-    loginError.value = formatAdminLoginError(error)
-  } finally {
-    // Giữ màn hình chờ cho tới khi trình duyệt chuyển trang, tránh nháy màn hình đăng nhập.
-    if (active && !redirectingToSingleId) checkingSession.value = false
-  }
-}
-
-/** Đăng xuất phiên quản trị và xóa toàn bộ state nhạy cảm khỏi bộ nhớ trang. */
-async function handleLogout() {
-  if (loggingOut.value) return
-  loggingOut.value = true
-  consoleError.value = null
-  try {
-    await logoutAdmin()
-    if (!active) return
-    resetAdminConsoleState()
-    activeMainTab.value = 'search'
-    approvalSubTab.value = 'pending'
-    siteChangeSubTab.value = 'pending'
-  } catch (error) {
-    if (!active) return
-    if (!handleAdminUnauthorized(error)) {
-      consoleError.value = { error, key: 'admin.logoutFailed' }
-    }
-  } finally {
-    if (active) loggingOut.value = false
-  }
-}
-
-/** Chuyển tab chính và tải đúng dữ liệu của chức năng vừa được mở. */
-function selectMainTab(tab) {
-  activeMainTab.value = tab
-  consoleError.value = null
-  if (tab === 'search' && pendingDirectorySwitchWhileInactive) {
-    pendingDirectorySwitchWhileInactive = false
-    void triggerDirectorySiteReload()
-    return
-  }
-  if (tab === 'approvals') {
-    void refreshApprovals()
-    return
-  }
-  if (tab === 'site-changes') {
-    void refreshSiteChanges()
-  } else if (tab === 'accounts') {
-    void loadAdminAccounts()
-  }
-}
-
-/** Chỉ nhận phản hồi từ yêu cầu được tạo trong đúng phiên super admin đang mở. */
-function isCurrentAdminAccountsSession(sessionEpoch) {
-  return active && sessionEpoch === adminSessionEpoch && adminUser.value?.role === 'super_admin'
-}
-
-/** Tải danh sách quyền khi mở tab hoặc bấm làm mới, mỗi lần chỉ gửi một yêu cầu. */
-async function loadAdminAccounts() {
-  const sessionEpoch = adminSessionEpoch
-  if (adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return
-  adminAccountsBusy.value = true
-  adminAccountsError.value = null
-  adminAccountsNotice.value = null
-  try {
-    const data = await fetchAdminAccounts()
-    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccounts.value = data.items
-  } catch (error) {
-    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
-  } finally {
-    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
-  }
-}
-
-/** Hiển thị lỗi trong tab hoặc kết thúc phiên nếu backend báo quyền quản trị đã hết hiệu lực. */
-function showAdminAccountsError(error) {
-  if (!handleAdminUnauthorized(error)) {
-    adminAccountsError.value = { error, key: 'admin.accounts.requestFailed' }
-  }
-}
-
-/** So sánh email để danh sách giữ thứ tự dễ tìm sau khi thêm tài khoản. */
-function compareAdminAccounts(first, second) {
-  return first.email.localeCompare(second.email)
-}
-
-/** Thêm quản trị viên vào PostgreSQL rồi cập nhật danh sách khi backend xác nhận. */
-async function handleCreateAdminAccount() {
-  const sessionEpoch = adminSessionEpoch
-  const email = adminAccountEmail.value.trim()
-  if (!email || adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return
-  adminAccountsBusy.value = true
-  adminAccountsError.value = null
-  adminAccountsNotice.value = null
-  try {
-    const saved = await createAdminAccount({ email, role: adminAccountRole.value })
-    // Khi đăng xuất hoặc đổi phiên trong lúc ghi, không áp dụng kết quả lên tài khoản mới.
-    if (!isCurrentAdminAccountsSession(sessionEpoch)) return
-    /** Loại bản ghi trùng email trước khi chèn tài khoản vừa được backend xác nhận. */
-    function isDifferentAccount(account) {
-      return account.email !== saved.email
-    }
-    adminAccounts.value = [...adminAccounts.value.filter(isDifferentAccount), saved].sort(
-      compareAdminAccounts,
-    )
-    adminAccountsNotice.value = { key: 'admin.accounts.created', params: { email: saved.email } }
-    adminAccountEmail.value = ''
-    adminAccountRole.value = 'admin'
-  } catch (error) {
-    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
-  } finally {
-    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
-  }
-}
-
-/** Xóa hẳn tài khoản quản trị khỏi PostgreSQL và gỡ khỏi danh sách sau khi backend xác nhận. */
-async function handleDeleteAdminAccount(email) {
-  const sessionEpoch = adminSessionEpoch
-  const targetEmail = String(email || '')
-    .trim()
-    .toLowerCase()
-  if (!targetEmail || adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch))
-    return
-  adminAccountsBusy.value = true
-  adminAccountsError.value = null
-  adminAccountsNotice.value = null
-  try {
-    const result = await deleteAdminAccount(targetEmail)
-    if (!isCurrentAdminAccountsSession(sessionEpoch)) return
-    const removedEmail = String(result?.email || targetEmail).toLowerCase()
-    /** Giữ lại các tài khoản không trùng email vừa bị xóa. */
-    function keepRemainingAccounts(account) {
-      return account.email.toLowerCase() !== removedEmail
-    }
-    adminAccounts.value = adminAccounts.value.filter(keepRemainingAccounts)
-    adminAccountsNotice.value = { key: 'admin.accounts.deleted', params: { email: removedEmail } }
-  } catch (error) {
-    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
-  } finally {
-    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
-  }
-}
-
-/** Đổi site tra cứu ở tab Tìm kiếm và nạp lại bộ phận/liên hệ của site mới chọn. */
-function selectDirectorySite(siteKey) {
-  const normalized = String(siteKey || '').trim()
-  if (!normalized || normalized === selectedDirectorySite.value) return
-  selectedDirectorySite.value = normalized
-  if (activeMainTab.value !== 'search') {
-    pendingDirectorySwitchWhileInactive = true
-    return
-  }
-  void triggerDirectorySiteReload()
 }
 
 /** Chuyển giữa 2 sub-tab Chờ phê duyệt và Đã phê duyệt, đồng thời đóng xác nhận xóa đang mở. */
@@ -1612,45 +1507,74 @@ function selectApprovalSite(siteKey) {
   void refreshApprovals(true)
 }
 
-/** Chuyển giữa 2 sub-tab Chờ chuyển và Đã xử lý ở tab Chuyển site, đồng thời đóng xác nhận đang mở. */
-function selectSiteChangeSubTab(subTab) {
-  siteChangeSubTab.value = subTab
-  confirmingSiteChangeAction.value = null
-  siteChangeRejectReason.value = ''
+/** Tải danh sách yêu cầu phê duyệt từ backend quản trị theo bộ lọc site đang chọn. */
+async function refreshApprovals(force = false) {
+  const requestedSite = selectedApprovalSite.value
+  /** Tăng token lượt tải phê duyệt để loại phản hồi cũ đến muộn. */
+  function bumpApprovalToken() {
+    return ++approvalRequestToken
+  }
+  /** Xác nhận token trả về vẫn là lượt tải phê duyệt mới nhất. */
+  function isCurrentApprovalToken(token) {
+    return token === approvalRequestToken
+  }
+  /** Gọi API đọc danh sách yêu cầu phê duyệt theo site đã chọn lúc gửi request. */
+  function executeFetchApprovals() {
+    return fetchAdminApprovals(requestedSite)
+  }
+  /** Chỉ cập nhật danh sách khi bộ lọc site chưa đổi trong lúc chờ mạng. */
+  function applyApprovalsData(data) {
+    if (requestedSite === selectedApprovalSite.value) approvals.value = data.items
+  }
+  await runAdminListFetch({
+    loadingRef: loadingApprovals,
+    errorRef: approvalError,
+    errorKey: 'admin.approvalsLoadFailed',
+    force,
+    bumpToken: bumpApprovalToken,
+    isCurrentToken: isCurrentApprovalToken,
+    executeFetch: executeFetchApprovals,
+    onSuccess: applyApprovalsData,
+  })
 }
 
 /** Phê duyệt một yêu cầu đăng ký theo email + site và chuyển bản ghi sang danh sách Đã phê duyệt. */
 async function handleApprove(item) {
   const email = item?.email
-  if (!email || isApprovalSubmitting(item)) return
-  const targetKey = getApprovalKey(item)
-  const sessionEpoch = adminSessionEpoch
-  setApprovalSubmitting(item, true)
-  approvalError.value = null
-  approvalNotice.value = null
-  if (confirmingRejectKey.value === targetKey) confirmingRejectKey.value = ''
-  try {
-    const result = await approveAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    if (result?.item) {
-      /** Thay thế đúng bản ghi vừa được server phê duyệt để chuyển ngay sang sub-tab Đã phê duyệt. */
-      function replaceApprovedItem(entry) {
-        return getApprovalKey(entry) === targetKey ? result.item : entry
-      }
-      approvals.value = approvals.value.map(replaceApprovedItem)
-    } else {
-      await refreshApprovals()
-    }
-    // Lần làm mới có thể kết thúc sau khi phiên đã đổi; không hiện thông báo của phiên cũ.
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    approvalNotice.value = { key: 'admin.approveSuccess', params: { email } }
-  } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    if (handleAdminUnauthorized(error)) return
-    approvalError.value = { error, key: 'admin.approveFailed' }
-  } finally {
-    if (active && sessionEpoch === adminSessionEpoch) setApprovalSubmitting(item, false)
+  const targetKey = email ? getApprovalKey(item) : ''
+  /** Kiểm tra thẻ phê duyệt hiện tại có đang gửi yêu cầu hay không. */
+  function checkApprovalBusy() {
+    return isApprovalSubmitting(item)
   }
+  /** Bật hoặc tắt khóa bấm trùng cho thẻ phê duyệt hiện tại. */
+  function toggleApprovalBusy(value) {
+    setApprovalSubmitting(item, value)
+  }
+  /** Gửi lệnh phê duyệt lên backend và cập nhật bản ghi trong danh sách khi đúng phiên. */
+  async function executeApprove(sessionEpoch) {
+    if (confirmingRejectKey.value === targetKey) confirmingRejectKey.value = ''
+    const result = await approveAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    await applyUpdatedAdminItem({
+      itemsRef: approvals,
+      targetKey,
+      updatedItem: result?.item,
+      getItemKey: getApprovalKey,
+      refreshList: refreshApprovals,
+    })
+    // Lần làm mới có thể kết thúc sau khi phiên đã đổi; không hiện thông báo của phiên cũ.
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    approvalNotice.value = { key: 'admin.approveSuccess', params: { email } }
+  }
+  await runAdminItemSubmission({
+    itemKey: targetKey,
+    isSubmitting: checkApprovalBusy,
+    setSubmitting: toggleApprovalBusy,
+    errorRef: approvalError,
+    noticeRef: approvalNotice,
+    errorKey: 'admin.approveFailed',
+    executeSubmit: executeApprove,
+  })
 }
 
 /** Mở bước xác nhận xóa/từ chối ngay trên thẻ để tránh bấm nhầm thao tác xóa. */
@@ -1667,15 +1591,19 @@ function cancelRejectConfirm() {
 /** Gửi lệnh xóa yêu cầu đăng ký khỏi cơ sở dữ liệu theo email + site sau khi đã xác nhận. */
 async function handleReject(item) {
   const email = item?.email
-  if (!email || isApprovalSubmitting(item)) return
-  const targetKey = getApprovalKey(item)
-  const sessionEpoch = adminSessionEpoch
-  setApprovalSubmitting(item, true)
-  approvalError.value = null
-  approvalNotice.value = null
-  try {
+  const targetKey = email ? getApprovalKey(item) : ''
+  /** Kiểm tra thẻ phê duyệt hiện tại có đang gửi yêu cầu xóa hay không. */
+  function checkApprovalBusy() {
+    return isApprovalSubmitting(item)
+  }
+  /** Bật hoặc tắt khóa bấm trùng cho thẻ phê duyệt hiện tại. */
+  function toggleApprovalBusy(value) {
+    setApprovalSubmitting(item, value)
+  }
+  /** Gửi lệnh xóa đăng ký và gỡ bản ghi khỏi danh sách khi backend xác nhận thành công. */
+  async function executeReject(sessionEpoch) {
     await rejectAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     confirmingRejectKey.value = ''
     /** Loại bỏ bản ghi đã xóa khỏi danh sách hiển thị sau khi backend xác nhận thành công. */
     function keepOtherApprovals(entry) {
@@ -1683,13 +1611,127 @@ async function handleReject(item) {
     }
     approvals.value = approvals.value.filter(keepOtherApprovals)
     approvalNotice.value = { key: 'admin.rejectSuccess', params: { email } }
-  } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    if (handleAdminUnauthorized(error)) return
-    approvalError.value = { error, key: 'admin.rejectFailed' }
-  } finally {
-    if (active && sessionEpoch === adminSessionEpoch) setApprovalSubmitting(item, false)
   }
+  await runAdminItemSubmission({
+    itemKey: targetKey,
+    isSubmitting: checkApprovalBusy,
+    setSubmitting: toggleApprovalBusy,
+    errorRef: approvalError,
+    noticeRef: approvalNotice,
+    errorKey: 'admin.rejectFailed',
+    executeSubmit: executeReject,
+  })
+}
+
+// ==================== Tab Chuyển site ====================
+
+/** Lấy nhãn site nguồn của một yêu cầu chuyển site. */
+function getFromSiteLabel(item) {
+  return getSiteLabel(item?.from_site, item?.from_site_label)
+}
+
+/** Lấy nhãn site đích của một yêu cầu chuyển site. */
+function getToSiteLabel(item) {
+  return getSiteLabel(item?.to_site, item?.to_site_label)
+}
+
+/** Định dạng tuyến chuyển site dạng "V1 → V3" để hiển thị trên thẻ yêu cầu. */
+function formatSiteRoute(item) {
+  return `${getFromSiteLabel(item)} → ${getToSiteLabel(item)}`
+}
+
+/** Kiểm tra yêu cầu chuyển site còn đang chờ xử lý hoặc đang lỗi bước đích cần thử lại. */
+function isPendingSiteChange(item) {
+  return item?.status === 'pending' || item?.status === 'migration_partial'
+}
+
+/** Kiểm tra yêu cầu chuyển site đã hoàn tất phê duyệt hoặc đã bị từ chối. */
+function isProcessedSiteChange(item) {
+  return item?.status === 'approved' || item?.status === 'rejected'
+}
+
+/** Danh sách yêu cầu chuyển site đang chờ duyệt hoặc chưa hoàn tất bước đích. */
+const pendingSiteChanges = computed(function getPendingSiteChanges() {
+  return siteChanges.value.filter(isPendingSiteChange)
+})
+
+/** Danh sách yêu cầu chuyển site đã được phê duyệt hoặc từ chối. */
+const processedSiteChanges = computed(function getProcessedSiteChanges() {
+  return siteChanges.value.filter(isProcessedSiteChange)
+})
+
+/** Tập yêu cầu chuyển site hiển thị theo sub-tab hiện hành. */
+const visibleSiteChanges = computed(function getVisibleSiteChanges() {
+  return siteChangeSubTab.value === 'pending'
+    ? pendingSiteChanges.value
+    : processedSiteChanges.value
+})
+
+/** Dịch mã trạng thái yêu cầu chuyển site sang nhãn theo ngôn ngữ giao diện. */
+function getSiteChangeStatusLabel(status) {
+  const translationKey = Object.hasOwn(SITE_CHANGE_STATUS_KEYS, status)
+    ? SITE_CHANGE_STATUS_KEYS[status]
+    : 'admin.siteChangeStatusUnknown'
+  return t(translationKey)
+}
+
+/** Chuyển mã trạng thái yêu cầu chuyển site sang lớp CSS huy hiệu tương ứng. */
+function getSiteChangeStatusClass(status) {
+  return SITE_CHANGE_STATUS_CLASSES[status] || 'is-pending'
+}
+
+/** Dịch mã lỗi đã lưu trong thẻ chuyển site; bản ghi cũ thiếu mã dùng thông báo bước đích. */
+function formatSiteChangeFailure(detail) {
+  const code = String(detail || '').match(/^([A-Z][A-Z0-9_]+):/)?.[1]
+  return translateError({ code }, 'admin.siteChangePartialFailure')
+}
+
+/** Kiểm tra một yêu cầu chuyển site có đang gửi thao tác lên backend hay không. */
+function isSiteChangeSubmitting(requestId) {
+  return Boolean(pendingSiteChangeIds.value[requestId])
+}
+
+/** Đánh dấu hoặc gỡ cờ đang gửi thao tác cho một yêu cầu chuyển site cụ thể. */
+function setSiteChangeSubmitting(requestId, value) {
+  if (value) {
+    pendingSiteChangeIds.value = { ...pendingSiteChangeIds.value, [requestId]: true }
+    return
+  }
+  const { [requestId]: _removed, ...rest } = pendingSiteChangeIds.value
+  pendingSiteChangeIds.value = rest
+}
+
+/** Chuyển giữa 2 sub-tab Chờ chuyển và Đã xử lý ở tab Chuyển site, đồng thời đóng xác nhận đang mở. */
+function selectSiteChangeSubTab(subTab) {
+  siteChangeSubTab.value = subTab
+  confirmingSiteChangeAction.value = null
+  siteChangeRejectReason.value = ''
+}
+
+/** Tải danh sách yêu cầu chuyển site từ backend quản trị. */
+async function refreshSiteChanges(force = false) {
+  /** Tăng token lượt tải chuyển site để loại phản hồi cũ đến muộn. */
+  function bumpSiteChangeToken() {
+    return ++siteChangeRequestToken
+  }
+  /** Xác nhận token trả về vẫn là lượt tải chuyển site mới nhất. */
+  function isCurrentSiteChangeToken(token) {
+    return token === siteChangeRequestToken
+  }
+  /** Cập nhật danh sách yêu cầu chuyển site sau khi phản hồi hợp lệ. */
+  function applySiteChangesData(data) {
+    siteChanges.value = data.items
+  }
+  await runAdminListFetch({
+    loadingRef: loadingSiteChanges,
+    errorRef: siteChangeError,
+    errorKey: 'admin.siteChangesLoadFailed',
+    force,
+    bumpToken: bumpSiteChangeToken,
+    isCurrentToken: isCurrentSiteChangeToken,
+    executeFetch: fetchAdminSiteChanges,
+    onSuccess: applySiteChangesData,
+  })
 }
 
 /** Mở bước xác nhận phê duyệt chuyển hoặc từ chối ngay trên thẻ yêu cầu chuyển site. */
@@ -1705,118 +1747,200 @@ function cancelSiteChangeConfirm() {
   siteChangeRejectReason.value = ''
 }
 
+/** Lấy khóa id cho thẻ yêu cầu chuyển site khi cập nhật danh sách tại chỗ. */
+function getSiteChangeItemKey(entry) {
+  return entry.id
+}
+
 /** Phê duyệt chuyển site (hoặc thử lại tạo tài khoản đích khi migration_partial) cho người dùng. */
 async function handleApproveSiteChange(item) {
   const requestId = item?.id
-  if (!requestId || isSiteChangeSubmitting(requestId)) return
-  const sessionEpoch = adminSessionEpoch
-  setSiteChangeSubmitting(requestId, true)
-  siteChangeError.value = null
-  siteChangeNotice.value = null
-  try {
+  /** Kiểm tra thẻ chuyển site hiện tại có đang gửi yêu cầu hay không. */
+  function checkSiteChangeBusy() {
+    return isSiteChangeSubmitting(requestId)
+  }
+  /** Bật hoặc tắt khóa bấm trùng cho thẻ chuyển site hiện tại. */
+  function toggleSiteChangeBusy(value) {
+    setSiteChangeSubmitting(requestId, value)
+  }
+  /** Gửi lệnh phê duyệt/thử lại chuyển site và cập nhật thẻ sang trạng thái mới. */
+  async function executeApproveSiteChange(sessionEpoch) {
     const result = await approveAdminSiteChange(requestId, getAdminCsrfToken())
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     confirmingSiteChangeAction.value = null
-    if (result?.item) {
-      /** Cập nhật đúng thẻ vừa xử lý thành trạng thái mới để chuyển sang sub-tab Đã xử lý. */
-      function replaceUpdatedSiteChange(entry) {
-        return entry.id === requestId ? result.item : entry
-      }
-      siteChanges.value = siteChanges.value.map(replaceUpdatedSiteChange)
-    } else {
-      await refreshSiteChanges()
-    }
+    await applyUpdatedAdminItem({
+      itemsRef: siteChanges,
+      targetKey: requestId,
+      updatedItem: result?.item,
+      getItemKey: getSiteChangeItemKey,
+      refreshList: refreshSiteChanges,
+    })
     // Không gắn xác nhận thao tác này vào phiên quản trị khác sau khi làm mới danh sách.
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     siteChangeNotice.value = {
       key: 'admin.siteChangeSuccess',
       params: { email: item.email, route: formatSiteRoute(item) },
     }
-  } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    if (handleAdminUnauthorized(error)) return
-    confirmingSiteChangeAction.value = null
-    siteChangeError.value = { error, key: 'admin.siteChangeFailed' }
-    // Làm mới lại danh sách để hiển thị ngay trạng thái migration_partial và nút thử lại nếu bước đích vừa lỗi.
-    await refreshSiteChanges(true)
-  } finally {
-    if (active && sessionEpoch === adminSessionEpoch) setSiteChangeSubmitting(requestId, false)
   }
+  /** Đóng hộp xác nhận và nạp lại danh sách để hiển thị trạng thái migration_partial kèm nút thử lại. */
+  async function recoverPartialMigrationView() {
+    confirmingSiteChangeAction.value = null
+    await refreshSiteChanges(true)
+  }
+  await runAdminItemSubmission({
+    itemKey: requestId,
+    isSubmitting: checkSiteChangeBusy,
+    setSubmitting: toggleSiteChangeBusy,
+    errorRef: siteChangeError,
+    noticeRef: siteChangeNotice,
+    errorKey: 'admin.siteChangeFailed',
+    executeSubmit: executeApproveSiteChange,
+    onErrorAfterUnauthorized: recoverPartialMigrationView,
+  })
 }
 
 /** Từ chối yêu cầu chuyển site đang chờ duyệt và cập nhật bản ghi sang danh sách Đã xử lý. */
 async function handleRejectSiteChange(item) {
   const requestId = item?.id
-  if (!requestId || isSiteChangeSubmitting(requestId)) return
-  const sessionEpoch = adminSessionEpoch
   const reason = siteChangeRejectReason.value.trim()
-  setSiteChangeSubmitting(requestId, true)
-  siteChangeError.value = null
-  siteChangeNotice.value = null
-  try {
+  /** Kiểm tra thẻ chuyển site hiện tại có đang gửi yêu cầu hay không. */
+  function checkSiteChangeBusy() {
+    return isSiteChangeSubmitting(requestId)
+  }
+  /** Bật hoặc tắt khóa bấm trùng cho thẻ chuyển site hiện tại. */
+  function toggleSiteChangeBusy(value) {
+    setSiteChangeSubmitting(requestId, value)
+  }
+  /** Gửi lệnh từ chối chuyển site kèm lý do và cập nhật thẻ sang Đã xử lý. */
+  async function executeRejectSiteChange(sessionEpoch) {
     const result = await rejectAdminSiteChange(requestId, getAdminCsrfToken(), reason)
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     confirmingSiteChangeAction.value = null
     siteChangeRejectReason.value = ''
-    if (result?.item) {
-      /** Cập nhật bản ghi vừa từ chối để chuyển sang sub-tab Đã xử lý. */
-      function replaceRejectedSiteChange(entry) {
-        return entry.id === requestId ? result.item : entry
-      }
-      siteChanges.value = siteChanges.value.map(replaceRejectedSiteChange)
-    } else {
-      await refreshSiteChanges()
-    }
+    await applyUpdatedAdminItem({
+      itemsRef: siteChanges,
+      targetKey: requestId,
+      updatedItem: result?.item,
+      getItemKey: getSiteChangeItemKey,
+      refreshList: refreshSiteChanges,
+    })
     // Lần làm mới có thể kết thúc sau khi phiên hết hạn; lúc đó màn hình đã trở về đăng nhập.
-    if (!active || sessionEpoch !== adminSessionEpoch) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     siteChangeNotice.value = { key: 'admin.siteChangeRejectSuccess', params: { email: item.email } }
+  }
+  await runAdminItemSubmission({
+    itemKey: requestId,
+    isSubmitting: checkSiteChangeBusy,
+    setSubmitting: toggleSiteChangeBusy,
+    errorRef: siteChangeError,
+    noticeRef: siteChangeNotice,
+    errorKey: 'admin.siteChangeRejectFailed',
+    executeSubmit: executeRejectSiteChange,
+  })
+}
+
+// ==================== Tab Quản lý tài khoản Admin ====================
+
+/** Chỉ nhận phản hồi từ yêu cầu được tạo trong đúng phiên super admin đang mở. */
+function isCurrentAdminAccountsSession(sessionEpoch) {
+  return isCurrentAdminSession(sessionEpoch) && adminUser.value?.role === 'super_admin'
+}
+
+/** Hiển thị lỗi trong tab hoặc kết thúc phiên nếu backend báo quyền quản trị đã hết hiệu lực. */
+function showAdminAccountsError(error) {
+  if (!handleAdminUnauthorized(error)) {
+    adminAccountsError.value = { error, key: 'admin.accounts.requestFailed' }
+  }
+}
+
+/** So sánh email để danh sách giữ thứ tự dễ tìm sau khi thêm tài khoản. */
+function compareAdminAccounts(first, second) {
+  return first.email.localeCompare(second.email)
+}
+
+/** Khóa nút thao tác trong tab tài khoản Admin, dọn thông báo cũ và kiểm tra phiên trước khi áp dụng kết quả. */
+async function runAdminAccountsRequest(sessionEpoch, executeRequest) {
+  // Chỉ cho phép một request tài khoản Admin chạy tại một thời điểm trong đúng phiên super_admin.
+  if (adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return
+  adminAccountsBusy.value = true
+  adminAccountsError.value = null
+  adminAccountsNotice.value = null
+  try {
+    await executeRequest()
   } catch (error) {
-    if (!active || sessionEpoch !== adminSessionEpoch) return
-    if (handleAdminUnauthorized(error)) return
-    siteChangeError.value = { error, key: 'admin.siteChangeRejectFailed' }
+    if (isCurrentAdminAccountsSession(sessionEpoch)) showAdminAccountsError(error)
   } finally {
-    if (active && sessionEpoch === adminSessionEpoch) setSiteChangeSubmitting(requestId, false)
+    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccountsBusy.value = false
   }
 }
 
-/** Báo cho DirectoryPanel xóa kết quả site cũ và nạp ngay site mới khi vừa chuyển site tra cứu. */
-function peekAdminContacts() {
-  if (!pendingDirectorySiteReload) return null
-  return { contacts: [], notice: '', fresh: false }
-}
-
-/** Tải danh bạ quản trị theo site đang chọn và đưa về đăng nhập nếu phiên hết hạn (401). */
-async function loadAdminContacts(query) {
-  hasDirectoryRequestStarted = true
-  try {
-    return await fetchAdminDirectoryContacts({
-      ...query,
-      site: query?.site || selectedDirectorySite.value,
-    })
-  } catch (error) {
-    if (active && error?.name !== 'AbortError') handleAdminUnauthorized(error)
-    throw error
+/** Tải danh sách quyền khi mở tab hoặc bấm làm mới, mỗi lần chỉ gửi một yêu cầu. */
+async function loadAdminAccounts() {
+  const sessionEpoch = adminSessionEpoch
+  /** Nạp danh sách quản trị viên từ backend và cập nhật khi vẫn cùng phiên super_admin. */
+  async function executeFetchAdminAccounts() {
+    const data = await fetchAdminAccounts()
+    // Khi đăng xuất hoặc đổi phiên trong lúc tải, không áp dụng danh sách cũ lên phiên mới.
+    if (isCurrentAdminAccountsSession(sessionEpoch)) adminAccounts.value = data.items
   }
+  await runAdminAccountsRequest(sessionEpoch, executeFetchAdminAccounts)
 }
 
-/** Tải danh sách bộ phận quản trị theo site đang chọn và đưa về đăng nhập nếu phiên hết hạn (401). */
-async function loadAdminDepartments(signal, force) {
-  hasDirectoryRequestStarted = true
-  try {
-    return await fetchAdminDirectoryDepartments({
-      signal,
-      refresh: force === true,
-      site: selectedDirectorySite.value,
-    })
-  } catch (error) {
-    if (active && error?.name !== 'AbortError') handleAdminUnauthorized(error)
-    throw error
+/** Thêm quản trị viên vào PostgreSQL rồi cập nhật danh sách khi backend xác nhận. */
+async function handleCreateAdminAccount() {
+  const sessionEpoch = adminSessionEpoch
+  const email = adminAccountEmail.value.trim()
+  if (!email) return
+  /** Gửi yêu cầu cấp quyền Admin lên backend và chỉ thêm vào danh sách khi có email xác nhận. */
+  async function executeCreateAdminAccount() {
+    const saved = await createAdminAccount({ email, role: adminAccountRole.value })
+    // Khi đăng xuất hoặc đổi phiên trong lúc ghi, không áp dụng kết quả lên tài khoản mới.
+    if (!isCurrentAdminAccountsSession(sessionEpoch)) return
+    // Không thêm vào UI hoặc báo thành công khi backend không trả bản ghi đã lưu hợp lệ.
+    if (!saved?.email) {
+      adminAccountsError.value = { key: 'admin.accounts.requestFailed' }
+      return
+    }
+    /** Loại bản ghi trùng email trước khi chèn tài khoản vừa được backend xác nhận. */
+    function isDifferentAccount(account) {
+      return account.email !== saved.email
+    }
+    adminAccounts.value = [...adminAccounts.value.filter(isDifferentAccount), saved].sort(
+      compareAdminAccounts,
+    )
+    adminAccountsNotice.value = { key: 'admin.accounts.created', params: { email: saved.email } }
+    adminAccountEmail.value = ''
+    adminAccountRole.value = 'admin'
   }
+  await runAdminAccountsRequest(sessionEpoch, executeCreateAdminAccount)
 }
 
-/** Đánh dấu view đã unmount để bỏ qua phản hồi bất đồng bộ đến muộn. */
-function cleanupAdminView() {
-  active = false
+/** Xóa hẳn tài khoản quản trị khỏi PostgreSQL và gỡ khỏi danh sách sau khi backend xác nhận. */
+async function handleDeleteAdminAccount(email) {
+  const sessionEpoch = adminSessionEpoch
+  const targetEmail = String(email || '')
+    .trim()
+    .toLowerCase()
+  if (!targetEmail) return
+  /** Gửi yêu cầu xóa Admin lên backend và chỉ xóa trên UI khi API xác nhận deleted: true. */
+  async function executeDeleteAdminAccount() {
+    const result = await deleteAdminAccount(targetEmail)
+    // Khi đăng xuất hoặc đổi phiên trong lúc xóa, không áp dụng kết quả lên phiên mới.
+    if (!isCurrentAdminAccountsSession(sessionEpoch)) return
+    // Bảo vệ nguyên tắc không báo thành công nếu API chưa xác nhận rõ deleted: true.
+    if (result?.deleted !== true) {
+      adminAccountsError.value = { key: 'admin.accounts.requestFailed' }
+      return
+    }
+    const removedEmail = String(result.email || targetEmail).toLowerCase()
+    /** Giữ lại các tài khoản không trùng email vừa bị xóa. */
+    function keepRemainingAccounts(account) {
+      return account.email.toLowerCase() !== removedEmail
+    }
+    adminAccounts.value = adminAccounts.value.filter(keepRemainingAccounts)
+    adminAccountsNotice.value = { key: 'admin.accounts.deleted', params: { email: removedEmail } }
+  }
+  await runAdminAccountsRequest(sessionEpoch, executeDeleteAdminAccount)
 }
 
 onMounted(initializeAdminSession)

@@ -59,7 +59,6 @@ export function createServices(sdk) {
       ._requestGroupStateSync('socket-' + groupCallService._createGroupSignalId())
       .catch(() => {})
   }
-  eventContext.eventConnection = eventConnection
   authService.attachLifecycle({
     callService,
     eventConnection,
