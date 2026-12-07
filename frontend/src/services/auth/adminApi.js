@@ -4,6 +4,17 @@ import {
   formatDirectorySearchNotice,
   localizeDepartmentResult,
 } from '../../utils/directorySearch.js'
+import { logger } from '../common/loggerService.js'
+
+/** Ghi lỗi HTTP/JSON/Upload của cổng quản trị ra Console (warn cho 401 cần đăng nhập lại, error cho lỗi khác). */
+function logAdminApiFailure(target, error) {
+  const level = error?.status === 401 ? 'warn' : 'error'
+  logger[level]('API', `Admin API ${target} thất bại (HTTP ${error?.status || '?'})`, {
+    code: error?.code,
+    message: error?.message,
+    serverMessage: error?.serverMessage,
+  })
+}
 
 let adminCsrfToken = ''
 
@@ -99,9 +110,17 @@ async function requestAdmin(
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal,
   })
-  const data = await readAdminJson(response)
+  let data
+  try {
+    data = await readAdminJson(response)
+  } catch (error) {
+    logAdminApiFailure(`${method} /api/admin${path}`, error)
+    throw error
+  }
   if (!response.ok) {
-    throw buildAdminHttpError(response.status, data)
+    const error = buildAdminHttpError(response.status, data)
+    logAdminApiFailure(`${method} /api/admin${path}`, error)
+    throw error
   }
   return data
 }
@@ -348,16 +367,16 @@ export async function uploadAdminRelease({
           data = JSON.parse(rawText)
         } catch (error) {
           if (xhr.status >= 200 && xhr.status < 300) {
-            reject(
-              Object.assign(
-                localizedError(
-                  'logic.admin.backendResponseInvalid',
-                  { status: xhr.status },
-                  { cause: error },
-                ),
+            const invalidJsonError = Object.assign(
+              localizedError(
+                'logic.admin.backendResponseInvalid',
                 { status: xhr.status },
+                { cause: error },
               ),
+              { status: xhr.status },
             )
+            logAdminApiFailure('POST /api/admin/releases', invalidJsonError)
+            reject(invalidJsonError)
             return
           }
         }
@@ -366,13 +385,17 @@ export async function uploadAdminRelease({
         resolve(data)
         return
       }
-      reject(buildAdminHttpError(xhr.status, data))
+      const uploadError = buildAdminHttpError(xhr.status, data)
+      logAdminApiFailure('POST /api/admin/releases', uploadError)
+      reject(uploadError)
     }
 
     /** Báo lỗi mất kết nối khi không thể truyền file APK tới máy chủ quản trị. */
     function handleUploadError() {
       cleanupUploadSignal()
-      reject(localizedError('admin.networkFailed'))
+      const networkError = localizedError('admin.networkFailed')
+      logAdminApiFailure('POST /api/admin/releases', networkError)
+      reject(networkError)
     }
 
     /** Đưa Promise về trạng thái hủy khi yêu cầu upload bị ngắt giữa chừng. */

@@ -51,7 +51,10 @@ export class CallControlApi {
       })
       // Chỉ sử dụng response HTTP thành công; mã lỗi đi qua nhánh xử lý thất bại thay vì báo thành
       // công giả.
-      if (!res.ok) return []
+      if (!res.ok) {
+        logger.warn('CALL', `Lấy danh sách cuộc gọi Calld thất bại (HTTP ${res.status})`)
+        return []
+      }
       const data = await res.json()
       return Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : []
     } catch (error) {

@@ -26,20 +26,24 @@
 
       <div
         v-if="selectedContacts.size"
-        class="add-participant-search"
+        class="add-participant-selected"
         :aria-label="t('inviteUi.selectedPeople')"
       >
         <button
           v-for="[identity, contact] in selectedContacts"
           :key="identity"
           type="button"
+          class="add-selected-chip"
           @click="toggleContact(contact)"
         >
-          {{ directoryContactName(contact) }} <UiIcon name="remove" />
+          <span class="add-selected-chip-name">{{ directoryContactName(contact) }}</span>
+          <UiIcon name="remove" class="add-selected-chip-remove" />
         </button>
       </div>
       <div class="add-participant-list">
-        <p v-if="results.notice.value" role="status">{{ results.notice.value }}</p>
+        <p v-if="results.notice.value" class="add-participant-notice" role="status">
+          {{ results.notice.value }}
+        </p>
         <div
           v-if="results.loading.value && !availableAddParticipants.length"
           class="add-participant-empty"
@@ -48,7 +52,9 @@
         </div>
         <div v-else-if="results.error.value" class="add-participant-empty" role="alert">
           <p>{{ results.error.value }}</p>
-          <button type="button" @click="results.refresh">{{ t('common.retry') }}</button>
+          <button type="button" class="btn-add-retry" @click="results.refresh">
+            {{ t('common.retry') }}
+          </button>
         </div>
         <div v-else-if="searchHint" class="add-participant-empty">
           <p>{{ searchHint }}</p>
@@ -258,17 +264,6 @@ const confirmAddParticipants = () => {
 
 <style>
 /* CSS chỉ áp dụng trong .calls-view để giữ nguyên layout khi tách component. */
-.calls-view .custom-check-box.checked {
-  background: #2563eb;
-  border-color: #2563eb;
-  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.35);
-}
-
-.calls-view .custom-check-box.disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-  background: #f1f5f9;
-}
 .calls-view .add-participant-overlay {
   position: fixed;
   inset: 0;
@@ -344,6 +339,60 @@ const confirmAddParticipants = () => {
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
 }
 
+.calls-view .add-participant-selected {
+  padding: 10px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: #f8fafc;
+  border-bottom: 1px solid #f1f5f9;
+  max-height: 92px;
+  overflow-y: auto;
+}
+
+.calls-view .add-selected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.calls-view .add-selected-chip:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
+}
+.calls-view .add-selected-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calls-view .add-selected-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+.calls-view .add-participant-notice {
+  margin: 4px 4px 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1e40af;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
 .calls-view .add-participant-list {
   padding: 8px 12px;
   overflow-y: auto;
@@ -358,6 +407,22 @@ const confirmAddParticipants = () => {
   text-align: center;
   color: #64748b;
   font-size: 0.88rem;
+}
+
+.calls-view .btn-add-retry {
+  margin-top: 10px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.calls-view .btn-add-retry:hover {
+  background: #dbeafe;
 }
 
 .calls-view .add-participant-item {

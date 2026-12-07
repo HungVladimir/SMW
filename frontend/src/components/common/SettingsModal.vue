@@ -275,6 +275,7 @@ const handleSave = async () => {
       }),
     )
   } catch (error) {
+    logger.error('AUDIO', 'Lưu cấu hình âm thanh thất bại:', error)
     if (isSessionContextCurrent(context))
       window.dispatchEvent(
         new CustomEvent('app-toast', {

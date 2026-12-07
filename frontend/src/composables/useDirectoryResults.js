@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef, watch, onScopeDispose } from 'vue'
 import { translateError } from '@/i18n/index.js'
+import { logger } from '@/services/common/loggerService.js'
 
 /** Chuẩn hóa khóa truy vấn để phân biệt giữ nguyên kết quả KeepAlive với truy vấn mới. */
 function serializeQueryKey(value) {
@@ -68,6 +69,7 @@ export function useDirectoryResults(
       loadedQueryKey = targetKey
     } catch (failure) {
       if (controller !== request || request.signal.aborted) return
+      logger.error('API', 'Tải danh sách danh bạ thất bại:', failure)
       // Khi quyền không còn, gỡ dữ liệu của lần đọc trước khỏi giao diện.
       if (failure.status === 401 || failure.status === 403) {
         contacts.value = []

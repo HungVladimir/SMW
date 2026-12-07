@@ -1,10 +1,13 @@
 """Proxy ảnh đại diện nội bộ từ máy chủ ảnh theo idKnox và kích thước chuẩn."""
+import logging
 import re
 from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response
+
+logger = logging.getLogger("uvicorn.error")
 
 ALLOWED_AVATAR_SIZES = frozenset({"sm", "md", "lg", "xl", "org"})
 AVATAR_ID_PATTERN = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -46,17 +49,21 @@ async def fetch_avatar(client: httpx.AsyncClient, settings, raw_id: str, raw_siz
     clean_id = parse_avatar_id(raw_id)
     clean_size = parse_avatar_size(raw_size)
     if not settings.avatar_base_url:
+        logger.warning("[AVATAR 503] Chưa cấu hình SMARTCALL_AVATAR_BASE_URL.")
         return JSONResponse(status_code=503, content={"detail": "Avatar upstream not configured"})
 
     target_url = build_avatar_upstream_url(settings.avatar_base_url, clean_id, clean_size)
     try:
         upstream = await client.get(target_url)
     except httpx.TimeoutException:
+        logger.warning("[AVATAR 504] Hết thời gian chờ khi tải avatar size=%s.", clean_size)
         return JSONResponse(status_code=504, content={"detail": "Avatar upstream timeout"})
-    except httpx.HTTPError:
+    except httpx.HTTPError as error:
+        logger.warning("[AVATAR 502] Lỗi kết nối máy chủ ảnh (%s).", type(error).__name__)
         return JSONResponse(status_code=502, content={"detail": "Avatar upstream error"})
 
     if len(upstream.content) > MAX_AVATAR_BYTES:
+        logger.warning("[AVATAR 502] Ảnh từ máy chủ nội bộ vượt quá %d byte (%d byte).", MAX_AVATAR_BYTES, len(upstream.content))
         return JSONResponse(status_code=502, content={"detail": "Avatar image too large"})
 
     media_type = (upstream.headers.get("content-type") or "").split(";", 1)[0].strip().lower()

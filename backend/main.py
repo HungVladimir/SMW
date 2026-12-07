@@ -1,11 +1,12 @@
 """API Single ID của SmartCall. Chạy: python main.py hoặc uvicorn main:app --host <SMARTCALL_HOST> --port <SMARTCALL_PORT>."""
 from contextlib import asynccontextmanager
 import logging
+import re
 import secrets
 import ssl
 import time
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
@@ -46,9 +47,40 @@ from store import (
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error")
 WEB_OIDC_COOKIE = "smartcall_oidc_state"
 ADMIN_OIDC_COOKIE = "smartcall_admin_oidc_state"
+_SAFE_LOG_TOKEN_RE = re.compile(r"[^a-zA-Z0-9_.-]+")
+_SENSITIVE_QUERY_OR_AUTH_RE = re.compile(
+    r"((?:[?&]|\b)(?:[\w-]*token|password|secret|key|code|state|nonce)=)[^\s&#]+|(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+",
+    re.IGNORECASE,
+)
+
+
+# Làm sạch chuỗi mã lỗi ngắn từ query/upstream (chỉ giữ ký tự an toàn để log).
+def _sanitize_log_token(raw_value: object, *, max_length: int = 64) -> str:
+    cleaned = _SAFE_LOG_TOKEN_RE.sub("_", str(raw_value or "").strip()).strip("_")
+    return cleaned[:max_length]
+
+
+# Rút gọn và che thông số nhạy cảm (token, secret, code, query) trước khi in lỗi ra terminal server.
+def _sanitize_log_text(raw_value: object, *, max_length: int = 240) -> str:
+    collapsed = " ".join(str(raw_value or "").split())
+    if not collapsed:
+        return ""
+    redacted = _SENSITIVE_QUERY_OR_AUTH_RE.sub(lambda match: f"{match.group(1) or match.group(2) + ' '}[redacted]", collapsed)
+    if len(redacted) > max_length:
+        return redacted[:max_length] + "..."
+    return redacted
+
+
+# Trích mã lỗi và mô tả ngắn từ HTTPException.detail để ghi log đồng nhất trên terminal.
+def _extract_http_error_log_parts(detail: object) -> tuple[str, str]:
+    if isinstance(detail, dict):
+        code = _sanitize_log_token(detail.get("code")) or "-"
+        message = _sanitize_log_text(detail.get("message") or detail.get("detail") or "")
+        return code, message or "-"
+    return "-", _sanitize_log_text(detail) or "-"
 
 
 class WazoSessionRequest(BaseModel):
@@ -209,8 +241,17 @@ async def callback(request: Request):
     # Chỉ giao dịch Admin do chính server tạo mới có thể cấp cookie quản trị qua callback dùng chung.
     if is_admin != (transaction.get("purpose") == "admin"):
         fail("STATE_INVALID", "Giao dịch Single ID không khớp với màn hình đăng nhập.", 400)
-    if request.query_params.get("error"):
-        log_oidc_failure(request_id, "callback", "idp_denied")
+    idp_error = request.query_params.get("error")
+    if idp_error:
+        safe_idp_error = _sanitize_log_token(idp_error) or "unknown"
+        log_oidc_failure(request_id, "callback", f"idp_denied:{safe_idp_error}")
+        logger.warning(
+            "[AUTH] IdP từ chối callback %s %s -> error=%s (request_id=%s)",
+            request.method,
+            request.url.path,
+            safe_idp_error,
+            request_id,
+        )
         page = "/admin" if is_admin else "/callback"
         response = RedirectResponse(settings.public_origin + page + "?error=idp_denied", status_code=302)
         response.delete_cookie(cookie_name, path="/api/auth")
@@ -1095,10 +1136,21 @@ async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
 # Giữ mã lỗi chuẩn của FastAPI ở các route khác, tránh phản hồi lại payload hoặc trường body sai.
 async def hide_mobile_payload_input(request: Request, error: RequestValidationError):
     if request.url.path == "/api/v1/auth":
+        logger.warning(
+            "[VALIDATION 422] %s %s -> APP_PAYLOAD_INVALID (%d field error(s))",
+            request.method,
+            request.url.path,
+            len(error.errors()),
+        )
         return JSONResponse(
             {"detail": {"code": "APP_PAYLOAD_INVALID", "message": "Body cần có đúng một trường payload hợp lệ."}},
             status_code=422,
         )
+    fields = ", ".join(
+        f"{'.'.join(str(part) for part in item.get('loc', ()))}:{item.get('type', 'invalid')}"
+        for item in error.errors()[:5]
+    )
+    logger.warning("[VALIDATION 422] %s %s -> %s", request.method, request.url.path, fields or "invalid_request")
     return await request_validation_exception_handler(request, error)
 
 
@@ -1356,6 +1408,16 @@ async def protect_response(request: Request, call_next):
 async def handle_http_failure(request: Request, error: StarletteHTTPException):
     detail = error.detail
     code = detail.get("code") if isinstance(detail, dict) else None
+    log_code, log_message = _extract_http_error_log_parts(detail)
+    log_fn = logger.error if int(error.status_code) >= 500 else logger.warning
+    log_fn(
+        "[HTTP %s] %s %s -> code=%s message=%s",
+        error.status_code,
+        request.method,
+        request.url.path,
+        log_code,
+        log_message,
+    )
     return redirect_browser_sign_in_error(request, code or "SIGN_IN_FAILED") or await http_exception_handler(
         request, error,
     )
@@ -1384,6 +1446,20 @@ def redirect_browser_sign_in_error(request: Request, code: str):
 
 # Không phản chiếu URL/token upstream trong lỗi gửi về trình duyệt.
 async def upstream_failure(request: Request, error: httpx.HTTPError):
+    upstream_req = getattr(error, "request", None)
+    target = "-"
+    if upstream_req is not None and getattr(upstream_req, "url", None) is not None:
+        parsed = urlsplit(str(upstream_req.url))
+        if parsed.scheme and parsed.netloc:
+            target = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+    logger.error(
+        "[UPSTREAM 502] %s %s -> target=%s %s: %s",
+        request.method,
+        request.url.path,
+        target,
+        type(error).__name__,
+        _sanitize_log_text(error) or "-",
+    )
     return redirect_browser_sign_in_error(request, "UPSTREAM_UNAVAILABLE") or JSONResponse(
         {
             "detail": {
@@ -1397,6 +1473,13 @@ async def upstream_failure(request: Request, error: httpx.HTTPError):
 
 # Mất Redis thì từ chối phiên, không dùng dữ liệu phiên cũ hoặc bỏ qua xác thực.
 async def redis_failure(request: Request, error: RedisError):
+    logger.error(
+        "[REDIS 503] %s %s -> %s: %s",
+        request.method,
+        request.url.path,
+        type(error).__name__,
+        _sanitize_log_text(error) or "-",
+    )
     return redirect_browser_sign_in_error(request, "SESSION_STORE_UNAVAILABLE") or JSONResponse(
         {
             "detail": {
@@ -1410,6 +1493,12 @@ async def redis_failure(request: Request, error: RedisError):
 
 # Không để hai danh tính chiếm cùng một tài khoản Wazo.
 async def identity_conflict(request: Request, error: StorageConflictError):
+    logger.warning(
+        "[CONFLICT 409] %s %s -> IDENTITY_CONFLICT: %s",
+        request.method,
+        request.url.path,
+        _sanitize_log_text(error) or "-",
+    )
     return JSONResponse(
         {
             "detail": {
@@ -1423,6 +1512,12 @@ async def identity_conflict(request: Request, error: StorageConflictError):
 
 # Mất kết nối hoặc lỗi PostgreSQL nghiệp vụ SmartCall thì trả 503, không nuốt lỗi.
 async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable):
+    logger.error(
+        "[PG-STORAGE 503] %s %s -> %s",
+        request.method,
+        request.url.path,
+        _sanitize_log_text(error) or type(error).__name__,
+    )
     if getattr(request.state, "admin_sign_in", False):
         redirect = redirect_browser_sign_in_error(request, "ADMIN_ACCESS_UNAVAILABLE")
         if redirect:
@@ -1435,6 +1530,12 @@ async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable
 
 # Mất kết nối hoặc timeout PostgreSQL danh bạ thì trả 503, không nuốt lỗi hoặc dùng dữ liệu cũ.
 async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavailable):
+    logger.error(
+        "[PG-DIRECTORY 503] %s %s -> %s",
+        request.method,
+        request.url.path,
+        _sanitize_log_text(error) or type(error).__name__,
+    )
     return JSONResponse(
         {"detail": str(error) or "Không kết nối được cơ sở dữ liệu danh bạ Wazo."},
         status_code=503,

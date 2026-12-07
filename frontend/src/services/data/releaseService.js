@@ -1,4 +1,5 @@
 import { localizedError, translateError } from '@/i18n/index.js'
+import { logger } from '../common/loggerService.js'
 
 /** Đọc JSON an toàn từ API kiểm tra cập nhật công khai; ném lỗi rõ ràng khi body không hợp lệ. */
 async function readReleaseJson(response) {
@@ -6,7 +7,7 @@ async function readReleaseJson(response) {
     return await response.json()
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    throw Object.assign(
+    const wrapped = Object.assign(
       localizedError(
         'logic.common.backendResponseInvalid',
         { status: response.status },
@@ -14,6 +15,14 @@ async function readReleaseJson(response) {
       ),
       { status: response.status },
     )
+    logger.error(
+      'API',
+      `GET /api/v1/check-update trả JSON không hợp lệ (HTTP ${response.status})`,
+      {
+        message: wrapped.message,
+      },
+    )
+    throw wrapped
   }
 }
 
@@ -25,6 +34,10 @@ function buildReleaseError(data, status) {
   error.code = detail?.code
   error.details = detail
   error.message = translateError(error, 'downloadUi.loadFailed')
+  logger.error('API', `GET /api/v1/check-update thất bại (HTTP ${status})`, {
+    code: error.code,
+    message: error.message,
+  })
   return error
 }
 

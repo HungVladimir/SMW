@@ -953,6 +953,7 @@ import {
   uploadAdminRelease,
 } from '@/services/auth/adminApi.js'
 import { fetchLatestAppRelease } from '@/services/data/releaseService.js'
+import { logger } from '@/services/common/loggerService.js'
 
 const SITE_CHANGE_STATUS_KEYS = {
   pending: 'admin.siteChangeStatusPending',
@@ -1152,6 +1153,7 @@ async function initializeAdminSession() {
   // Callback lỗi phải dừng ở thông báo từ chối truy cập, không tự bật lại OIDC rồi lặp chuyển hướng.
   const callbackError = new URLSearchParams(window.location.search).get('error')
   if (callbackError) {
+    logger.warn('AUTH', `Admin callback nhận mã lỗi từ IdP: ${String(callbackError)}`)
     loginError.value = { error: { code: callbackError }, key: 'admin.loginFailed' }
     checkingSession.value = false
     return
@@ -1171,10 +1173,12 @@ async function initializeAdminSession() {
     if (!active) return
     adminUser.value = null
     if (error?.code === 'ADMIN_SINGLE_ID_REQUIRED') {
+      logger.info('AUTH', 'Phiên Admin chưa đăng nhập Single ID, chuyển hướng sang SSO.')
       startAdminSingleId()
       redirectingToSingleId = true
       return
     }
+    logger.error('AUTH', 'Khởi tạo phiên trang quản trị thất bại:', error)
     loginError.value = formatAdminLoginError(error)
   } finally {
     // Giữ màn hình chờ cho tới khi trình duyệt chuyển trang, tránh nháy màn hình đăng nhập.
@@ -1203,6 +1207,7 @@ async function handleLogout() {
   } catch (error) {
     if (!active) return
     if (!handleAdminUnauthorized(error)) {
+      logger.error('AUTH', 'Đăng xuất trang quản trị thất bại:', error)
       consoleError.value = { error, key: 'admin.logoutFailed' }
     }
   } finally {
@@ -1294,6 +1299,7 @@ async function loadAdminSites(sessionEpoch = adminSessionEpoch) {
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch)) return
     if (handleAdminUnauthorized(error)) return
+    logger.error('API', 'Tải danh sách site quản trị thất bại:', error)
     consoleError.value = { error, key: 'admin.sitesLoadFailed' }
   }
 }
@@ -1321,6 +1327,7 @@ async function runAdminListFetch({
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch) || !isCurrentToken(requestToken)) return
     if (handleAdminUnauthorized(error)) return
+    logger.error('API', `Tải dữ liệu quản trị (${errorKey}) thất bại:`, error)
     errorRef.value = { error, key: errorKey }
   } finally {
     if (isCurrentAdminSession(sessionEpoch) && isCurrentToken(requestToken)) {
@@ -1350,6 +1357,7 @@ async function runAdminItemSubmission({
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch)) return
     if (handleAdminUnauthorized(error)) return
+    logger.error('API', `Thao tác quản trị (${errorKey}) thất bại:`, error)
     errorRef.value = { error, key: errorKey }
     await onErrorAfterUnauthorized?.()
   } finally {
@@ -1539,7 +1547,10 @@ async function runAdminUserAction(request, site, successKey) {
     void refreshSiteChanges(true)
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch)) return
-    if (!handleAdminUnauthorized(error)) userError.value = error
+    if (!handleAdminUnauthorized(error)) {
+      logger.error('API', 'Thao tác tài khoản người dùng Admin thất bại:', error)
+      userError.value = error
+    }
   } finally {
     if (sessionEpoch === adminSessionEpoch) userSaving.value = false
   }
@@ -1964,6 +1975,7 @@ function isCurrentAdminAccountsSession(sessionEpoch) {
 /** Hiển thị lỗi trong tab hoặc kết thúc phiên nếu backend báo quyền quản trị đã hết hiệu lực. */
 function showAdminAccountsError(error) {
   if (!handleAdminUnauthorized(error)) {
+    logger.error('API', 'Thao tác danh sách quyền Admin thất bại:', error)
     adminAccountsError.value = { error, key: 'admin.accounts.requestFailed' }
   }
 }
@@ -2199,6 +2211,7 @@ async function handleUploadRelease(payload) {
       return
     }
     if (handleAdminUnauthorized(error)) return
+    logger.error('API', 'Tải lên file APK phát hành thất bại:', error)
     uploadStatus.value = { ok: false, error, key: 'admin.releases.uploadFailed' }
   } finally {
     if (uploadAbortController === controller) {
@@ -2239,6 +2252,7 @@ async function handleDeleteRelease(releaseId) {
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch)) return
     if (handleAdminUnauthorized(error)) return
+    logger.error('API', 'Xóa phiên bản APK phát hành thất bại:', error)
     releasesError.value = { error, key: 'admin.releases.deleteFailed' }
   } finally {
     if (isCurrentAdminSession(sessionEpoch)) {

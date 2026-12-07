@@ -12,6 +12,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
 import UiIcon from './UiIcon.vue'
+import { logger } from '@/services/common/loggerService.js'
 
 const message = ref('')
 const type = ref('info')
@@ -22,11 +23,18 @@ function clearToastMessage() {
   message.value = ''
 }
 
-/** Hiển thị thông báo mới nhất trong 4 giây tính từ thời điểm nhận sự kiện. */
+/** Hiển thị thông báo mới nhất trong 4 giây và ghi các lỗi/cảnh báo ra Console trình duyệt. */
 function handleToastEvent(event) {
   if (!event.detail?.message) return
-  message.value = event.detail.message
-  type.value = event.detail.type || 'info'
+  const toastMessage = event.detail.message
+  const toastType = event.detail.type || 'info'
+  message.value = toastMessage
+  type.value = toastType
+  if (toastType === 'error') {
+    logger.error('UI', toastMessage)
+  } else if (toastType === 'warning') {
+    logger.warn('UI', toastMessage)
+  }
   clearTimeout(timer)
   timer = setTimeout(clearToastMessage, 4000)
 }

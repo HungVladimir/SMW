@@ -53,6 +53,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { languageTag, t } from '@/i18n/index.js'
 import { fetchLatestAppRelease, formatApkFileSize } from '@/services/data/releaseService.js'
+import { logger } from '@/services/common/loggerService.js'
 
 const loading = ref(true)
 const loadError = ref(false)
@@ -133,6 +134,7 @@ async function loadLatestRelease() {
     release.value = data
   } catch (error) {
     if (!active || controller !== activeController || error?.name === 'AbortError') return
+    logger.error('API', 'Tải thông tin phát hành APK công khai thất bại:', error)
     release.value = null
     loadError.value = true
   } finally {

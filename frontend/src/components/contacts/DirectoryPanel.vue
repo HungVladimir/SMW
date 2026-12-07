@@ -179,6 +179,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { normalizeDirectoryText } from '@/utils/contactMapper.js'
 import { DEFAULT_DIRECTORY_EXTENSION_DIGITS, directorySearchHint } from '@/utils/directorySearch.js'
+import { logger } from '@/services/common/loggerService.js'
 
 const props = defineProps({
   active: Boolean,
@@ -405,6 +406,7 @@ async function reloadDepartments(force = false) {
     if (force === true && department.value) await results.refresh()
   } catch (error) {
     if (request.signal.aborted) return
+    logger.error('API', 'Tải danh sách bộ phận thất bại:', error)
     if (error.status === 401 || error.status === 403) {
       departments.value = []
       hasUnassigned.value = false

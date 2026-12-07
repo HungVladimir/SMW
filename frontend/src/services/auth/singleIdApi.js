@@ -1,6 +1,17 @@
 import { localizedError, translateError } from '@/i18n/index.js'
 import { createSessionFetch, captureSessionContext } from './sessionScope.js'
 import { resolveExtensionDigits } from '../../utils/directorySearch.js'
+import { logger } from '../common/loggerService.js'
+
+/** Ghi chi tiết lỗi Single ID ra Console (warn cho 401 chưa đăng nhập và error cho các lỗi còn lại). */
+function logSingleIdFailure(endpoint, error) {
+  const level = error?.status === 401 ? 'warn' : 'error'
+  logger[level]('AUTH', `${endpoint} thất bại (HTTP ${error?.status || '?'})`, {
+    code: error?.code,
+    message: error?.message,
+    details: error?.details,
+  })
+}
 
 /** Đọc JSON an toàn từ response Single ID; ném lỗi có mã HTTP nếu proxy trả về body không phải JSON. */
 async function readSingleIdJson(response) {
@@ -50,9 +61,17 @@ export async function requestSingleId(path, options = {}, context = captureSessi
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...options.headers },
   })
-  const data = await readSingleIdJson(response)
+  let data
+  try {
+    data = await readSingleIdJson(response)
+  } catch (error) {
+    logSingleIdFailure('/api/auth/' + path, error)
+    throw error
+  }
   if (!response.ok) {
-    throw buildSingleIdError(data, response.status)
+    const error = buildSingleIdError(data, response.status)
+    logSingleIdFailure('/api/auth/' + path, error)
+    throw error
   }
   return data
 }
@@ -67,9 +86,17 @@ export async function fetchPublicSites() {
   if (response.status === 404) {
     return { items: [], default_site: '' }
   }
-  const data = await readSingleIdJson(response)
+  let data
+  try {
+    data = await readSingleIdJson(response)
+  } catch (error) {
+    logSingleIdFailure('/api/sites', error)
+    throw error
+  }
   if (!response.ok) {
-    throw buildSingleIdError(data, response.status)
+    const error = buildSingleIdError(data, response.status)
+    logSingleIdFailure('/api/sites', error)
+    throw error
   }
   const rawItems = Array.isArray(data?.items) ? data.items : []
   const items = rawItems.map(normalizePublicSite).filter(Boolean)

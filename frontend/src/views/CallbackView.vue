@@ -143,6 +143,7 @@ import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { authService } from '@/services/index.js'
 import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
 import { t, translateError } from '@/i18n/index.js'
+import { logger } from '@/services/common/loggerService.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -295,6 +296,7 @@ async function connectWazo(siteKeyOverride = '') {
   } catch (error) {
     if (!active) return
     if (error?.code === 'WAZO_APPROVAL_REQUIRED') {
+      logger.warn('AUTH', 'Tài khoản Single ID đang chờ phê duyệt vào site:', error)
       approvalPending.value = true
       approvalSiteLabel.value = String(
         error?.details?.site?.label ||
@@ -308,6 +310,11 @@ async function connectWazo(siteKeyOverride = '') {
       return
     }
     if (error?.code === 'SITE_CHANGE_REQUIRED') {
+      logger.warn(
+        'AUTH',
+        'Tài khoản thuộc site khác, cần xác nhận hoặc gửi yêu cầu chuyển site:',
+        error,
+      )
       siteChangeInfo.value = {
         current_site: error?.details?.current_site || {},
         requested_site: error?.details?.requested_site || {},
@@ -321,10 +328,12 @@ async function connectWazo(siteKeyOverride = '') {
       return
     }
     if (error?.code === 'WAZO_CERTIFICATE_UNTRUSTED') {
+      logger.warn('AUTH', 'Trình duyệt chưa tin cậy chứng chỉ TLS máy chủ tổng đài:', error)
       certificateTrust.markCertificateUntrusted()
       applyUntrustedCertificateMessages('callback.certificateUntrusted')
       return
     }
+    logger.error('AUTH', 'Kết nối phiên Wazo sau đăng nhập Single ID thất bại:', error)
     statusKey.value = 'callback.wazoConnectionIncomplete'
     loginIssue.value = { error, key: 'callback.wazoConnectionFailed' }
   } finally {
@@ -378,6 +387,7 @@ async function submitSiteChangeRequest() {
     siteChangeRequested.value = true
   } catch (error) {
     if (active) {
+      logger.error('AUTH', 'Gửi yêu cầu chuyển site thất bại:', error)
       siteChangeIssue.value = error
     }
   } finally {
@@ -397,6 +407,7 @@ function restartLogin() {
 /** Khởi động kiểm tra hồ sơ Single ID, đối chiếu TLS và kết nối phiên Wazo ngay khi mở callback. */
 async function initializeCallbackView() {
   if (route.query.error) {
+    logger.warn('AUTH', `Callback Single ID nhận mã lỗi từ IdP: ${String(route.query.error)}`)
     statusKey.value = 'callback.loginIncomplete'
     loginIssue.value =
       route.query.error === 'idp_denied'
@@ -420,6 +431,7 @@ async function initializeCallbackView() {
     }
   } catch (error) {
     if (active) {
+      logger.error('AUTH', 'Không đọc được hồ sơ Single ID tại /callback:', error)
       statusKey.value = 'callback.profileUnavailable'
       loginIssue.value = { error, key: 'callback.profileRequestFailed' }
     }

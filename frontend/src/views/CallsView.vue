@@ -226,6 +226,7 @@ const confirmAddParticipants = async (extensions) => {
     await groupCallService.addParticipantsToGroupCall(targets)
     if (inviteDialogVersion === version) closeAddParticipantModal()
   } catch (error) {
+    logger.error('CALL', 'Thêm thành viên vào cuộc gọi thất bại:', error)
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: { message: translateError(error, 'callsUi.inviteFailed'), type: 'warning' },
@@ -352,6 +353,7 @@ async function prepareSelectedTargets(contacts) {
       )
     return result.extensions
   } catch (error) {
+    logger.warn('CALL', 'Kiểm tra thành viên mời vào nhóm thất bại:', error)
     if (isSessionContextCurrent(context))
       window.dispatchEvent(
         new CustomEvent('app-toast', {
@@ -449,6 +451,7 @@ const toggleFavorite = async (contact) => {
       }),
     )
   } catch (error) {
+    logger.error('API', 'Cập nhật danh sách Yêu thích thất bại:', error)
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: { type: 'error', message: translateError(error, 'callsUi.favoriteFailed') },

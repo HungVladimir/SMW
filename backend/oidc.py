@@ -61,6 +61,7 @@ class OidcClient:
     async def metadata(self):
         settings = self.settings
         if not settings.idp_issuer or not settings.idp_client_id or not settings.idp_client_secret:
+            logger.warning("Single ID metadata skipped: thiếu SMARTCALL_IDP_ISSUER/CLIENT_ID/CLIENT_SECRET.")
             fail("IDP_NOT_CONFIGURED", "Chưa cấu hình issuer/client của Single ID.", 503)
         if self.metadata_cache and time.time() < self.metadata_until:
             return self.metadata_cache
@@ -69,10 +70,12 @@ class OidcClient:
         response.raise_for_status()
         data = response.json()
         if data.get("issuer") != settings.idp_issuer:
+            logger.warning("Single ID issuer trong discovery không khớp SMARTCALL_IDP_ISSUER.")
             fail("ISSUER_MISMATCH", "Issuer trong discovery không khớp cấu hình.", 502)
         for name in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             endpoint = settings.idp_jwks_uri if name == "jwks_uri" and settings.idp_jwks_uri else data.get(name, "")
             if urlsplit(endpoint).scheme != "https":
+                logger.warning("Single ID endpoint %s không dùng HTTPS.", name)
                 fail("IDP_METADATA_INVALID", "Endpoint IdP phải dùng HTTPS.", 502)
             data[name] = endpoint
         self.metadata_cache, self.metadata_until = data, time.time() + 3600
@@ -101,6 +104,7 @@ class OidcClient:
             self.keys_until = time.time() + 3600
         key = next((k for k in self.keys if k.get("kid") == kid and k.get("use", "sig") == "sig"), None)
         if not key:
+            logger.warning("Single ID không tìm thấy signing key (kid) phù hợp trong JWKS.")
             fail("IDP_KEY_NOT_FOUND", "Không tìm được khóa ký của IdP.", 401)
         return jwt.PyJWK.from_dict(key, algorithm="RS256").key
 
@@ -181,8 +185,10 @@ class OidcClient:
         email = str(claims.get("email") or "").strip().casefold()
         domains = {domain.strip().casefold() for domain in settings.allowed_email_domains.split(",") if domain.strip()}
         if "@" not in email or (domains and email.rsplit("@", 1)[1] not in domains):
+            logger.warning("Single ID từ chối email ngoài danh sách SMARTCALL_ALLOWED_EMAIL_DOMAINS.")
             fail("EMAIL_NOT_ALLOWED", "Email không thuộc phạm vi được cấp tài khoản SmartCall.", 403)
         if claims.get("email_verified") is False or (settings.idp_require_verified_email and claims.get("email_verified") is not True):
+            logger.warning("Single ID từ chối tài khoản vì claim email_verified chưa đạt.")
             fail("EMAIL_NOT_VERIFIED", "IdP chưa xác nhận email.", 403)
         # Bỏ tên rỗng để luôn có ít nhất một phần tên cho hồ sơ Wazo.
         name = email

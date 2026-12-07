@@ -108,6 +108,7 @@ import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { authService } from '@/services/index.js'
 import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
 import { t, translateError } from '@/i18n/index.js'
+import { logger } from '@/services/common/loggerService.js'
 
 const props = defineProps({
   sites: { type: Array, default: null },
@@ -217,6 +218,11 @@ async function loadSiteCatalog() {
     loadedSites.value = Array.isArray(catalog?.items) ? catalog.items : []
     loadedDefaultSite.value = String(catalog?.default_site || '')
     applySiteCatalog(loadedSites.value, loadedDefaultSite.value)
+  } catch (error) {
+    if (mounted) {
+      logger.error('AUTH', 'Tải danh sách site khả dụng thất bại:', error)
+      connectionIssue.value = error
+    }
   } finally {
     if (mounted) loadingSites.value = false
   }
@@ -256,6 +262,7 @@ async function handleContinue() {
     }
   } catch (error) {
     if (mounted) {
+      logger.error('AUTH', `Kiểm tra TLS/chuyển hướng site [${targetSite.key}] thất bại:`, error)
       connectionIssue.value = error
     }
   } finally {

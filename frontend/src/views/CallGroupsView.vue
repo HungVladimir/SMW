@@ -206,6 +206,7 @@ import {
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { callState } from '@/state/callState.js'
 import { directoryContactName } from '@/utils/contactMapper.js'
+import { logger } from '@/services/common/loggerService.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -340,6 +341,7 @@ async function loadGroups({ applyDraft = true } = {}) {
     if (draftRevision === startDraftRevision) openingDraft.value = false
   } catch (failure) {
     if (stillActive(context, viewVersion) && groupsLoadVersion === startLoadVersion) {
+      logger.error('API', 'Tải danh sách nhóm gọi thất bại:', failure)
       if (failure?.status === 401 || failure?.status === 403) groups.value = []
       if (draftRevision === startDraftRevision) openingDraft.value = false
       error.value = { cause: failure, key: 'groupsUi.loadFailed' }
@@ -493,8 +495,10 @@ async function perform(action) {
   try {
     await action(context, viewVersion)
   } catch (failure) {
-    if (stillActive(context, viewVersion))
+    if (stillActive(context, viewVersion)) {
+      logger.error('CALL', 'Thao tác trên nhóm gọi thất bại:', failure)
       error.value = { cause: failure, key: 'groupsUi.actionFailed' }
+    }
   } finally {
     if (stillActive(context, viewVersion)) busy.value = false
   }
