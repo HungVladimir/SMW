@@ -1,4 +1,4 @@
-"""API Single ID của SmartCall. Chạy: uvicorn main:app --host 127.0.0.1 --port 8801."""
+"""API Single ID của SmartCall. Chạy: python main.py hoặc uvicorn main:app --host <SMARTCALL_HOST> --port <SMARTCALL_PORT>."""
 from contextlib import asynccontextmanager
 import logging
 import secrets
@@ -1466,6 +1466,21 @@ def create_app(settings=None):
 
 
 app = create_app()
-if __name__ == "__main__":
+
+
+# Khởi chạy Uvicorn với host, port và reload đọc từ cấu hình Settings để dễ đổi khi triển khai server.
+def run_server() -> None:
     import uvicorn
-    uvicorn.run("main:app", host="127.0.0.1", port=8801, reload=True)
+
+    # Dùng lại instance Settings đã gắn trên app.state để đồng nhất với backend/.env và biến môi trường.
+    server_settings = app.state.settings
+    uvicorn.run(
+        "main:app",
+        host=server_settings.host,
+        port=server_settings.port,
+        reload=server_settings.reload,
+    )
+
+
+if __name__ == "__main__":
+    run_server()

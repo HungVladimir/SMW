@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Cấu hình host/port/reload Uvicorn và đồng bộ `.env` / `.env.example` (Đợt 6)
+
+- **Đưa thông số bind Uvicorn ra biến môi trường (`backend/config.py`, `backend/main.py`)**: Thêm 3 trường `host` (`SMARTCALL_HOST`, mặc định `"127.0.0.1"`), `port` (`SMARTCALL_PORT`, mặc định `8801`, giới hạn `1..65535`) và `reload` (`SMARTCALL_RELOAD`, mặc định `true`) vào `Settings` kèm validator `validate_host()`, `validate_port()` (dùng `_reject_bool_int()`), `validate_reload()` để fallback về mặc định khi biến để trống và chặn host có khoảng trắng/ký tự điều khiển; tách hàm `run_server()` trong `backend/main.py` để khối `if __name__ == "__main__":` đọc `host`, `port`, `reload` từ `app.state.settings` thay cho giá trị cố định `"127.0.0.1"`, `8801`, `True`.
+- **Đồng bộ cấu trúc `backend/.env` và `backend/.env.example` theo bản gộp deploy + mới nhất**: Chia 3 nhóm nhất quán trên cả hai file gồm (1) cấu hình deploy gốc (Web, Single ID, Redis, Wazo đơn site, `SMARTCALL_WAZO_DIRECTORY_SOURCE_UUID`, PostgreSQL, Phê duyệt), (2) các cấu hình bổ sung ở cuối (`SMARTCALL_IDP_LOG_CLAIM_SCHEMA`, `SMARTCALL_REDIS_PREFIX`, `SMARTCALL_AUTH_AES_KEY_BASE64`, `SMARTCALL_AUTH_PAYLOAD_MAX_TTL_SECONDS`, `SMARTCALL_SUPER_ADMIN_EMAILS`, `SMARTCALL_AVATAR_*`, `SMARTCALL_APK_*`, `SMARTCALL_DEFAULT_SITE`, `SMARTCALL_SITES_JSON` gồm `lancompany`/`v1`/`v3` dạng 1 dòng trong `.env` và bỏ qua bí mật trong `.env.example`), và (3) nhóm `SMARTCALL_HOST` / `SMARTCALL_PORT` / `SMARTCALL_RELOAD`.
+
 ## Sửa luồng History, chống lệch Avatar/Gọi lại và chuẩn hóa toàn bộ tên `lastname + firstname` (Đợt 5)
 
 - **Chống mất bản ghi khi bấm Làm mới và bảo toàn danh sách khi lỗi (`frontend/src/services/data/historyService.js`, `frontend/src/views/HistoryView.vue`)**: Đánh dấu các cuộc gọi tạm vừa kết thúc trong RAM (`isLocalPending`, giữ trong 5 phút khi `forceRefresh`) để `getHistory({ forceRefresh: true })` không xóa trắng `localHistory` trước khi nhận phản hồi Call-Logd; dùng `parseRecordTimestamp()` thống nhất khi so khớp cửa sổ 2 phút và sắp xếp giảm dần; đồng bộ ngay bản ghi mới từ `smartcall-cdr-updated` trên `HistoryView`.

@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng cấu hình host/port/reload Uvicorn và đồng bộ `.env` / `.env.example` (Đợt 6)
+
+- **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **170/170 ca** (0 skipped, gồm **4/4 ca** mới trong `backend/tests/test_server_config.py` kiểm chứng giá trị mặc định `127.0.0.1:8801`/`reload=True`, fallback khi biến môi trường bỏ trống, đọc biến `SMARTCALL_HOST`/`SMARTCALL_PORT`/`SMARTCALL_RELOAD`, từ chối host có khoảng trắng và port không hợp lệ hoặc kiểu `bool`, và kiểm chứng `main.run_server()` truyền đúng cấu hình từ `app.state.settings` sang `uvicorn.run`; đồng thời kiểm chứng `Settings()` và `Settings(_env_file='backend/.env.example')` nạp hợp lệ và khớp đủ **54 biến** giữa `backend/.env` và `backend/.env.example` với `SMARTCALL_SITES_JSON` gồm `['lancompany', 'v1', 'v3']`); `.\backend\.venv\Scripts\python.exe -m pip check` đạt (`No broken requirements found.`).
+- **Frontend & Kiểm tra chéo**: `npm --prefix frontend run format:check` đạt (`All matched files use Prettier code style!`); `npm --prefix frontend run check` đạt toàn bộ (`eslint src`, `check:architecture` **60 module Web**, `check:i18n` **648 key** `vi`/`en`/`ko`, `vitest run` **269/269 ca / 30 file**, `vite build` **395 modules**). Chưa chạy khởi động trực tiếp `python backend/main.py` trên máy chủ triển khai đích.
+
 ## Kiểm chứng luồng History, chống lệch Avatar/Gọi lại và chuẩn hóa toàn bộ tên hiển thị (Đợt 5)
 
 - **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **166/166 ca** (0 skipped, sau khi thống nhất `contact_name()` trong `backend/directory.py` dùng chung ưu tiên `lastname + firstname`); `.\backend\.venv\Scripts\python.exe -m pip check` đạt (`No broken requirements found.`).

@@ -222,11 +222,41 @@ class Settings(BaseSettings):
     pg_schema: str = "smartcall"
     sites_json: str = ""
     default_site: str = ""
+    host: str = "127.0.0.1"
+    port: int = Field(default=8801, ge=1, le=65535)
+    reload: bool = True
     apk_storage_dir: Path = ROOT / "data" / "apk"
     apk_max_size_bytes: int = Field(default=200 * 1024 * 1024, ge=1)
 
     _cached_sites_raw: str | None = PrivateAttr(default=None)
     _cached_sites: tuple[SiteConfig, ...] | None = PrivateAttr(default=None)
+
+    # Chuẩn hóa địa chỉ bind Uvicorn; fallback về 127.0.0.1 nếu để trống và chặn khoảng trắng/ký tự điều khiển.
+    @field_validator("host", mode="before")
+    @classmethod
+    def validate_host(cls, value: object) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "127.0.0.1"
+        candidate = str(value).strip()
+        if any(char.isspace() or ord(char) < 32 for char in candidate):
+            raise ValueError("SMARTCALL_HOST không được chứa khoảng trắng hoặc ký tự điều khiển.")
+        return candidate
+
+    # Chặn giá trị boolean lọt vào SMARTCALL_PORT và fallback về 8801 khi biến môi trường bỏ trống.
+    @field_validator("port", mode="before")
+    @classmethod
+    def validate_port(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return 8801
+        return _reject_bool_int(value)
+
+    # Giữ mặc định reload=True khi SMARTCALL_RELOAD để trống; các giá trị boolean hợp lệ để Pydantic xử lý.
+    @field_validator("reload", mode="before")
+    @classmethod
+    def validate_reload(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return True
+        return value
 
     # Chuẩn hóa thư mục lưu APK; nếu biến môi trường để trống thì dùng mặc định backend/data/apk.
     @field_validator("apk_storage_dir", mode="before")
