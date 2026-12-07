@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng chuẩn hóa tên `lastname + firstname` cho API Yêu thích (Đợt 4)
+
+- **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **166/166 ca** (0 skipped, gồm cập nhật `test_app_favorites_use_the_callers_wazo_token`, `test_app_favorite_user_enriches_missing_fields_and_falls_back_safely` và ca mới `test_favorite_endpoints_normalize_reversed_dird_names_and_keep_external_fallback` trong `backend/tests/test_directory_calls.py` kiểm chứng cả `GET /api/favorite/user` lẫn `GET /api/v1/favorite/user` dựng lại `name` theo `lastname + firstname` khi Dird trả tên ngược kể cả đã có đủ `number`/`email`/`department`, giữ nguyên `name` cho liên hệ ngoài thiếu họ tên tách rời, và fallback an toàn khi PostgreSQL tạm lỗi); `.\backend\.venv\Scripts\python.exe -m pip check` đạt (`No broken requirements found.`).
+- **Frontend & Kiểm tra hồi quy**: `npm --prefix frontend run check` đạt toàn bộ (`eslint src`, `check:architecture` **60 module Web**, `check:i18n` **648 key** `vi`/`en`/`ko`, `vitest run` **264/264 ca / 30 file**, `vite build` **395 modules**); `git diff --check` đạt không lỗi định dạng dòng; chưa thử trực tiếp trên máy chủ Dird/PostgreSQL thật sau sửa đổi.
+
 ## Kiểm chứng quản lý phát hành APK, trang `/download`, bỏ DND và bỏ nút Single ID ở `/admin` (Đợt 3)
 
 - **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **165/165 ca** (0 skipped, gồm **6/6 ca** mới trong `backend/tests/test_releases.py` kiểm chứng cấu hình APK, CRUD & thứ tự `app_releases`, stream upload + SHA-256, `GET /api/v1/check-update` đủ 10 trường JSON + trạng thái chưa có bản phát hành, `GET /api/v1/apk/{file_name}` trả `application/vnd.android.package-archive`, chặn path traversal/symlink, xóa bản ghi + file vật lý và dọn file tạm khi lỗi dung lượng/DB; toàn bộ kiểm thử PostgreSQL, Redis, IdP và Wazo chạy trên dữ liệu mô phỏng trong RAM); `.\backend\.venv\Scripts\python.exe -m pip check` đạt (`No broken requirements found.`).

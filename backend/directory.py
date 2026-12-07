@@ -286,20 +286,38 @@ def _is_valid_uuid(value) -> bool:
     return True
 
 
-# Chỉ gọi bù dữ liệu danh bạ khi mục Yêu thích của Dird còn thiếu trường hiển thị chính.
+# Dựng tên hiển thị cho API Yêu thích theo chuẩn tiếng Việt (lastname + firstname), fallback sang name nếu thiếu họ tên tách rời.
+def _favorite_display_name(row) -> str:
+    split_name = " ".join(
+        part
+        for part in (str(row.get("lastname") or "").strip(), str(row.get("firstname") or "").strip())
+        if part
+    )
+    if split_name:
+        return split_name
+    return str(row.get("name") or row.get("display_name") or row.get("displayName") or "").strip()
+
+
+# Chỉ gọi bù dữ liệu danh bạ khi mục Yêu thích của Dird còn thiếu trường hiển thị chính hoặc thiếu họ/tên tách rời.
 def _needs_favorite_enrichment(contact) -> bool:
     has_lookup_key = _is_valid_uuid(contact.get("uuid")) or (
         bool(contact.get("id")) and bool(contact.get("source"))
     )
     if not has_lookup_key:
         return False
+    # Wazo Dird thường ghép cột name ngược (firstname + lastname) và ẩn hai trường gốc; cần tra thêm để dựng lại lastname + firstname.
+    has_split_name = bool(
+        str(contact.get("firstname") or "").strip() and str(contact.get("lastname") or "").strip()
+    )
+    if not has_split_name:
+        return True
     return not all(
         str(contact.get(field) or "").strip()
         for field in ("number", "email", "department", "employee_id")
     )
 
 
-# Điền các trường còn thiếu từ danh bạ nguồn nhưng không ghi đè định danh hoặc số Dird đã có.
+# Điền các trường còn thiếu từ danh bạ nguồn, không ghi đè định danh/số Dird đã có và dựng lại name theo lastname + firstname.
 def _merge_favorite_member(target, member) -> None:
     for field in ("uuid", "firstname", "lastname", "name", "number", "email", "employee_id", "directory_source_uuid"):
         if not str(target.get(field) or "").strip() and str(member.get(field) or "").strip():
@@ -310,6 +328,10 @@ def _merge_favorite_member(target, member) -> None:
         target["department_state"] = member.get("department_state") or "confirmed"
     elif target.get("department_state") == "unknown" and member.get("department_state") in ("confirmed", "empty"):
         target["department_state"] = member["department_state"]
+    # Dựng lại name ưu tiên lastname + firstname sau khi bù họ/tên từ nguồn để tránh chuỗi tên ngược từ Wazo Dird.
+    rebuilt_name = _favorite_display_name(target)
+    if rebuilt_name:
+        target["name"] = rebuilt_name
 
 
 class Directory:
@@ -544,6 +566,8 @@ class Directory:
             raise HTTPException(502, "Wazo Dird trả danh sách Yêu thích không hợp lệ.")
         rows = [favorite_contact(item, columns) for item in items]
         favorites = [public_contact(row) for row in rows]
+        for item in favorites:
+            item["name"] = _favorite_display_name(item)
         return await self._enrich_favorites(favorites, token, key, site=resolved_site)
 
     # Đối chiếu nguồn Dird được cấp phép theo site, đồng thời xác định nguồn nội bộ mặc định nếu client bỏ qua source.

@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Chuẩn hóa tên `lastname + firstname` cho API Yêu thích (Đợt 4)
+
+- **Sửa thứ tự tên ngược từ Wazo Dird trong `GET /api/favorite/user` và `GET /api/v1/favorite/user` (`backend/directory.py`)**: Bổ sung helper `_favorite_display_name()` ưu tiên ghép `lastname + " " + firstname` cho mục Yêu thích (fallback về `name`/`display_name`/`displayName` khi liên hệ ngoài thiếu họ tên tách rời); cập nhật `_needs_favorite_enrichment()` để vẫn tra PostgreSQL/Dird `/contacts` khi mục Yêu thích thiếu `firstname`/`lastname` dù đã có sẵn số/email/bộ phận; cập nhật `_merge_favorite_member()` và `Directory.favorites()` để dựng lại `name` bằng `_favorite_display_name()` sau khi ghép dữ liệu nguồn. Giữ nguyên `contact_name()` dùng chung và toàn bộ giao diện/logic Web hiện tại.
+
 ## Quản lý phát hành APK Android, trang công khai `/download`, bỏ DND và bỏ nút Single ID ở `/admin` (Đợt 3)
 
 - **Bỏ nút Đăng nhập Single ID trên màn chưa đăng nhập `/admin` (`frontend/src/views/AdminView.vue`, `frontend/src/locales/{vi,en,ko}.json`)**: Gỡ bỏ nút `<button @click="startAdminSingleId">` khỏi màn `!adminUser` trong `AdminView.vue` (giữ nguyên tiêu đề, mô tả và hộp `loginError` cùng `startAdminSingleId` phục vụ luồng tự chuyển hướng khi `initializeAdminSession()` gặp `ADMIN_SINGLE_ID_REQUIRED`), đồng thời xóa key `admin.singleIdSubmit` khỏi 3 file từ điển `vi.json`, `en.json`, `ko.json`.
