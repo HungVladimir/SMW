@@ -5,6 +5,7 @@
     </span>
     <img
       v-if="canRenderImage"
+      :key="avatarUrl"
       :src="avatarUrl"
       :alt="name || ''"
       class="user-avatar-img"

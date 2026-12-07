@@ -330,11 +330,7 @@ export class CallService {
         const remainingOthers =
           this.groupCallService.state.groupParticipantExtensions.filter(isOtherGroupMember)
         if (remainingOthers.length > 0) {
-          callState.activeCall.number = remainingOthers[0]
-          const contact = this.contactService.findContactByExtension(remainingOthers[0])
-          if (contact?.name) {
-            callState.activeCall.name = contact.name
-          }
+          this._syncActiveCallIdentity(remainingOthers[0])
         }
       }
     }
@@ -451,6 +447,21 @@ export class CallService {
     return false
   }
 
+  /** Đồng bộ số máy lẻ, tên danh bạ, peerUuid, peerEmail và bộ phận của activeCall theo thành viên đại diện. */
+  _syncActiveCallIdentity(extension) {
+    if (!callState.activeCall || !extension) return
+    callState.activeCall.number = extension
+    const contact = this.contactService.findContactByExtension(extension)
+    if (contact?.name && !contact.nameIsFallback) {
+      callState.activeCall.name = contact.name
+    } else if (!contact || contact.uuid !== callState.activeCall.peerUuid) {
+      callState.activeCall.name = ''
+    }
+    callState.activeCall.peerUuid = contact?.uuid || ''
+    callState.activeCall.peerEmail = contact?.email || ''
+    callState.activeCall.dept = contact?.dept || ''
+  }
+
   /** Đưa nhánh phụ đầu tiên lên thay nhánh chính vừa ngắt để giữ nguyên vai trò host của người gọi. */
   _promoteSecondaryLegToPrimary() {
     const [nextExt, nextSession] = this.groupCallService.state.secondaryCallSessions
@@ -464,8 +475,8 @@ export class CallService {
     this.groupCallService.state.secondaryCallSessions.delete(nextExt)
     this.currentCallSession = nextSession
     if (callState.activeCall) {
-      callState.activeCall.number = nextExt
       callState.activeCall.session = nextSession
+      this._syncActiveCallIdentity(nextExt)
     }
 
     // Gỡ số máy nhánh chính cũ khỏi groupParticipantExtensions và thu hồi call ID nếu có

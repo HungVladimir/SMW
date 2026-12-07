@@ -133,16 +133,16 @@ def favorite_contact(row, columns):
     return published_row(dict(contact, id=entry_id, source=source), user_uuid)
 
 
-# Dựng tên hiển thị từ các dạng dữ liệu mà Dird có thể trả, ghép lastname trước firstname theo chuẩn tiếng Việt.
+# Dựng tên hiển thị từ các dạng dữ liệu mà Dird có thể trả, luôn ưu tiên ghép lastname trước firstname theo chuẩn tiếng Việt.
 def contact_name(row):
-    full_name = str(row.get("name") or row.get("display_name") or row.get("displayName") or "").strip()
-    if full_name:
-        return full_name
-    return " ".join(
+    split_name = " ".join(
         part
         for part in (str(row.get("lastname") or "").strip(), str(row.get("firstname") or "").strip())
         if part
     )
+    if split_name:
+        return split_name
+    return str(row.get("name") or row.get("display_name") or row.get("displayName") or "").strip()
 
 
 # Ưu tiên máy lẻ và email khớp nguyên giá trị trước các chuỗi chỉ chứa từ khóa.
@@ -286,18 +286,6 @@ def _is_valid_uuid(value) -> bool:
     return True
 
 
-# Dựng tên hiển thị cho API Yêu thích theo chuẩn tiếng Việt (lastname + firstname), fallback sang name nếu thiếu họ tên tách rời.
-def _favorite_display_name(row) -> str:
-    split_name = " ".join(
-        part
-        for part in (str(row.get("lastname") or "").strip(), str(row.get("firstname") or "").strip())
-        if part
-    )
-    if split_name:
-        return split_name
-    return str(row.get("name") or row.get("display_name") or row.get("displayName") or "").strip()
-
-
 # Chỉ gọi bù dữ liệu danh bạ khi mục Yêu thích của Dird còn thiếu trường hiển thị chính hoặc thiếu họ/tên tách rời.
 def _needs_favorite_enrichment(contact) -> bool:
     has_lookup_key = _is_valid_uuid(contact.get("uuid")) or (
@@ -329,7 +317,7 @@ def _merge_favorite_member(target, member) -> None:
     elif target.get("department_state") == "unknown" and member.get("department_state") in ("confirmed", "empty"):
         target["department_state"] = member["department_state"]
     # Dựng lại name ưu tiên lastname + firstname sau khi bù họ/tên từ nguồn để tránh chuỗi tên ngược từ Wazo Dird.
-    rebuilt_name = _favorite_display_name(target)
+    rebuilt_name = contact_name(target)
     if rebuilt_name:
         target["name"] = rebuilt_name
 
@@ -566,8 +554,6 @@ class Directory:
             raise HTTPException(502, "Wazo Dird trả danh sách Yêu thích không hợp lệ.")
         rows = [favorite_contact(item, columns) for item in items]
         favorites = [public_contact(row) for row in rows]
-        for item in favorites:
-            item["name"] = _favorite_display_name(item)
         return await self._enrich_favorites(favorites, token, key, site=resolved_site)
 
     # Đối chiếu nguồn Dird được cấp phép theo site, đồng thời xác định nguồn nội bộ mặc định nếu client bỏ qua source.

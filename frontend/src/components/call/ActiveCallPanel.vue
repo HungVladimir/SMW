@@ -209,9 +209,15 @@ function buildActiveCallAvatarBg() {
 
 /** Lấy tên thật của người đang gọi để hiển thị và tạo màu/chữ cái cho avatar. */
 const activeCallPersonName = computed(function resolveActiveCallPersonName() {
-  if (props.call?.name) return props.call.name
   const contact = activeCallContact.value
-  return contact?.nameIsFallback ? '' : contact?.name || ''
+  const matchesPeer =
+    contact &&
+    !contact.nameIsFallback &&
+    contact.name &&
+    (!props.call?.peerUuid || !contact.uuid || contact.uuid === props.call.peerUuid)
+  if (matchesPeer) return contact.name
+  if (props.call?.name) return props.call.name
+  return ''
 })
 
 /** Email người đang gọi 1-1 để tải ảnh đại diện khi không phải cuộc gọi nhóm. */

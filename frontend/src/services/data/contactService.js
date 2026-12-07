@@ -443,6 +443,11 @@ export class ContactService {
   _mergeContactFields(target, source) {
     if (!target || !source) return
     if (!target.uuid && source.uuid) target.uuid = source.uuid
+    // Cập nhật lại tên chuẩn (Họ đệm + Tên) từ danh bạ/members để sửa chuỗi tên ngược của Wazo Dird Yêu thích.
+    if (source.name && !source.nameIsFallback) {
+      target.name = source.name
+      target.nameIsFallback = false
+    }
     if (!target.number && source.number) target.number = source.number
     if (!target.email && source.email) target.email = source.email
     if (!target.dept && source.dept) {
@@ -718,8 +723,18 @@ export class ContactService {
 
         /** Giữ thẻ thiếu số trong Yêu thích mà không ghi đè định danh đầy đủ đã đọc từ Dird. */
         function rememberFavorite(contact) {
-          if (contact.number) return reactive(service.rememberDirectoryContacts([contact])[0])
           const cached = contact.uuid ? service.findContactByUuid(contact.uuid) : null
+          // Wazo Dird Yêu thích thường trả name đảo chiều (firstname + lastname); ưu tiên giữ lại
+          // tên chuẩn đã có trong cache cùng UUID & số máy lẻ trước khi làm mới từ /members.
+          if (
+            cached?.name &&
+            !cached.nameIsFallback &&
+            normalizeExtension(cached.number) === normalizeExtension(contact.number)
+          ) {
+            contact.name = cached.name
+            contact.nameIsFallback = false
+          }
+          if (contact.number) return reactive(service.rememberDirectoryContacts([contact])[0])
           const email = contact.email || cached?.email || ''
           return reactive({ ...contact, email, ...service.directoryContactStatus(contact.uuid) })
         }

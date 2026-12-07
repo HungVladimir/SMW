@@ -464,6 +464,7 @@ const cleanCallQueryParams = () => {
     route.query &&
     (route.query.number ||
       route.query.autocall ||
+      route.query.callbackAt ||
       route.query.active ||
       route.query.direction ||
       route.query.name ||
@@ -472,6 +473,7 @@ const cleanCallQueryParams = () => {
     const remainingQuery = { ...route.query }
     delete remainingQuery.number
     delete remainingQuery.autocall
+    delete remainingQuery.callbackAt
     delete remainingQuery.peerUuid
     delete remainingQuery.active
     delete remainingQuery.direction
@@ -515,8 +517,17 @@ function handleRouteNumberChange(newNum) {
   clearTimeout(autoDialTimer)
   if (!newNum) return
   if (route.query.active === 'true' || isCalling.value) {
-    // Đang trong cuộc gọi hoặc vừa nhận cuộc gọi từ Modal: không đưa số vào ô nhập bàn phím.
-    extension.value = ''
+    if (isCalling.value && route.query.autocall === 'true') {
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: { type: 'warning', message: t('logic.calls.finishCurrentFirst') },
+        }),
+      )
+      cleanCallQueryParams()
+    } else {
+      // Đang trong cuộc gọi hoặc vừa nhận cuộc gọi từ Modal: không đưa số vào ô nhập bàn phím.
+      extension.value = ''
+    }
     return
   }
   extension.value = String(newNum)
@@ -535,9 +546,19 @@ function handleRouteNumberChange(newNum) {
       }
       autoDialTimer = setTimeout(dialFromRoute, 150)
     } else {
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: { type: 'warning', message: t('logic.calls.finishCurrentFirst') },
+        }),
+      )
       cleanCallQueryParams()
     }
   }
+}
+
+/** Đồng bộ lại thao tác gọi từ URL kể cả khi bấm Gọi lại cùng một số hai lần liên tiếp. */
+function handleRouteDialQueryChange([newNum]) {
+  handleRouteNumberChange(newNum)
 }
 
 /** Đóng modal mời và dọn query/số nhập ngay khi cuộc gọi kết thúc. */
@@ -550,7 +571,11 @@ function resetCallsViewOnCallEnd(newCall, oldCall) {
 }
 
 watch(() => route.query.q, syncSearchTermFromRoute, { immediate: true })
-watch(() => route.query.number, handleRouteNumberChange, { immediate: true })
+watch(
+  [() => route.query.number, () => route.query.autocall, () => route.query.callbackAt],
+  handleRouteDialQueryChange,
+  { immediate: true },
+)
 watch(() => callState.activeCall, resetCallsViewOnCallEnd)
 
 /** Đăng ký sự kiện của màn hình gọi trong suốt vòng đời component. */

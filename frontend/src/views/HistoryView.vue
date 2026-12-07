@@ -220,6 +220,7 @@ import { getRecentHistoryRange, isRecordWithinRange } from '@/services/data/hist
 import { logger } from '@/services/common/loggerService.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
+import { normalizeExtension } from '@/utils/callPolicy.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 
 const router = useRouter()
@@ -258,8 +259,26 @@ const displayDateRange = computed(() => ({
   end: formatHistoryDate(historyDateRange.value.maxDate),
 }))
 
-/** Dịch tên dự phòng khi không có tên người gọi, còn tên thật lấy nguyên từ bản ghi. */
+/**
+ * Chỉ đối chiếu liên hệ đã hydrate cho bản ghi CDR khi UUID khớp và máy lẻ hiện tại trên
+ * danh bạ không trỏ sang số khác với số ghi trên bản ghi (tránh hiển thị ảnh/tên người khác).
+ */
+function resolveMatchedHistoryContact(call) {
+  if (!call?.peerUuid) return null
+  const contact = contactService.findContactByUuid(call.peerUuid)
+  if (!contact) return null
+  const cdrExtension = normalizeExtension(call.extension)
+  const contactExtension = normalizeExtension(contact.number)
+  if (cdrExtension && contactExtension && cdrExtension !== contactExtension) {
+    return null
+  }
+  return contact
+}
+
+/** Ưu tiên tên chuẩn (Họ đệm + Tên) từ danh bạ đã khớp UUID/máy lẻ, fallback về tên trên CDR. */
 function historyName(call) {
+  const contact = resolveMatchedHistoryContact(call)
+  if (contact?.name && !contact.nameIsFallback) return contact.name
   if (call.name && !call.nameIsFallback) return call.name
   if (call.extension) return t('callUi.extension', { extension: call.extension })
   return t('logic.history.externalNumber')
@@ -274,18 +293,19 @@ function historyStatus(call) {
   )
 }
 
-/** Chỉ ghép bộ phận theo UUID của đối phương để tránh nhầm khi máy lẻ vừa đổi chủ. */
+/** Chỉ ghép bộ phận theo UUID đã khớp với số máy lẻ của bản ghi để tránh nhầm khi đổi chủ. */
 function historyDepartment(call) {
-  return (call.peerUuid && contactService.findContactByUuid(call.peerUuid)?.dept) || call.dept || ''
+  return resolveMatchedHistoryContact(call)?.dept || call.dept || ''
 }
 
-/** Đọc email của đối phương theo UUID để nạp ảnh đại diện, giữ chữ cái khi chỉ có máy lẻ. */
+/** Đọc email theo UUID đã khớp với số máy lẻ để nạp avatar đúng người, giữ chữ cái khi lệch chủ. */
 function historyAvatarEmail(call) {
   if (call.peerEmail) return call.peerEmail
-  return call.peerUuid ? contactService.findContactByUuid(call.peerUuid)?.email || '' : ''
+  return resolveMatchedHistoryContact(call)?.email || ''
 }
 
 let historyRequest = 0
+let callbackLaunchSequence = 0
 
 /** Rút trích peerUuid hợp lệ của bản ghi CDR phục vụ tra cứu bộ phận và email còn thiếu. */
 function extractCallPeerUuid(call) {
@@ -373,7 +393,10 @@ function retryFetchHistory() {
 }
 
 /** Tải lại dữ liệu hiển thị khi service phát sự kiện CDR vừa thay đổi. */
-const onCdrUpdated = () => {
+const onCdrUpdated = (event) => {
+  if (event?.detail) {
+    calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
+  }
   fetchHistory(false)
 }
 
@@ -505,12 +528,22 @@ const handleCallback = (call) => {
     )
     return
   }
+  const cachedPeer = call.peerUuid ? contactService.findContactByUuid(call.peerUuid) : null
+  const cdrExtension = normalizeExtension(call.extension)
+  const cachedExtension = normalizeExtension(cachedPeer?.number)
+  // Nếu UUID lưu trên CDR hiện đang gắn với số máy lẻ khác hẳn số cần gọi lại thì bỏ
+  // expectedUuid cũ để CallService tra lại chủ sở hữu hiện tại trước khi quay số.
+  const keepExpectedUuid = Boolean(
+    call.peerUuid && (!cdrExtension || !cachedExtension || cdrExtension === cachedExtension),
+  )
+  callbackLaunchSequence += 1
   router.push({
     path: '/calls',
     query: {
       number: call.extension,
       autocall: 'true',
-      ...(call.peerUuid ? { peerUuid: call.peerUuid } : {}),
+      callbackAt: String(callbackLaunchSequence),
+      ...(keepExpectedUuid ? { peerUuid: call.peerUuid } : {}),
     },
   })
 }

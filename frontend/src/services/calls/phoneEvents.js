@@ -158,11 +158,13 @@ function createCallIncomingHandler(callService) {
 
     callService.currentCallSession = callSession
     const contact = callService.contactService.findContactByExtension(ext)
+    // Ưu tiên tên chuẩn trong danh bạ (Họ đệm + Tên) trước chuỗi SIP displayName của tổng đài vốn ghép ngược tên.
     const name =
+      (contact?.nameIsFallback ? '' : contact?.name || '') ||
       callSession?.displayName ||
       callSession?.realDisplayName ||
       callSession?.name ||
-      (contact?.nameIsFallback ? '' : contact?.name || '')
+      ''
     const dept = callSession?.dept || contact?.dept || ''
     const sipHost = (callService.authService.host || '107.126.11.126:9443')
       .replace(/^https?:\/\//, '')

@@ -10,6 +10,7 @@ import {
 import { logger } from '../common/loggerService.js'
 
 const DEFAULT_HISTORY_LIMIT = 100
+const LOCAL_PENDING_RETENTION_MS = 5 * 60 * 1000
 
 /** Thêm số 0 ở đầu để các phần ngày/giờ hiển thị đủ hai chữ số. */
 function padTwoDigits(value) {
@@ -122,7 +123,21 @@ function isMissedRecord(record) {
 
 /** So sánh hai bản ghi CDR theo thời gian giảm dần để bản ghi mới nhất hiển thị đầu tiên. */
 function compareRecordsByDateDesc(firstRecord, secondRecord) {
-  return new Date(secondRecord.date || 0) - new Date(firstRecord.date || 0)
+  return (
+    (parseRecordTimestamp(secondRecord?.date) || 0) - (parseRecordTimestamp(firstRecord?.date) || 0)
+  )
+}
+
+/**
+ * Giữ lại các bản ghi tạm vừa phát sinh trong RAM khi làm mới để không làm mất cuộc gọi vừa kết
+ * thúc khi Wazo Call-Logd chưa kịp ghi xong CDR.
+ */
+function isRetainedLocalRecord(record, forceRefresh, nowMs = Date.now()) {
+  if (!forceRefresh) return true
+  if (!record?.isLocalPending) return false
+  const createdAtMs = Number(record.createdAtMs)
+  const recordMs = Number.isFinite(createdAtMs) ? createdAtMs : parseRecordTimestamp(record.date)
+  return Number.isFinite(recordMs) && nowMs - recordMs < LOCAL_PENDING_RETENTION_MS
 }
 
 /** Nạp lịch sử từ máy chủ và giữ các bản ghi vừa kết thúc tạm thời trong RAM. */
@@ -187,8 +202,11 @@ export class HistoryService {
           : 'logic.history.success',
     )
 
+    const nowMs = Date.now()
     const newCdr = {
-      id: `cdr-${Date.now()}`,
+      id: `cdr-${nowMs}`,
+      createdAtMs: nowMs,
+      isLocalPending: true,
       date: dateStr,
       name:
         name ||
@@ -244,9 +262,10 @@ export class HistoryService {
     const filterRange = resolveFilterRange(effectiveFrom, withinOneMonth)
 
     if (forceRefresh) {
+      // Hủy tham chiếu request nền cũ để gọi lại server ngay, nhưng giữ nguyên localHistory hiện
+      // có cho đến khi server phản hồi thành công nhằm tránh mất bản ghi tạm hoặc trắng danh sách khi lỗi.
       this._fetchingHistoryPromise = null
       this._fetchingFrom = ''
-      this.localHistory = []
     }
 
     // Chỉ dùng lại request đang bay khi cùng bộ lọc thời gian `from` để tránh màn Lịch sử nhận
@@ -310,7 +329,7 @@ export class HistoryService {
           'X-Auth-Token': token,
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(3500),
+        signal: AbortSignal.timeout(8000),
       })
 
       // Chỉ sử dụng response HTTP thành công; mã lỗi đi qua nhánh xử lý thất bại thay vì báo
@@ -333,7 +352,7 @@ export class HistoryService {
 
       const myExtension = this.authService.getCurrentExtension() || userSessionState.extension || ''
       const mapped = this._mapServerCdrItems(data.items, myExtension)
-      const merged = this._mergeWithLocalHistory(mapped)
+      const merged = this._mergeWithLocalHistory(mapped, forceRefresh)
       this.state.loadFailure = null
       this.localHistory = merged
       return merged
@@ -348,9 +367,6 @@ export class HistoryService {
         return this.localHistory || []
       }
       logger.warn('API', 'Không thể nạp CDR từ Wazo call-logd:', error.message)
-      if (forceRefresh) {
-        this.localHistory = []
-      }
       const [key, params] = resolveHistoryLoadMessage(error)
       const propagatedError = localizedError(key, params, { cause: error })
       if (error?.status) propagatedError.status = error.status
@@ -377,15 +393,25 @@ export class HistoryService {
    * Ghép các bản ghi vừa kết thúc còn giữ trong RAM nếu server Call-Logd chưa kịp đồng bộ, rồi
    * sắp xếp theo thời gian mới nhất lên đầu.
    */
-  _mergeWithLocalHistory(mappedRecords) {
+  _mergeWithLocalHistory(mappedRecords, forceRefresh = false) {
     const merged = [...mappedRecords]
     if (Array.isArray(this.localHistory)) {
+      const nowMs = Date.now()
       for (const localRecord of this.localHistory) {
+        if (!isRetainedLocalRecord(localRecord, forceRefresh, nowMs)) continue
+        const localMs = parseRecordTimestamp(localRecord.date)
+
         /** Kiểm tra bản ghi server có trùng ID hoặc cùng số máy lẻ trong cửa sổ 2 phút với bản ghi RAM. */
-        const matchesLocalRecord = (serverRecord) =>
-          serverRecord.id === localRecord.id ||
-          (serverRecord.extension === localRecord.extension &&
-            Math.abs(new Date(serverRecord.date || 0) - new Date(localRecord.date || 0)) < 120000)
+        const matchesLocalRecord = (serverRecord) => {
+          if (serverRecord.id === localRecord.id) return true
+          if (serverRecord.extension !== localRecord.extension) return false
+          const serverMs = parseRecordTimestamp(serverRecord.date)
+          return (
+            Number.isFinite(serverMs) &&
+            Number.isFinite(localMs) &&
+            Math.abs(serverMs - localMs) < 120000
+          )
+        }
 
         if (!merged.some(matchesLocalRecord)) {
           merged.push(localRecord)
