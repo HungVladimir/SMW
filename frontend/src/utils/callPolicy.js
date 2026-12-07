@@ -8,7 +8,7 @@ export function normalizeExtension(value) {
 
 /**
  * Policy gọi một-một dùng chung. Trả null khi được phép, không tự hiển thị toast.
- * Trạng thái DND chỉ dùng để biểu thị đang bận trên giao diện, không chặn lệnh gọi.
+ * Chỉ chặn cuộc gọi khi liên hệ đang bận đường dây, đang đổ chuông hoặc ngoại tuyến.
  */
 export function getContactCallRestriction(contact) {
   const state = contact?.status

@@ -55,7 +55,6 @@ function hasPresenceState(record) {
     record &&
     (USER_PRESENCE_STATES.has(record.state) ||
       typeof record.connected === 'boolean' ||
-      record.do_not_disturb === true ||
       extractLinePresenceStates(record).length > 0),
   )
 }
@@ -1058,8 +1057,9 @@ export class ContactService {
   }
 
   /**
-   * Quy đổi presence/line/DND thành trạng thái Web theo thứ tự ưu tiên bận, đổ chuông, DND và
-   * online/offline.
+   * Quy đổi presence và trạng thái đường dây thành trạng thái Web theo thứ tự ưu tiên bận,
+   * đổ chuông và trực tuyến/vắng mặt/ngoại tuyến; bỏ qua cờ do_not_disturb của Wazo để liên hệ
+   * đang rảnh và có kết nối vẫn hiển thị theo trạng thái thực tế của đường dây.
    */
   statusOf(uuid) {
     const p = uuid && this.presences[uuid]
@@ -1069,7 +1069,6 @@ export class ContactService {
       return { key: 'busy', label: t('logic.presence.busy') }
     if (lines.some((s) => s === 'ringing' || s === 'progressing'))
       return { key: 'ringing', label: t('logic.presence.ringing') }
-    if (p.do_not_disturb) return { key: 'dnd', label: t('logic.presence.dnd') }
     const online = lines.length
       ? lines.some((s) => s !== 'unavailable')
       : p.connected === true ||
@@ -1106,12 +1105,12 @@ export class ContactService {
     const p = uuid && this.presences?.[uuid]
     if (!p) {
       if (contact) {
-        return contact.status === 'online' || contact.status === 'dnd'
+        return contact.status === 'online'
       }
       return false
     }
 
-    // Không chặn cuộc gọi theo cờ DND; trạng thái DND chỉ dùng để hiển thị bận trên giao diện.
+    // Đánh giá khả năng nhận cuộc gọi theo trạng thái kết nối và đường dây SIP thực tế.
     // 1. Chặn nếu trạng thái state là offline hoặc unavailable
     if (p.state === 'unavailable' || p.state === 'offline') return false
 

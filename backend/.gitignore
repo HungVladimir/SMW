@@ -29,8 +29,9 @@ htmlcov/
 /import_reference_env.py
 /manage_identity_db.py
 
-# SQLite, dữ liệu và bản sao lưu tạo khi chạy cục bộ
+# SQLite, dữ liệu, file APK thử nghiệm và bản sao lưu tạo khi chạy cục bộ
 /data/
+*.apk
 *.sqlite
 *.sqlite3
 *.sqlite-wal

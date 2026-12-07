@@ -1,10 +1,7 @@
 <template>
   <div id="app" class="app-container">
-    <!-- 1. Trang công khai (/callback) hoặc trang quản trị độc lập (/admin) -->
-    <div
-      v-if="isPublicAuthPage || isAdminPage"
-      :class="isAdminPage ? 'admin-fullscreen' : 'auth-fullscreen'"
-    >
+    <!-- 1. Trang công khai (/callback, /download) hoặc trang quản trị độc lập (/admin) -->
+    <div v-if="isStandalonePage" :class="isAdminPage ? 'admin-fullscreen' : 'auth-fullscreen'">
       <router-view />
     </div>
 
@@ -61,7 +58,7 @@
     <AppToast />
 
     <!-- 5. Modal Cảnh báo Đăng nhập 1 Thiết bị (Single Device Login) -->
-    <div v-if="showKickedModal && !isPublicAuthPage && !isAdminPage" class="kicked-modal-overlay">
+    <div v-if="showKickedModal && !isStandalonePage" class="kicked-modal-overlay">
       <div class="kicked-modal-card">
         <LanguageSelector class="auth-corner-language" compact />
         <div class="kicked-modal-icon"><UiIcon name="warning" /></div>
@@ -136,17 +133,39 @@ const showIncomingModal = computed(() => Boolean(callState.incomingCall))
 /** Đọc dữ liệu cuộc gọi đến từ state chung để truyền cho modal, không giữ một bản session riêng. */
 const incomingCallData = computed(() => callState.incomingCall)
 
+/** Kiểm tra route hiện tại có phải trang callback Single ID công khai hay không. */
+function checkPublicAuthPage() {
+  return route.path === '/callback'
+}
 /** Nhận biết trang callback Single ID để render độc lập, không tự kích hoạt SSO. */
-const isPublicAuthPage = computed(() => route.path === '/callback')
+const isPublicAuthPage = computed(checkPublicAuthPage)
+
+/** Kiểm tra route hiện tại có phải trang tải ứng dụng Android công khai hay không. */
+function checkPublicDownloadPage() {
+  return route.path === '/download'
+}
+/** Nhận biết trang tải ứng dụng công khai để render độc lập, không đòi đăng nhập SSO. */
+const isPublicDownloadPage = computed(checkPublicDownloadPage)
+
+/** Kiểm tra route hiện tại có phải trang quản trị độc lập hay không. */
+function checkAdminPage() {
+  return route.path === '/admin'
+}
 /** Nhận biết trang quản trị độc lập để tách hoàn toàn khỏi giao diện và phiên WebRTC. */
-const isAdminPage = computed(() => route.path === '/admin')
+const isAdminPage = computed(checkAdminPage)
+
+/** Kiểm tra route hiện tại có nằm ngoài layout bảo vệ để render toàn màn hình độc lập. */
+function checkStandalonePage() {
+  return isPublicAuthPage.value || isPublicDownloadPage.value || isAdminPage.value
+}
+/** Phân biệt nhóm route công khai/quản trị độc lập với các màn hình nội bộ cần phiên Wazo. */
+const isStandalonePage = computed(checkStandalonePage)
 
 /** Kiểm tra App đang ở trạng thái chưa đăng nhập trên route cần bảo vệ và chưa bị thu hồi. */
 function isUnauthenticatedProtectedView() {
   return (
     !unmounted &&
-    !isPublicAuthPage.value &&
-    !isAdminPage.value &&
+    !isStandalonePage.value &&
     !isLoggedIn.value &&
     !showKickedModal.value &&
     !authService.isSessionRevoked
@@ -219,7 +238,7 @@ async function initializeAppSession() {
   window.addEventListener('beforeunload', handleBeforeUnload)
 
   try {
-    if (isPublicAuthPage.value || isAdminPage.value) return
+    if (isStandalonePage.value) return
 
     const hasStoredSession =
       localStorage.getItem('smartcall_logged_in') === 'true' && Boolean(authService.getToken())

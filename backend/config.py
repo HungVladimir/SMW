@@ -222,9 +222,31 @@ class Settings(BaseSettings):
     pg_schema: str = "smartcall"
     sites_json: str = ""
     default_site: str = ""
+    apk_storage_dir: Path = ROOT / "data" / "apk"
+    apk_max_size_bytes: int = Field(default=200 * 1024 * 1024, ge=1)
 
     _cached_sites_raw: str | None = PrivateAttr(default=None)
     _cached_sites: tuple[SiteConfig, ...] | None = PrivateAttr(default=None)
+
+    # Chuẩn hóa thư mục lưu APK; nếu biến môi trường để trống thì dùng mặc định backend/data/apk.
+    @field_validator("apk_storage_dir", mode="before")
+    @classmethod
+    def validate_apk_storage_dir(cls, value: object) -> Path:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return (ROOT / "data" / "apk").resolve()
+        candidate = Path(str(value).strip()).expanduser()
+        # Đường dẫn tương đối được neo theo thư mục backend/ để không phụ thuộc cwd lúc chạy uvicorn.
+        if not candidate.is_absolute():
+            candidate = ROOT / candidate
+        return candidate.resolve()
+
+    # Chặn giá trị boolean và fallback mặc định 200 MB nếu biến môi trường giới hạn APK bị bỏ trống.
+    @field_validator("apk_max_size_bytes", mode="before")
+    @classmethod
+    def validate_apk_max_size_bytes(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return 200 * 1024 * 1024
+        return _reject_bool_int(value)
 
     # Xóa sites_json mặc định từ .env khi caller truyền trực tiếp wazo_* qua Python kwargs để giữ cô lập cho unit test đơn site.
     def __init__(self, **values):

@@ -42,7 +42,6 @@
           {{ iconGlyphs['status-available'] }} {{ t('headerUi.available') }}
         </option>
         <option value="away">{{ iconGlyphs['status-away'] }} {{ t('headerUi.away') }}</option>
-        <option value="dnd">{{ iconGlyphs['status-busy'] }} {{ t('headerUi.dnd') }}</option>
       </select>
 
       <div class="user-profile">

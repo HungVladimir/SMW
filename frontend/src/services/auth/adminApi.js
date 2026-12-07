@@ -40,6 +40,27 @@ export function deleteAdminAccount(email) {
 
 const ADMIN_PRESENCE_STATES = new Set(['online', 'offline', 'unknown'])
 
+/** Trích xuất thông điệp lỗi chi tiết từ payload JSON của máy chủ quản trị. */
+function extractAdminServerMessage(data) {
+  if (typeof data?.detail === 'string') return data.detail.trim()
+  if (data?.detail?.message) return String(data.detail.message).trim()
+  if (data?.error) return String(data.error).trim()
+  return ''
+}
+
+/** Chuẩn hóa lỗi HTTP từ cổng quản trị và xóa CSRF token nếu phiên đã hết hiệu lực. */
+function buildAdminHttpError(status, data) {
+  // Khi máy chủ báo chưa xác thực hoặc từ chối quyền Admin, xóa ngay CSRF token trong RAM để buộc xác thực lại.
+  if (status === 401 || data?.detail?.code === 'ADMIN_ACCESS_DENIED') adminCsrfToken = ''
+  const error = localizedError('logic.admin.requestFailed')
+  error.status = status
+  error.code = data?.detail?.code
+  error.details = data?.detail
+  error.serverMessage = extractAdminServerMessage(data)
+  error.message = translateError(error)
+  return error
+}
+
 /** Đọc JSON an toàn từ response quản trị; giữ nguyên mã HTTP nếu proxy trả body rỗng/HTML. */
 async function readAdminJson(response) {
   try {
@@ -80,14 +101,7 @@ async function requestAdmin(
   })
   const data = await readAdminJson(response)
   if (!response.ok) {
-    // Khi máy chủ báo chưa xác thực, xóa ngay CSRF token trong RAM để buộc đăng nhập lại.
-    if (response.status === 401 || data?.detail?.code === 'ADMIN_ACCESS_DENIED') adminCsrfToken = ''
-    const error = localizedError('logic.admin.requestFailed')
-    error.status = response.status
-    error.code = data?.detail?.code
-    error.details = data?.detail
-    error.message = translateError(error)
-    throw error
+    throw buildAdminHttpError(response.status, data)
   }
   return data
 }
@@ -257,4 +271,143 @@ export async function fetchAdminDirectoryDepartments(params = {}) {
   const queryString = queryParams.toString()
   const path = queryString ? '/directory/departments?' + queryString : '/directory/departments'
   return localizeDepartmentResult(await requestAdmin(path, { signal: query.signal }))
+}
+
+/** Tải danh sách lịch sử phát hành APK và link API kiểm tra cập nhật từ máy chủ quản trị. */
+export async function fetchAdminReleases({ signal } = {}) {
+  const data = await requestAdmin('/releases', { signal })
+  return {
+    apiEndpoint: String(data?.apiEndpoint || '').trim(),
+    latest: data?.latest || null,
+    history: Array.isArray(data?.history) ? data.history : [],
+  }
+}
+
+/** Tải lên file APK nhị phân bằng XMLHttpRequest để theo dõi phần trăm tiến độ tải lên thực tế. */
+export async function uploadAdminRelease({
+  versionCode,
+  versionName,
+  releaseNotes = '',
+  forceUpdate = false,
+  file,
+  csrfToken = '',
+  onProgress,
+  signal,
+} = {}) {
+  // Kiểm tra điều kiện đầu vào trước khi mở kết nối stream nhị phân lên backend để tránh gửi yêu cầu rỗng.
+  if (!file) throw localizedError('admin.releases.fileRequired')
+  const rawFileName = String(file?.name || 'app-release.apk').trim() || 'app-release.apk'
+  if (file?.name && !/\.apk$/i.test(rawFileName)) {
+    throw localizedError('admin.releases.apkExtensionRequired')
+  }
+  const parsedVersionCode = Number.parseInt(String(versionCode ?? ''), 10)
+  if (!Number.isFinite(parsedVersionCode) || parsedVersionCode <= 0) {
+    throw localizedError('admin.releases.invalidVersionCode')
+  }
+  const cleanedVersionName = String(versionName || '').trim()
+  if (!cleanedVersionName) throw localizedError('admin.releases.versionNameRequired')
+  if (signal?.aborted) throw localizedError('logic.common.operationCanceled')
+
+  const params = new URLSearchParams({
+    versionCode: String(parsedVersionCode),
+    versionName: cleanedVersionName,
+    releaseNotes: String(releaseNotes || ''),
+    forceUpdate: String(Boolean(forceUpdate)),
+    fileName: rawFileName,
+  })
+  const resolvedCsrfToken = String(csrfToken || adminCsrfToken || '')
+
+  return new Promise(function runApkUploadPromise(resolve, reject) {
+    const xhr = new globalThis.XMLHttpRequest()
+
+    /** Gỡ đăng ký lắng nghe hủy khi kết nối upload đã kết thúc để tránh giữ tham chiếu thừa. */
+    function cleanupUploadSignal() {
+      if (signal) signal.removeEventListener('abort', handleAbortSignal)
+    }
+
+    /** Hủy yêu cầu tải lên nếu phiên quản trị kết thúc hoặc người dùng rời trang. */
+    function handleAbortSignal() {
+      xhr.abort()
+    }
+
+    /** Tính phần trăm byte đã gửi và báo về giao diện quản trị để cập nhật thanh tiến trình. */
+    function handleUploadProgress(event) {
+      if (typeof onProgress !== 'function') return
+      if (!event.lengthComputable || event.total <= 0) return
+      const percent = Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100)))
+      onProgress(percent)
+    }
+
+    /** Phân tích kết quả HTTP sau khi tải file xong và chuẩn hóa lỗi nếu backend từ chối. */
+    function handleUploadLoad() {
+      cleanupUploadSignal()
+      let data = {}
+      const rawText = String(xhr.responseText || '').trim()
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText)
+        } catch (error) {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            reject(
+              Object.assign(
+                localizedError(
+                  'logic.admin.backendResponseInvalid',
+                  { status: xhr.status },
+                  { cause: error },
+                ),
+                { status: xhr.status },
+              ),
+            )
+            return
+          }
+        }
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data)
+        return
+      }
+      reject(buildAdminHttpError(xhr.status, data))
+    }
+
+    /** Báo lỗi mất kết nối khi không thể truyền file APK tới máy chủ quản trị. */
+    function handleUploadError() {
+      cleanupUploadSignal()
+      reject(localizedError('admin.networkFailed'))
+    }
+
+    /** Đưa Promise về trạng thái hủy khi yêu cầu upload bị ngắt giữa chừng. */
+    function handleUploadAbort() {
+      cleanupUploadSignal()
+      reject(localizedError('logic.common.operationCanceled'))
+    }
+
+    xhr.open('POST', '/api/admin/releases?' + params.toString())
+    xhr.withCredentials = true
+    // Đính kèm CSRF token cho thao tác phát hành file và khóa kiểu nội dung nhị phân thuần cho stream backend.
+    if (resolvedCsrfToken) {
+      xhr.setRequestHeader('X-CSRF-Token', resolvedCsrfToken)
+    }
+    xhr.setRequestHeader('Content-Type', 'application/vnd.android.package-archive')
+
+    if (xhr.upload) {
+      xhr.upload.onprogress = handleUploadProgress
+    }
+    xhr.onload = handleUploadLoad
+    xhr.onerror = handleUploadError
+    xhr.onabort = handleUploadAbort
+    if (signal) {
+      signal.addEventListener('abort', handleAbortSignal)
+    }
+    xhr.send(file)
+  })
+}
+
+/** Xóa một phiên bản APK đã phát hành khỏi cơ sở dữ liệu và thư mục lưu trữ trên máy chủ. */
+export function deleteAdminRelease(releaseId, csrfToken = '') {
+  const encodedId = encodeURIComponent(String(releaseId || '').trim())
+  return requestAdmin('/releases/' + encodedId, {
+    method: 'DELETE',
+    csrf: true,
+    csrfToken,
+  })
 }

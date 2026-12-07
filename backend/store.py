@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 import secrets
+import threading
+import time
 from uuid import uuid4
 
 from redis.asyncio import Redis
@@ -46,6 +48,35 @@ def _serialize_row_dict(row):
     if row is None:
         return None
     return dict(row)
+
+
+_RELEASE_SEQ_LOCK = threading.Lock()
+_LAST_RELEASE_US = 0
+
+
+# Sinh cặp (id, created_at) đơn điệu tăng để các lần phát hành sát nhau vẫn giữ đúng thứ tự mới nhất.
+def _next_release_id_and_timestamp() -> tuple[str, str]:
+    global _LAST_RELEASE_US
+    now_us = time.time_ns() // 1000
+    with _RELEASE_SEQ_LOCK:
+        # Đảm bảo mốc microsecond luôn tăng ngay cả khi hai lệnh tạo chạy trong cùng tick đồng hồ hệ thống.
+        next_us = now_us if now_us > _LAST_RELEASE_US else _LAST_RELEASE_US + 1
+        _LAST_RELEASE_US = next_us
+    dt = datetime.fromtimestamp(next_us / 1_000_000, tz=timezone.utc)
+    created_at = dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{next_us % 1_000_000:06d}Z"
+    release_id = f"{next_us // 1000:013d}-{secrets.token_hex(4)}"
+    return release_id, created_at
+
+
+# Chuẩn hóa bản ghi phát hành APK từ PostgreSQL về dict với đúng kiểu int và bool.
+def _serialize_app_release_row(row):
+    if row is None:
+        return None
+    record = dict(row)
+    record["version_code"] = int(record.get("version_code") or 0)
+    record["file_size"] = int(record.get("file_size") or 0)
+    record["force_update"] = bool(record.get("force_update"))
+    return record
 
 
 # Chuẩn hóa tập giá trị lọc chuỗi (từ str hoặc sequence/set) thành danh sách khử trùng giữ thứ tự.
@@ -980,3 +1011,107 @@ class Store:
                     clean_tenant, clean_user_uuid,
                 )
         return deleted
+
+    # Liệt kê toàn bộ các bản phát hành APK từ mới nhất đến cũ nhất để hiển thị trên cổng Admin.
+    async def list_app_releases(self) -> list[dict]:
+        schema = self.pg.schema
+        rows = await self.pg.fetch(
+            f"""SELECT id, version_code, version_name, file_name, original_name,
+                       file_size, sha256, release_notes, force_update, created_by, created_at
+            FROM {schema}.app_releases
+            ORDER BY created_at DESC, id DESC"""
+        )
+        return [_serialize_app_release_row(row) for row in rows]
+
+    # Tra cứu một bản phát hành APK theo mã id; trả None nếu id rỗng hoặc không tồn tại.
+    async def get_app_release(self, release_id):
+        clean_id = clean_pg_text(release_id).strip()
+        if not clean_id:
+            return None
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT id, version_code, version_name, file_name, original_name,
+                       file_size, sha256, release_notes, force_update, created_by, created_at
+            FROM {schema}.app_releases
+            WHERE id = $1""",
+            clean_id,
+        )
+        return _serialize_app_release_row(row)
+
+    # Lấy bản phát hành APK mới nhất theo thời điểm phát hành giảm dần; trả None khi chưa có bản nào.
+    async def get_latest_app_release(self):
+        schema = self.pg.schema
+        row = await self.pg.fetchrow(
+            f"""SELECT id, version_code, version_name, file_name, original_name,
+                       file_size, sha256, release_notes, force_update, created_by, created_at
+            FROM {schema}.app_releases
+            ORDER BY created_at DESC, id DESC"""
+        )
+        return _serialize_app_release_row(row)
+
+    # Lưu bản ghi phát hành APK mới vào PostgreSQL trong giao dịch nguyên tử và trả bản ghi vừa chèn.
+    async def create_app_release(self, record: dict) -> dict:
+        data = record or {}
+        raw_version_code = data.get("version_code")
+        raw_file_size = data.get("file_size")
+        # Trong Python bool kế thừa int nên phải chặn trước để tránh lưu nhầm True/False thành 1/0.
+        if isinstance(raw_version_code, bool) or isinstance(raw_file_size, bool):
+            raise ValueError("version_code và file_size phải là số nguyên dương.")
+        version_code = int(raw_version_code or 0)
+        file_size = int(raw_file_size or 0)
+        version_name = clean_pg_text(data.get("version_name")).strip()
+        file_name = clean_pg_text(data.get("file_name")).strip()
+        original_name = clean_pg_text(data.get("original_name") or "").strip()
+        sha256 = clean_pg_text(data.get("sha256")).strip().lower()
+        release_notes = clean_pg_text(data.get("release_notes") or "").strip()
+        force_update = bool(data.get("force_update"))
+        created_by = clean_pg_text(data.get("created_by") or "").strip()
+
+        # Kiểm tra dữ liệu tối thiểu để không lưu bản phát hành rỗng hoặc trỏ tới file không xác định.
+        if version_code <= 0 or file_size <= 0 or not version_name or not file_name or not sha256:
+            raise ValueError("Thiếu thông tin hợp lệ của bản phát hành APK.")
+
+        default_id, default_created_at = _next_release_id_and_timestamp()
+        release_id = clean_pg_text(data.get("id")).strip() or default_id
+        created_at = clean_pg_text(data.get("created_at")).strip() or default_created_at
+
+        schema = self.pg.schema
+        async with self.pg.transaction() as conn:
+            await conn.execute(
+                f"""INSERT INTO {schema}.app_releases (
+                    id, version_code, version_name, file_name, original_name,
+                    file_size, sha256, release_notes, force_update, created_by, created_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)""",
+                release_id,
+                version_code,
+                version_name,
+                file_name,
+                original_name,
+                file_size,
+                sha256,
+                release_notes,
+                force_update,
+                created_by,
+                created_at,
+            )
+            row = await conn.fetchrow(
+                f"""SELECT id, version_code, version_name, file_name, original_name,
+                           file_size, sha256, release_notes, force_update, created_by, created_at
+                FROM {schema}.app_releases
+                WHERE id = $1""",
+                release_id,
+            )
+            return _serialize_app_release_row(row)
+
+    # Xóa một bản phát hành APK theo id khỏi PostgreSQL; trả True nếu có đúng bản ghi bị xóa.
+    async def delete_app_release(self, release_id) -> bool:
+        clean_id = clean_pg_text(release_id).strip()
+        if not clean_id:
+            return False
+        schema = self.pg.schema
+        status = await self.pg.execute(
+            f"""DELETE FROM {schema}.app_releases
+            WHERE id = $1""",
+            clean_id,
+        )
+        return affected_rows(status) > 0

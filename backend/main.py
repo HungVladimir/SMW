@@ -11,7 +11,7 @@ import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -25,6 +25,18 @@ from directory import (
 from oidc import OidcClient, fail, log_oidc_failure
 from payload_crypto import EncryptedPayloadRequest, decode_mobile_payload
 from postgres_store import StorageConflictError, StorageDatabaseUnavailable
+from releases import (
+    APK_MEDIA_TYPE,
+    build_admin_releases_payload,
+    build_check_update_payload,
+    parse_release_upload_params,
+    remove_apk_file_best_effort,
+    remove_file_if_exists,
+    resolve_apk_download_path,
+    resolve_release_base_url,
+    serialize_admin_release,
+    stream_apk_upload,
+)
 from store import (
     AdminLastSuperAdminError,
     AdminManagementForbidden,
@@ -100,6 +112,7 @@ directory_router = APIRouter(prefix="/api/directory", tags=["directory"])
 app_directory_router = APIRouter(prefix="/api", tags=["app_directory"])
 call_groups_router = APIRouter(prefix="/api/call-groups", tags=["call_groups"])
 avatar_router = APIRouter(tags=["avatar"])
+releases_router = APIRouter(tags=["releases"])
 
 
 # API Web
@@ -952,6 +965,105 @@ async def admin_delete_user(site: str, user_uuid: UUID, request: Request):
         request.app.state.directory.invalidate_tenant(target_site.tenant_uuid)
 
 
+# Web Admin — quản lý phát hành phiên bản APK Android
+
+
+# Liệt kê cấu hình endpoint check-update, bản mới nhất và lịch sử phát hành APK cho cổng Admin.
+@admin_router.get("/releases")
+async def admin_list_releases(request: Request):
+    await require_admin_session(request)
+    items = await request.app.state.store.list_app_releases()
+    base_url = resolve_release_base_url(request, request.app.state.settings)
+    return build_admin_releases_payload(items, base_url)
+
+
+# Tải lên file .apk nhị phân (stream) kèm metadata qua query params để phát hành phiên bản App mới.
+@admin_router.post("/releases", status_code=201)
+async def admin_create_release(
+    request: Request,
+    versionCode: str = Query(""),
+    versionName: str = Query(""),
+    releaseNotes: str = Query(""),
+    forceUpdate: str = Query("false"),
+    fileName: str = Query("app-release.apk"),
+):
+    session = await require_admin_session(request, csrf=True)
+    metadata = parse_release_upload_params(versionCode, versionName, releaseNotes, forceUpdate)
+    settings = request.app.state.settings
+    uploaded = await stream_apk_upload(
+        request,
+        settings.apk_storage_dir,
+        settings.apk_max_size_bytes,
+        version_code=metadata["version_code"],
+        version_name=metadata["version_name"],
+        original_name=fileName,
+    )
+    try:
+        saved = await request.app.state.store.create_app_release({
+            "version_code": metadata["version_code"],
+            "version_name": metadata["version_name"],
+            "file_name": uploaded["file_name"],
+            "original_name": uploaded["original_name"],
+            "file_size": uploaded["file_size"],
+            "sha256": uploaded["sha256"],
+            "release_notes": metadata["release_notes"],
+            "force_update": metadata["force_update"],
+            "created_by": session["email"],
+        })
+    except BaseException:
+        # Nếu ghi PostgreSQL thất bại thì xóa ngay file APK vừa lưu để không để rác trên đĩa.
+        remove_file_if_exists(uploaded["file_path"])
+        raise
+    base_url = resolve_release_base_url(request, settings)
+    return {
+        "message": "Phát hành phiên bản mới thành công!",
+        "release": serialize_admin_release(saved, base_url),
+    }
+
+
+# Xóa bản phát hành APK khỏi PostgreSQL và dọn file vật lý tương ứng trên đĩa (best-effort).
+@admin_router.delete("/releases/{release_id}")
+async def admin_delete_release(release_id: str, request: Request):
+    await require_admin_session(request, csrf=True)
+    clean_id = release_id.strip()
+    if not clean_id:
+        fail("RELEASE_NOT_FOUND", "Không tìm thấy phiên bản.", 404)
+    store = request.app.state.store
+    existing = await store.get_app_release(clean_id)
+    if not existing:
+        fail("RELEASE_NOT_FOUND", "Không tìm thấy phiên bản.", 404)
+    deleted = await store.delete_app_release(clean_id)
+    if not deleted:
+        fail("RELEASE_NOT_FOUND", "Không tìm thấy phiên bản.", 404)
+    remove_apk_file_best_effort(request.app.state.settings.apk_storage_dir, existing["file_name"])
+    return {
+        "deleted": True,
+        "removedId": clean_id,
+        "message": "Đã xóa phiên bản",
+    }
+
+
+# Kiểm tra phiên bản APK mới nhất theo hợp đồng 10 trường JSON cho App Android và trang /download.
+@releases_router.get("/api/v1/check-update")
+@releases_router.get("/api/check-update", name="app_check_update_legacy")
+async def check_app_update(request: Request):
+    latest = await request.app.state.store.get_latest_app_release()
+    base_url = resolve_release_base_url(request, request.app.state.settings)
+    return build_check_update_payload(latest, base_url)
+
+
+# Phục vụ tải trực tiếp file .apk theo tên file đã xác thực chống path traversal.
+@releases_router.get("/api/v1/apk/{file_name}")
+@releases_router.get("/apk/{file_name}", name="download_apk_legacy")
+async def download_app_apk(file_name: str, request: Request):
+    apk_path = resolve_apk_download_path(request.app.state.settings.apk_storage_dir, file_name)
+    return FileResponse(
+        apk_path,
+        media_type=APK_MEDIA_TYPE,
+        filename=apk_path.name,
+    )
+
+
 # API App (Android)
 
 
@@ -1349,6 +1461,7 @@ def create_app(settings=None):
     app.include_router(app_directory_router)
     app.include_router(call_groups_router)
     app.include_router(avatar_router)
+    app.include_router(releases_router)
     return app
 
 

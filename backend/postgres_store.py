@@ -114,7 +114,7 @@ def affected_rows(command_status) -> int:
         return 0
 
 
-# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 8 bảng nghiệp vụ và chỉ mục liên quan.
+# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 9 bảng nghiệp vụ và chỉ mục liên quan.
 def _build_schema_statements(schema: str) -> tuple[str, ...]:
     valid_schema = validate_pg_schema(schema)
     return (
@@ -211,6 +211,20 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         f"ALTER TABLE {valid_schema}.admin_users DROP COLUMN IF EXISTS subject",
         # Bổ sung mã đợt cấp quyền để vô hiệu hóa cookie cũ nếu tài khoản bị xóa rồi tạo lại ngay sau đó.
         f"ALTER TABLE {valid_schema}.admin_users ADD COLUMN IF NOT EXISTS grant_id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text)",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.app_releases (
+            id TEXT PRIMARY KEY,
+            version_code INTEGER NOT NULL,
+            version_name TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            original_name TEXT NOT NULL DEFAULT '',
+            file_size BIGINT NOT NULL,
+            sha256 TEXT NOT NULL,
+            release_notes TEXT NOT NULL DEFAULT '',
+            force_update BOOLEAN NOT NULL DEFAULT FALSE,
+            created_by TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )""".strip(),
+        f"CREATE INDEX IF NOT EXISTS app_releases_created_at ON {valid_schema}.app_releases (created_at DESC, id DESC)",
     )
 
 

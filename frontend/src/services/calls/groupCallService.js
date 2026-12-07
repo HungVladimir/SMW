@@ -180,7 +180,7 @@ export class GroupCallService {
         return { canceled: true, availableTargets: [] }
     }
 
-    // Lọc loại bỏ máy lẻ đang bận (talking/holding), đang đổ chuông hoặc offline; DND chỉ là nhãn trạng thái.
+    // Lọc loại bỏ máy lẻ đang bận (talking/holding), đang đổ chuông hoặc offline.
     const availableTargets = []
     const busyTargets = []
     for (const ext of cleanList) {

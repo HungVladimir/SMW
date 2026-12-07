@@ -346,7 +346,7 @@ function matchesFavorite(contact) {
     return false
   if (
     presence.value === 'online' &&
-    !['online', 'busy', 'ringing', 'dnd', 'away'].includes(contact.status)
+    !['online', 'busy', 'ringing', 'away'].includes(contact.status)
   )
     return false
   const keyword = normalizeDirectoryText(term.value).replace(/@samsung\.com$/, '')

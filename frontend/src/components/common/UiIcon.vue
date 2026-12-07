@@ -163,7 +163,6 @@ export const iconGlyphs = Object.freeze({
   refresh: '🔄',
   'status-available': '🟢',
   'status-away': '🟡',
-  'status-busy': '🔴',
   'status-idle': '⚪',
   logout: '🚪',
   'users-text': '👥',

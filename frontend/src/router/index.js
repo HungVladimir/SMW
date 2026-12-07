@@ -37,6 +37,12 @@ const router = createRouter({
       meta: { titleKey: 'route.admin' },
     },
     {
+      path: '/download',
+      name: 'Download',
+      component: () => import('../views/DownloadView.vue'),
+      meta: { titleKey: 'route.download' },
+    },
+    {
       path: '/:pathMatch(.*)*',
       redirect: '/calls',
     },

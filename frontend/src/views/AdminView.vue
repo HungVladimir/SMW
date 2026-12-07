@@ -28,13 +28,6 @@
               <UiIcon name="warning-outline" class="admin-alert-icon" />
               <span>{{ renderAdminMessage(loginError) }}</span>
             </div>
-            <button
-              class="admin-btn-primary admin-login-submit"
-              type="button"
-              @click="startAdminSingleId"
-            >
-              {{ t('admin.singleIdSubmit') }}
-            </button>
           </div>
         </div>
       </main>
@@ -116,6 +109,19 @@
             <span class="admin-tab-count" :class="{ 'has-pending': pendingSiteChanges.length > 0 }">
               {{ pendingSiteChanges.length }}
             </span>
+          </button>
+          <button
+            id="admin-tab-releases"
+            type="button"
+            role="tab"
+            class="admin-main-tab"
+            :class="{ active: activeMainTab === 'releases' }"
+            :aria-selected="activeMainTab === 'releases'"
+            aria-controls="admin-releases-panel"
+            @click="selectMainTab('releases')"
+          >
+            <UiIcon name="mobile" class="admin-tab-icon" />
+            <span>{{ t('admin.releases.tab') }}</span>
           </button>
           <button
             v-if="adminUser.role === 'super_admin'"
@@ -815,6 +821,63 @@
             </article>
           </div>
         </section>
+
+        <!-- Tab 4: Quản lý phiên bản ứng dụng Android và API tự động cập nhật -->
+        <section
+          v-if="activeMainTab === 'releases'"
+          id="admin-releases-panel"
+          class="admin-section"
+          role="tabpanel"
+          aria-labelledby="admin-tab-releases"
+        >
+          <div class="admin-section-header admin-section-header-row">
+            <div>
+              <h2>{{ t('admin.releases.title') }}</h2>
+              <p>{{ t('admin.releases.description') }}</p>
+            </div>
+            <button
+              type="button"
+              class="admin-approval-refresh"
+              :title="t('admin.releases.refresh')"
+              :aria-label="t('admin.releases.refresh')"
+              :disabled="loadingReleases || uploadingRelease || Boolean(deletingReleaseId)"
+              @click="loadAdminReleases(true)"
+            >
+              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+            </button>
+          </div>
+
+          <div v-if="releasesError" class="admin-alert is-error" role="alert">
+            <UiIcon name="warning-outline" class="admin-alert-icon" />
+            <span>{{ renderReleaseMessage(releasesError) }}</span>
+          </div>
+
+          <div v-if="releasesNotice" class="admin-alert is-success" role="status">
+            <UiIcon name="info-outline" class="admin-alert-icon" />
+            <span>{{ renderReleaseMessage(releasesNotice) }}</span>
+          </div>
+
+          <AdminReleasesPanel
+            :api-endpoint="releasesApiEndpoint"
+            :latest="latestRelease"
+            :history="releaseHistory"
+            :check-update-payload="checkUpdatePayload"
+            :preview-error="renderedPreviewError"
+            :loading="loadingReleases"
+            :uploading="uploadingRelease"
+            :upload-progress="uploadProgress"
+            :upload-status="renderedUploadStatus"
+            :deleting-id="deletingReleaseId"
+            :copied="copiedApiUrl"
+            :copy-status="renderedCopyStatus"
+            :reset-key="releaseFormResetKey"
+            :format-timestamp="formatTimestamp"
+            @upload="handleUploadRelease"
+            @delete="handleDeleteRelease"
+            @copy="handleCopyReleaseEndpoint"
+          />
+        </section>
+
         <section
           v-if="activeMainTab === 'accounts' && adminUser.role === 'super_admin'"
           id="admin-accounts-panel"
@@ -862,21 +925,24 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
+import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
-import { languageTag, t, translateError } from '@/i18n/index.js'
+import { i18n, languageTag, t, translateError } from '@/i18n/index.js'
 import {
   approveAdminRegistration,
   approveAdminSiteChange,
   createAdminAccount,
   createAdminUser,
   deleteAdminAccount,
+  deleteAdminRelease,
   deleteAdminUser,
   fetchAdminAccounts,
   fetchAdminApprovals,
   fetchAdminDirectoryContacts,
   fetchAdminDirectoryDepartments,
+  fetchAdminReleases,
   fetchAdminSiteChanges,
   fetchAdminSites,
   getAdminSession,
@@ -884,7 +950,9 @@ import {
   rejectAdminRegistration,
   rejectAdminSiteChange,
   startAdminSingleId,
+  uploadAdminRelease,
 } from '@/services/auth/adminApi.js'
+import { fetchLatestAppRelease } from '@/services/data/releaseService.js'
 
 const SITE_CHANGE_STATUS_KEYS = {
   pending: 'admin.siteChangeStatusPending',
@@ -946,11 +1014,31 @@ const adminAccountsNotice = ref(null)
 const adminAccountEmail = ref('')
 const adminAccountRole = ref('admin')
 
+const releasesApiEndpoint = ref('')
+const latestRelease = ref(null)
+const releaseHistory = ref([])
+const checkUpdatePayload = ref(null)
+const releasesPreviewError = ref(null)
+const loadingReleases = ref(false)
+const releasesError = ref(null)
+const releasesNotice = ref(null)
+const uploadingRelease = ref(false)
+const uploadProgress = ref(0)
+const uploadStatus = ref(null)
+const deletingReleaseId = ref('')
+const copiedApiUrl = ref(false)
+const copyStatus = ref(null)
+const releaseFormResetKey = ref(0)
+
 let active = true
 let adminSessionEpoch = 0
 let approvalRequestToken = 0
 let siteChangeRequestToken = 0
 let directorySwitchToken = 0
+let releasesRequestToken = 0
+let releasesAbortController = null
+let uploadAbortController = null
+let copyResetTimer = null
 let pendingDirectorySiteReload = false
 let hasDirectoryRequestStarted = false
 
@@ -1000,6 +1088,26 @@ function resetAdminConsoleState() {
   adminAccountsNotice.value = null
   adminAccountEmail.value = ''
   adminAccountRole.value = 'admin'
+  releasesRequestToken += 1
+  releasesAbortController?.abort()
+  releasesAbortController = null
+  uploadAbortController?.abort()
+  uploadAbortController = null
+  clearCopyResetTimer()
+  releasesApiEndpoint.value = ''
+  latestRelease.value = null
+  releaseHistory.value = []
+  checkUpdatePayload.value = null
+  releasesPreviewError.value = null
+  loadingReleases.value = false
+  releasesError.value = null
+  releasesNotice.value = null
+  uploadingRelease.value = false
+  uploadProgress.value = 0
+  uploadStatus.value = null
+  deletingReleaseId.value = ''
+  copiedApiUrl.value = false
+  copyStatus.value = null
   cancelUserAction()
   userSaving.value = false
   approvalRequestToken += 1
@@ -1112,14 +1220,21 @@ function selectMainTab(tab) {
   }
   if (tab === 'site-changes') {
     void refreshSiteChanges()
+  } else if (tab === 'releases') {
+    void loadAdminReleases()
   } else if (tab === 'accounts') {
     void loadAdminAccounts()
   }
 }
 
-/** Đánh dấu view đã unmount để bỏ qua phản hồi bất đồng bộ đến muộn. */
+/** Đánh dấu view đã unmount và hủy mọi request, timer đang chạy ở tab quản trị. */
 function cleanupAdminView() {
   active = false
+  releasesAbortController?.abort()
+  releasesAbortController = null
+  uploadAbortController?.abort()
+  uploadAbortController = null
+  clearCopyResetTimer()
 }
 
 // ==================== Cấu hình Site & Helper vòng đời request dùng chung ====================
@@ -1943,6 +2058,222 @@ async function handleDeleteAdminAccount(email) {
   await runAdminAccountsRequest(sessionEpoch, executeDeleteAdminAccount)
 }
 
+// ==================== Tab Quản lý phiên bản App (APK Releases) ====================
+
+/** Dọn bộ đếm thời gian hoàn nguyên nhãn nút Copy khi khởi tạo lượt mới hoặc rời màn hình. */
+function clearCopyResetTimer() {
+  if (copyResetTimer) {
+    clearTimeout(copyResetTimer)
+    copyResetTimer = null
+  }
+}
+
+/** Dịch thông báo tab phát hành App; ưu tiên mã lỗi chuẩn, thông điệp backend rồi khóa dự phòng. */
+function renderReleaseMessage(descriptor) {
+  if (!descriptor) return ''
+  const { key, params, error } = descriptor
+  if (!error) return t(key, params)
+  if (error.code && i18n.global.te(`errors.backend.${error.code}`)) {
+    return translateError(error, key)
+  }
+  if (error.messageKey && error.messageKey !== 'logic.admin.requestFailed') {
+    return translateError(error, key)
+  }
+  if (error.serverMessage) return error.serverMessage
+  return t(key, params)
+}
+
+/** Chuyển trạng thái tải lên APK sang object đã dịch để phản ứng khi đổi ngôn ngữ. */
+function formatUploadStatus() {
+  if (!uploadStatus.value) return null
+  return { ok: uploadStatus.value.ok, message: renderReleaseMessage(uploadStatus.value) }
+}
+/** Thông báo kết quả upload đã dịch truyền xuống AdminReleasesPanel. */
+const renderedUploadStatus = computed(formatUploadStatus)
+
+/** Chuyển trạng thái sao chép link API sang object đã dịch để phản ứng khi đổi ngôn ngữ. */
+function formatCopyStatus() {
+  if (!copyStatus.value) return null
+  return { ok: copyStatus.value.ok, message: renderReleaseMessage(copyStatus.value) }
+}
+/** Thông báo kết quả sao chép API endpoint truyền xuống AdminReleasesPanel. */
+const renderedCopyStatus = computed(formatCopyStatus)
+
+/** Chuyển lỗi tải JSON preview sang chuỗi đã dịch cho card API Check Update. */
+function formatPreviewError() {
+  return releasesPreviewError.value ? renderReleaseMessage(releasesPreviewError.value) : ''
+}
+/** Thông báo lỗi tải JSON thực tế từ /api/v1/check-update nếu endpoint công khai gặp sự cố. */
+const renderedPreviewError = computed(formatPreviewError)
+
+/** Tải song song danh sách phiên bản quản trị và dữ liệu JSON thực tế từ /api/v1/check-update. */
+async function loadAdminReleases(force = false) {
+  if (loadingReleases.value && force !== true) return
+  if (force === true) {
+    releasesAbortController?.abort()
+  }
+  const sessionEpoch = adminSessionEpoch
+  const requestToken = ++releasesRequestToken
+  const controller = new AbortController()
+  releasesAbortController = controller
+  loadingReleases.value = true
+  releasesError.value = null
+  releasesPreviewError.value = null
+  try {
+    const [adminResult, previewResult] = await Promise.allSettled([
+      fetchAdminReleases({ signal: controller.signal }),
+      fetchLatestAppRelease({ signal: controller.signal }),
+    ])
+    // Bỏ qua phản hồi nếu phiên quản trị đã kết thúc hoặc đã có lượt làm mới khác mới hơn.
+    if (!isCurrentAdminSession(sessionEpoch) || requestToken !== releasesRequestToken) return
+
+    if (adminResult.status === 'fulfilled') {
+      releasesApiEndpoint.value = adminResult.value.apiEndpoint
+      latestRelease.value = adminResult.value.latest
+      releaseHistory.value = adminResult.value.history
+    } else if (adminResult.reason?.name !== 'AbortError') {
+      if (handleAdminUnauthorized(adminResult.reason)) return
+      releasesError.value = { error: adminResult.reason, key: 'admin.releases.loadFailed' }
+    }
+
+    if (previewResult.status === 'fulfilled') {
+      checkUpdatePayload.value = previewResult.value
+      releasesPreviewError.value = null
+    } else if (previewResult.reason?.name !== 'AbortError') {
+      checkUpdatePayload.value = null
+      releasesPreviewError.value = {
+        error: previewResult.reason,
+        key: 'admin.releases.jsonPreviewFailed',
+      }
+    }
+  } finally {
+    if (releasesAbortController === controller) {
+      releasesAbortController = null
+    }
+    if (isCurrentAdminSession(sessionEpoch) && requestToken === releasesRequestToken) {
+      loadingReleases.value = false
+    }
+  }
+}
+
+/** Tải lên bản phát hành APK mới qua XMLHttpRequest, theo dõi tiến độ và nạp lại danh sách sau ACK. */
+async function handleUploadRelease(payload) {
+  // Chặn gửi đồng thời nhiều file APK khi một lượt tải lên vẫn đang thực thi.
+  if (uploadingRelease.value) return
+  const sessionEpoch = adminSessionEpoch
+  const controller = new AbortController()
+  uploadAbortController = controller
+  uploadingRelease.value = true
+  uploadProgress.value = 0
+  uploadStatus.value = null
+  releasesError.value = null
+  releasesNotice.value = null
+
+  /** Cập nhật phần trăm tiến trình chỉ khi phiên quản trị khởi tạo upload vẫn còn hiệu lực. */
+  function handleUploadProgress(percent) {
+    if (isCurrentAdminSession(sessionEpoch)) {
+      uploadProgress.value = percent
+    }
+  }
+
+  try {
+    const result = await uploadAdminRelease({
+      ...payload,
+      csrfToken: getAdminCsrfToken(),
+      onProgress: handleUploadProgress,
+      signal: controller.signal,
+    })
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    // Bảo vệ nguyên tắc chỉ báo thành công và reset biểu mẫu khi backend xác nhận bản ghi đã lưu.
+    if (!result?.release?.id) {
+      uploadStatus.value = { ok: false, key: 'admin.releases.uploadFailed' }
+      return
+    }
+    uploadProgress.value = 100
+    releaseFormResetKey.value += 1
+    uploadStatus.value = { ok: true, key: 'admin.releases.uploadSuccess' }
+    await loadAdminReleases(true)
+  } catch (error) {
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    if (error?.name === 'AbortError' || error?.messageKey === 'logic.common.operationCanceled') {
+      return
+    }
+    if (handleAdminUnauthorized(error)) return
+    uploadStatus.value = { ok: false, error, key: 'admin.releases.uploadFailed' }
+  } finally {
+    if (uploadAbortController === controller) {
+      uploadAbortController = null
+    }
+    if (isCurrentAdminSession(sessionEpoch)) {
+      uploadingRelease.value = false
+    }
+  }
+}
+
+/** Xóa một phiên bản APK đã xác nhận khỏi server và cập nhật lại lịch sử cùng JSON preview. */
+async function handleDeleteRelease(releaseId) {
+  // Khóa thao tác trùng lặp trong lúc backend đang xóa bản ghi và file APK vật lý.
+  if (!releaseId || deletingReleaseId.value) return
+  const sessionEpoch = adminSessionEpoch
+  deletingReleaseId.value = releaseId
+  releasesError.value = null
+  releasesNotice.value = null
+  try {
+    const result = await deleteAdminRelease(releaseId, getAdminCsrfToken())
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    // Chỉ coi thao tác xóa thành công khi API trả về xác nhận tường minh deleted: true.
+    if (result?.deleted !== true) {
+      releasesError.value = { key: 'admin.releases.deleteFailed' }
+      return
+    }
+    const removedId = String(result.removedId || releaseId)
+    /** Giữ lại các phiên bản không trùng mã bản ghi mà máy chủ vừa xác nhận đã xóa. */
+    function keepRemainingReleases(entry) {
+      return entry?.id !== removedId
+    }
+    releaseHistory.value = releaseHistory.value.filter(keepRemainingReleases)
+    latestRelease.value = releaseHistory.value[0] || null
+    await loadAdminReleases(true)
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    releasesNotice.value = { key: 'admin.releases.deleteSuccess' }
+  } catch (error) {
+    if (!isCurrentAdminSession(sessionEpoch)) return
+    if (handleAdminUnauthorized(error)) return
+    releasesError.value = { error, key: 'admin.releases.deleteFailed' }
+  } finally {
+    if (isCurrentAdminSession(sessionEpoch)) {
+      deletingReleaseId.value = ''
+    }
+  }
+}
+
+/** Hoàn nguyên nhãn nút Copy sau khi thông báo đã chép hiển thị xong. */
+function resetCopiedIndicator() {
+  copiedApiUrl.value = false
+  copyResetTimer = null
+}
+
+/** Sao chép đường dẫn API check-update vào clipboard và hiển thị thông báo gọn trên giao diện. */
+async function handleCopyReleaseEndpoint(endpointUrl) {
+  const targetUrl = String(endpointUrl || '').trim()
+  if (!targetUrl) return
+  clearCopyResetTimer()
+  try {
+    if (!globalThis.navigator?.clipboard?.writeText) {
+      throw new Error('Clipboard unavailable')
+    }
+    await globalThis.navigator.clipboard.writeText(targetUrl)
+    if (!active) return
+    copiedApiUrl.value = true
+    copyStatus.value = { ok: true, key: 'admin.releases.copySuccess', params: { url: targetUrl } }
+    copyResetTimer = setTimeout(resetCopiedIndicator, 2500)
+  } catch {
+    if (!active) return
+    copiedApiUrl.value = false
+    copyStatus.value = { ok: false, key: 'admin.releases.copyFailed' }
+  }
+}
+
 onMounted(initializeAdminSession)
 onUnmounted(cleanupAdminView)
 </script>
@@ -2321,7 +2652,7 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-card-header {
-  margin-bottom: 24px;
+  margin-bottom: 0;
 }
 
 .admin-card-header h1 {
@@ -2337,18 +2668,10 @@ onUnmounted(cleanupAdminView)
   margin-bottom: 14px;
 }
 
-.admin-btn-primary {
-  border: 0;
-  border-radius: 10px;
-  padding: 12px 18px;
-  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
-  color: #ffffff;
-  font-size: 0.92rem;
-  font-weight: 700;
-  cursor: pointer;
+.admin-card-header p:last-child {
+  margin-bottom: 0;
 }
 
-.admin-btn-primary:disabled,
 .admin-approval-refresh:disabled,
 .admin-btn-danger-outline:disabled,
 .admin-btn-approve:disabled,

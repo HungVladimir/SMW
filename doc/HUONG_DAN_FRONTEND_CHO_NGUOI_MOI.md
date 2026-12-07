@@ -1,6 +1,6 @@
 # Hướng dẫn frontend từ đầu đến cuối cho người mới
 
-Cập nhật 03/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vực (V1 / V3) → Kiểm tra TLS → Single ID SSO** (chi tiết cấu hình và API đa site xem [Hướng dẫn đa site V1 / V3](HUONG_DAN_DA_SITE_V1_V3.md)); `frontend/src/` gồm **53 file** runtime và bộ kiểm thử frontend đạt **255 test** trên **29 file** Vitest. Trạng thái Không làm phiền (DND) chỉ dùng để hiển thị bận trên giao diện, không chặn lệnh gọi; Lịch sử cuộc gọi giới hạn phạm vi 1 tháng gần nhất và độ dài máy lẻ tìm kiếm (4/5 số) đọc động theo site đang đăng nhập. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
+Cập nhật 07/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vực (V1 / V3) → Kiểm tra TLS → Single ID SSO** (chi tiết cấu hình và API đa site xem [Hướng dẫn đa site V1 / V3](HUONG_DAN_DA_SITE_V1_V3.md)); `frontend/src/` gồm **60 module Web** (`.js`/`.vue`, cộng 3 file từ điển `locales/*.json`) và bộ kiểm thử frontend đạt **264 test** trên **30 file** Vitest. Trạng thái Không làm phiền (`dnd`) và icon `'status-busy'` đã được gỡ bỏ hoàn toàn khỏi thanh trạng thái và danh bạ; bổ sung trang công khai `/download` (`DownloadView.vue`) cùng tab quản lý phát hành APK (`AdminReleasesPanel.vue`) trong `/admin`. Lịch sử cuộc gọi giới hạn phạm vi 1 tháng gần nhất và độ dài máy lẻ tìm kiếm (4/5 số) đọc động theo site đang đăng nhập. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
 
 Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
 
@@ -16,7 +16,7 @@ Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến F
 6. Đọc phân tích lớp API so với Android.
 7. Dùng danh mục file, API và bài thực hành để tự lần code.
 
-Không cần thuộc cả 51 file source. Lần đầu chỉ cần nắm `index.html`, `main.js`, `App.vue`, `router/index.js`, `createServices.js` và một chức năng đang làm.
+Không cần thuộc cả 60 module source. Lần đầu chỉ cần nắm `index.html`, `main.js`, `App.vue`, `router/index.js`, `createServices.js` và một chức năng đang làm.
 
 ## Mục lục tra cứu
 
@@ -100,9 +100,9 @@ scripts, tests, eslint.config.js và vitest.config.js là mã/cấu hình kiểm
 
 ## 3 Vì sao thư mục được chia như hiện tại
 
-Cập nhật ngày 03/12/2026: giữ cấu trúc phẳng bỏ `app/core/features/shared` và bổ sung 2 module đa site (`components/common/SiteSelectorShell.vue`, `composables/useCertificateTrust.js`). Services được gom một cấp theo nhóm chức năng.
+Cập nhật ngày 07/12/2026: giữ cấu trúc phẳng bỏ `app/core/features/shared`, giữ 2 module đa site (`components/common/SiteSelectorShell.vue`, `composables/useCertificateTrust.js`), bổ sung 3 module quản lý phát hành và tải APK (`components/common/AdminReleasesPanel.vue`, `services/data/releaseService.js`, `views/DownloadView.vue`). Services được gom một cấp theo nhóm chức năng.
 
-Cây source hiện tại có **53 file** runtime (kiểm chứng bởi `check-architecture.mjs`). `CallsView.vue` giữ khoảng 800 dòng (đã gồm comment giải thích); phần UI được chia sang các component có tên cụ thể. Độ sâu lớn nhất dưới `src` là hai tầng thư mục: ví dụ `components/call`.
+Cây source hiện tại có **60 module Web** (`.js`/`.vue`, kiểm chứng bởi `check-architecture.mjs`, chưa tính 3 file JSON trong `locales/`). `CallsView.vue` giữ khoảng 800 dòng (đã gồm comment giải thích); phần UI được chia sang các component có tên cụ thể. Độ sâu lớn nhất dưới `src` là hai tầng thư mục: ví dụ `components/call`.
 
 ```text
 frontend/src/
@@ -113,6 +113,10 @@ frontend/src/
 │   │   ├── DialerPanel.vue
 │   │   └── IncomingCallModal.vue
 │   ├── common/
+│   │   ├── AdminAccountsPanel.vue
+│   │   ├── AdminReleasesPanel.vue
+│   │   ├── AppToast.vue
+│   │   ├── LanguageSelector.vue
 │   │   ├── SettingsModal.vue
 │   │   ├── SiteSelectorShell.vue
 │   │   ├── UiIcon.vue
@@ -128,6 +132,12 @@ frontend/src/
 │   ├── useCertificateTrust.js
 │   ├── useDirectoryResults.js
 │   └── useMicrophoneMeter.js
+├── i18n/
+│   └── index.js
+├── locales/
+│   ├── en.json
+│   ├── ko.json
+│   └── vi.json
 ├── router/
 │   └── index.js
 ├── services/
@@ -151,7 +161,8 @@ frontend/src/
 │   ├── data/
 │   │   ├── callGroupsService.js
 │   │   ├── contactService.js
-│   │   └── historyService.js
+│   │   ├── historyService.js
+│   │   └── releaseService.js
 │   ├── realtime/
 │   │   ├── wazoEventHandler.js
 │   │   └── wazoEvents.js
@@ -173,6 +184,7 @@ frontend/src/
 │   ├── CallbackView.vue
 │   ├── CallGroupsView.vue
 │   ├── CallsView.vue
+│   ├── DownloadView.vue
 │   └── HistoryView.vue
 ├── App.vue
 └── main.js
@@ -180,16 +192,16 @@ frontend/src/
 
 | Thư mục | Đặt gì ở đây | Vì sao |
 | --- | --- | --- |
-| views | Năm trang chính (Calls, CallGroups, History, Callback, Admin) | Mở URL nào thì tìm View tương ứng |
+| views | Sáu trang chính (Calls, CallGroups, History, Callback, Admin, Download) | Mở URL nào thì tìm View tương ứng |
 | components/call | Bàn phím, khung đàm thoại, modal nhận/mời cuộc gọi | Những cụm người dùng nhìn thấy trên màn hình gọi |
 | components/contacts | Panel tra cứu danh bạ, thẻ liên hệ và chấm presence | DirectoryPanel giữ tab/phân trang; ContactCard hiển thị và phát sự kiện |
-| components/common, layout | Modal dùng chung, Settings và khung ứng dụng | Không lẫn với nghiệp vụ API |
+| components/common, layout | Modal dùng chung, Settings, bảng Admin và khung ứng dụng | Không lẫn với nghiệp vụ API |
 | [UiIcon.vue](../frontend/src/components/common/UiIcon.vue) | Định nghĩa biểu tượng dùng chung | Import và gọi `<UiIcon name="phone" />`. Nếu cần chỉnh kích thước hoặc màu theo màn, truyền class hoặc thuộc tính SVG. |
 | services | Nghiệp vụ, SDK, HTTP, socket, session | Đường gọi phía Web dễ lần theo; không chia thêm folder cho từng file |
 | state | Trạng thái cuộc gọi, avatar và hồ sơ | Chia theo chủ sở hữu dữ liệu, không nhân bản state tại mỗi component |
-| composables | Vòng đời/tương tác Vue | Tách kết quả danh bạ (`useDirectoryResults`) và mic meter (`useMicrophoneMeter`) khỏi trang |
+| composables | Vòng đời/tương tác Vue | Tách kết quả danh bạ (`useDirectoryResults`), chứng chỉ TLS (`useCertificateTrust`) và mic meter (`useMicrophoneMeter`) khỏi trang |
 | utils | Mapper và hàm thuần | Kiểm thử dữ liệu riêng mà không cần mở giao diện |
-| router | Điều hướng | Ánh xạ 5 view và các đường chuyển hướng cũ về `/calls` (`assets/main.css` và `config/features.js` đã gỡ) |
+| router | Điều hướng | Ánh xạ 6 view và các đường chuyển hướng cũ về `/calls` (`assets/main.css` và `config/features.js` đã gỡ) |
 
 Không phải mở toàn bộ cây để sửa một việc. Nếu sửa màu/nút của một liên hệ, mở `ContactCard`. Nếu sửa tạo/gọi nhóm đã lưu, mở `CallGroupsView` rồi `callGroupsService`. Nếu sửa quyền `ADD_REQ`, mở `wazoEventHandler`. Nếu sửa API hội nghị, mở `callApi`.
 
@@ -206,7 +218,7 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 | calls | `callService`, `groupCallService`, `callApi`, `phoneEvents` | Gọi, nghe, cúp, DTMF, hội nghị và callback SDK |
 | audio | `audioService`, `wazoPhone` | Âm báo, thiết bị mic/loa, remote stream và auto-hold SDK |
 | realtime | `wazoEvents`, `wazoEventHandler` | Socket, reconnect, presence và xử lý envelope trực tiếp từ WebSocket (đã bỏ `eventBus.js`) |
-| data | `contactService`, `callGroupsService`, `historyService` | Danh bạ, nhóm gọi đã lưu và lịch sử CDR |
+| data | `contactService`, `callGroupsService`, `historyService`, `releaseService` | Danh bạ, nhóm gọi đã lưu, lịch sử CDR và kiểm tra cập nhật APK |
 | common | `smartCallApi`, `loggerService` | Gọi API backend cùng origin và ghi log ra console |
 
 `index.js` và `createServices.js` vẫn ở gốc `services`. Không thêm index trung gian cho từng nhóm; import trỏ thẳng file cần dùng. Nhóm `realtime` quản lý sự kiện WebSocket; `phoneEvents` thuộc `calls` vì đó là callback thoại của SDK. `wazoPhone` thuộc `audio` vì nó giữ thiết bị, stream và cách xử lý auto-hold, không tạo phiên xác thực.
@@ -216,13 +228,15 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 1. `frontend/index.html` tải `/src/main.js`.
 2. `main.js` tạo ứng dụng Vue, cài router và chờ `router.isReady()` rồi mount `App.vue` (không còn import `assets/main.css`).
 3. `services/index.js` sử dụng `createServices` để tạo các instance. SDK thật chỉ được lắp ở điểm này.
-4. `router/index.js` chọn `CallbackView` (`/callback`), `CallsView` (`/calls`), `CallGroupsView` (`/call-groups`), `HistoryView` (`/history`) hoặc `AdminView` (`/admin`); các đường dẫn `/`, `/login`, `/logout`, `/messages` đều chuyển về `/calls`.
+4. `router/index.js` chọn `CallbackView` (`/callback`), `CallsView` (`/calls`), `CallGroupsView` (`/call-groups`), `HistoryView` (`/history`), `AdminView` (`/admin`) hoặc `DownloadView` (`/download`); đường dẫn `/` và mọi đường dẫn không khớp khác đều chuyển về `/calls`. `App.vue` gom `/callback`, `/download` và `/admin` vào `isStandalonePage` để render độc lập, không bọc khung `AppHeader`/`AppSidebar` và không tự kích hoạt `restoreSession()` hoặc `prepareUnauthenticatedLogin()`.
 
-Trong `AdminView.vue`, nút làm mới danh bạ nằm trong `DirectoryPanel` cạnh ô tìm kiếm hoặc bộ lọc bộ phận. Icon cạnh hai tab Chờ phê duyệt và Đã phê duyệt gọi `refreshApprovals()` để cập nhật danh sách và số đếm mà vẫn giữ tab đang mở.
+Trong `AdminView.vue`, nút làm mới danh bạ nằm trong `DirectoryPanel` cạnh ô tìm kiếm hoặc bộ lọc bộ phận. Icon cạnh hai tab Chờ phê duyệt và Đã phê duyệt gọi `refreshApprovals()` để cập nhật danh sách và số đếm mà vẫn giữ tab đang mở. Màn `!adminUser` khi chưa đăng nhập không còn nút bấm Đăng nhập Single ID thủ công (tự chuyển hướng `/api/admin/sso/login` khi nhận `ADMIN_SINGLE_ID_REQUIRED` và giữ hộp lỗi `loginError` nếu bị từ chối).
 
-### Quản lý tài khoản trong Admin
+### Quản lý tài khoản và phát hành APK trong Admin
 
 Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên từng kết quả. `AdminView.vue` quản lý form và giữ UUID kèm site khi mở xác nhận. `adminApi.js` gửi `POST /api/admin/users` hoặc `DELETE /api/admin/sites/{site}/users/{uuid}` với cookie phiên quản trị và CSRF. Khi server báo thành công, View làm mới danh bạ và danh sách phê duyệt. Nếu lỗi giữa chừng, giữ thông tin xác nhận để Admin có thể thử lại.
+
+Tab **Phiên bản App** (`#admin-tab-releases`) dùng component `AdminReleasesPanel.vue` hiển thị form phát hành APK (nhập `versionCode`, `versionName`, ghi chú, cờ `forceUpdate`, chọn tệp `.apk` qua `shallowRef`, thanh tiến trình `%`), thẻ `API Check Update` sao chép endpoint + preview JSON thực tế từ `/api/v1/check-update` (`releaseService.js`) và bảng lịch sử 5 cột với nút tải/xác nhận xóa tại chỗ. `AdminView.vue` gọi `fetchAdminReleases()`, `uploadAdminRelease()` (stream nhị phân qua `XMLHttpRequest` kèm `X-CSRF-Token`) và `deleteAdminRelease()` trong `adminApi.js`, đồng thời kiểm tra ACK (`result?.release?.id`, `result?.deleted === true`) và dọn `AbortController`/timer khi rời màn quản trị. Trang công khai `/download` (`DownloadView.vue`) đọc trực tiếp `fetchLatestAppRelease()` từ `releaseService.js` để hiển thị phiên bản mới nhất, kích thước, ngày phát hành, ghi chú cập nhật và nút tải APK mà không cần đăng nhập SSO.
 
 ### Thêm hoặc sửa chữ hiển thị
 
@@ -391,7 +405,7 @@ Người dùng nhập số trên `DialerPanel` rồi bấm Gọi; bấm nút g�
 
 `DialerPanel` nhận `modelValue`/`contact`/`isCalling`/`isDialing` qua props. Khi bấm phím, nó emit `digit`; khi bấm Gọi, nó emit `dial`. `CallsView` nhận sự kiện và `handleDial` gọi `callService.startCall(targetExtension)`. Service gọi là nơi kiểm tra nghiệp vụ cuối cùng.
 
-Khi người dùng ngừng gõ khoảng 300 ms, `CallsView` tra đúng máy lẻ qua `ContactService`, kể cả khi người nhận nằm ngoài trang danh bạ đang mở. Bàn phím, danh bạ và modal mời người dùng chung chấm xanh khi đã xác nhận liên hệ đang kết nối (kể cả khi đang bận hoặc bật DND). Chấm xám dùng khi ngoại tuyến hoặc khi chưa xác nhận được kết nối.
+Khi người dùng ngừng gõ khoảng 300 ms, `CallsView` tra đúng máy lẻ qua `ContactService`, kể cả khi người nhận nằm ngoài trang danh bạ đang mở. Bàn phím, danh bạ và modal mời người dùng chung chấm xanh khi đã xác nhận liên hệ đang kết nối (kể cả khi đang bận ở cuộc gọi khác). Chấm xám dùng khi ngoại tuyến hoặc khi chưa xác nhận được kết nối.
 
 Khi bấm Gọi, `CallService` đọc lại máy lẻ từ Dird. Nếu người dùng gọi từ thẻ liên hệ hoặc lịch sử có UUID và số vừa đổi chủ, Web yêu cầu chọn lại trước khi gửi SIP. Khi gọi nhóm, A vẫn là host. Nếu SIP xác nhận nhánh đầu kết thúc trước lúc mời xong, dịch vụ giữ các lời mời còn lại và chuyển sang nhánh đã mở khi có thể.
 
@@ -399,7 +413,7 @@ Khi bấm Gọi, `CallService` đọc lại máy lẻ từ Dird. Nếu người 
 
 1. Chuẩn hóa máy lẻ; chặn số rỗng, gọi chính mình, cuộc gọi đang hoạt động hoặc thao tác trùng.
 2. Tìm contact trong cache hoặc qua `getOrLookupContact`. Giữ khóa `dialing` trong lúc lookup còn chờ.
-3. Với gọi một người, `CallService` đọc presence mới của người nhận trước khi gửi lệnh SIP. Nếu thiếu dữ liệu hoặc đọc thất bại thì báo chưa xác minh được trạng thái. `callPolicy` chặn người đang bận (`busy`, `talking`, `holding`), đang đổ chuông (`ringing`, `progressing`) hoặc ngoại tuyến (`offline`, `unavailable`); trạng thái Không làm phiền (`dnd`) chỉ hiển thị bận trên giao diện, không chặn lệnh gọi.
+3. Với gọi một người, `CallService` đọc presence mới của người nhận trước khi gửi lệnh SIP. Nếu thiếu dữ liệu hoặc đọc thất bại thì báo chưa xác minh được trạng thái. `callPolicy` chặn người đang bận (`busy`, `talking`, `holding`), đang đổ chuông (`ringing`, `progressing`) hoặc ngoại tuyến (`offline`, `unavailable`); trạng thái Không làm phiền (`dnd` / `do_not_disturb` và icon `'status-busy'`) đã được gỡ bỏ hoàn toàn khỏi Web nên `contactService.statusOf()` chỉ trả `online`, `away`, `busy`, `ringing` hoặc `offline`.
 4. Kiểm tra thiết bị phù hợp nếu API trình duyệt có hỗ trợ, rồi kiểm tra lại context/thế hệ.
 5. Tạo `activeCall` cục bộ với `callId` của Web, thông tin người nhận, `direction: 'outbound'` và `status: 'ringing'`.
 6. Bật âm ringback, gọi `placeSdkCall`. Hàm này dùng `sdk.Phone.call(extension, false)`, tức không bật camera.
@@ -527,7 +541,7 @@ Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHisto
 
 ## 11 Cài đặt hệ thống
 
-`AppHeader` phát `open-settings`; `App.vue` mở `SettingsModal`. Bản hiện hành chỉ giữ phần cấu hình thiết bị âm thanh cục bộ (`Microphone` và `Loa / Tai nghe`); `SettingsService`, cấu hình DND/chuyển tiếp, biểu mẫu đổi/đặt lại mật khẩu, thanh trượt `ringtoneVol` và cờ phân hệ `config/features.js` đã được gỡ bỏ.
+`AppHeader` phát `open-settings`; `App.vue` mở `SettingsModal`. Bản hiện hành chỉ giữ phần cấu hình thiết bị âm thanh cục bộ (`Microphone` và `Loa / Tai nghe`); `SettingsService`, cấu hình DND/chuyển tiếp, trạng thái `dnd` trên Header, biểu mẫu đổi/đặt lại mật khẩu, thanh trượt `ringtoneVol` và cờ phân hệ `config/features.js` đã được gỡ bỏ.
 
 ### Microphone và loa
 
@@ -641,7 +655,7 @@ Nó tập trung các lời gọi REST được khai báo trong file đó. Không
 
 | Phần Web hiện có | Tương đương trách nhiệm gì | Phạm vi thực tế |
 | --- | --- | --- |
-| `smartCallApi.js`, `singleIdApi.js`, `adminApi.js` | Cổng HTTP tới backend FastAPI | Dùng chung cho `/api/directory/*`, `/api/call-groups*`, `/api/auth/*`, `/api/admin/*` |
+| `smartCallApi.js`, `singleIdApi.js`, `adminApi.js`, `releaseService.js` | Cổng HTTP tới backend FastAPI | Dùng chung cho `/api/directory/*`, `/api/call-groups*`, `/api/auth/*`, `/api/admin/*` (gồm `/api/admin/releases*`) và `/api/v1/check-update` |
 | `CallControlApi` | Một API service theo nhóm endpoint | REST Calld cho active call và hội nghị |
 | `createSessionFetch` | Fetch được ràng buộc phiên | Kiểm tra context và đọc body |
 | `AuthService`, `ContactService`, `HistoryService` | Vừa transport Wazo vừa nghiệp vụ | Gọi thẳng một số endpoint Wazo qua `createSessionFetch` |
@@ -726,36 +740,42 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 - `Gate` xác thực (`SdkAuthenticationGate`) giữ khóa SDK đến khi request cũ và logout hoàn tất. Nếu SDK treo hoặc cleanup lỗi, cần chờ/tải lại trang. Không bắt đầu login chồng để che lỗi.
 - `GROUP`/`GROUP_SYNC`/`ADD_REQ`/`LEFT`/`NOTICE` kiểm tra UUID, peer, host và thành viên; kiểm tra Web không thay thế ACL Wazo. Schema Android cũ chưa có nonce/chữ ký ràng buộc mỗi cuộc gọi.
 - Thiếu conference ID/`call_id` đáng tin thì bỏ qua event hội nghị; không đoán theo tên hoặc số người.
-- Bộ kiểm thử hiện có **241 test** trên **29 file** Vitest (cùng **127 test** backend) kiểm soát SDK/network/device/DB tại ranh giới; chưa thay thế kiểm tra SIP, media, IdP, PostgreSQL và Android trên môi trường công ty thật. Không khẳng định coverage 100% hoặc không còn mọi lỗi.
+- Bộ kiểm thử hiện có **264 test** trên **30 file** Vitest (cùng **165 test** backend) kiểm soát SDK/network/device/DB tại ranh giới; chưa thay thế kiểm tra SIP, media, IdP, PostgreSQL và Android trên môi trường công ty thật. Không khẳng định coverage 100% hoặc không còn mọi lỗi.
 - `SettingsModal` hiện chỉ cấu hình microphone và loa cục bộ; các luồng cũ (`MessagesView`/`ChatService`, `LoginView`, `RecordingService`, `SettingsService`, `idp-logout`) đã được gỡ bỏ. Ghim/read receipts/trạng thái đã gửi-đã xem vẫn bị bỏ.
 
 ## 17 Danh mục từng file source và lý do đặt tại đó
 
-Đây là danh mục toàn bộ **51 file** runtime hiện hành trong `frontend/src`. Các nhóm là thư mục vật lý hiện tại, không phải các tầng kiến trúc bắt buộc. File cấu hình/test được giải thích ở chương 18.
+Đây là danh mục toàn bộ **60 module Web** (`.js`/`.vue`) hiện hành trong `frontend/src` (cùng 3 file từ điển `locales/{vi,en,ko}.json`). Các nhóm là thư mục vật lý hiện tại, không phải các tầng kiến trúc bắt buộc. File cấu hình/test được giải thích ở chương 18.
 
 | File | Trách nhiệm cụ thể | Khi nào mở file này |
 | --- | --- | --- |
-| [App.vue](../frontend/src/App.vue) | Khung ứng dụng, điều hướng SSO khi chưa đăng nhập, modal và toast | Sửa logout, menu, vòng đời phiên hoặc modal gọi đến |
+| [App.vue](../frontend/src/App.vue) | Khung ứng dụng, tách `isStandalonePage` (`/callback`, `/download`, `/admin`), điều hướng chọn site/SSO, modal và toast | Sửa logout, menu, vòng đời phiên hoặc modal gọi đến |
 | [components/call/ActiveCallPanel.vue](../frontend/src/components/call/ActiveCallPanel.vue) | Tên/avatar, thời gian, DTMF và nút đàm thoại (dùng chung `@keyframes` từ `CallsView.vue`) | Sửa phần hiển thị cuộc gọi đang diễn ra |
 | [components/call/AddParticipantModal.vue](../frontend/src/components/call/AddParticipantModal.vue) | Tìm/lọc người có thể mời theo `loadContacts`, giữ lựa chọn và kiểm tra khả dụng trước khi xác nhận | Sửa hộp thoại mời người vào cuộc gọi |
 | [components/call/DialerPanel.vue](../frontend/src/components/call/DialerPanel.vue) | Ô số và bàn phím; phát `digit`/`dial`/`erase` | Sửa phím số và bố cục bàn phím |
 | [components/call/IncomingCallModal.vue](../frontend/src/components/call/IncomingCallModal.vue) | Thông báo cuộc gọi đến, dọn timer/chuông; phát `accept`/`reject`/`timeout` | Sửa UI nhận cuộc gọi |
-| [components/common/SettingsModal.vue](../frontend/src/components/common/SettingsModal.vue) | Chọn microphone/loa cục bộ, VU meter và thử loa | Sửa phần thiết bị âm thanh trong cài đặt |
-| [components/common/UiIcon.vue](../frontend/src/components/common/UiIcon.vue) | Định nghĩa 31 icon SVG và 24 `iconGlyphs` dùng chung | Thêm hoặc sửa icon trong ứng dụng |
+| [components/common/AdminAccountsPanel.vue](../frontend/src/components/common/AdminAccountsPanel.vue) | Form thêm tài khoản Admin/Super Admin và danh sách quyền hiện có trong tab Quản lý Admin | Sửa giao diện phân quyền `super_admin` |
+| [components/common/AdminReleasesPanel.vue](../frontend/src/components/common/AdminReleasesPanel.vue) | Giao diện 2 cột upload `.apk` (tiến độ `%`), preview JSON `/api/v1/check-update` và bảng lịch sử 5 cột với xác nhận xóa inline | Sửa tab Phiên bản App trong `/admin` |
 | [components/common/AppToast.vue](../frontend/src/components/common/AppToast.vue) | Nhận sự kiện `app-toast` và hiển thị thông báo nổi tự ẩn | Đổi vị trí, kiểu hoặc thời gian hiển thị toast |
+| [components/common/LanguageSelector.vue](../frontend/src/components/common/LanguageSelector.vue) | Bộ chọn ngôn ngữ Việt/Anh/Hàn dùng chung trên Header và các trang độc lập | Sửa menu chuyển ngôn ngữ giao diện |
+| [components/common/SettingsModal.vue](../frontend/src/components/common/SettingsModal.vue) | Chọn microphone/loa cục bộ, VU meter và thử loa | Sửa phần thiết bị âm thanh trong cài đặt |
+| [components/common/SiteSelectorShell.vue](../frontend/src/components/common/SiteSelectorShell.vue) | Màn hình chọn khu vực (`V1`/`V3`), kiểm tra TLS tổng đài và mở Single ID | Sửa giao diện chọn site trước đăng nhập |
+| [components/common/UiIcon.vue](../frontend/src/components/common/UiIcon.vue) | Định nghĩa 32 icon SVG và 23 `iconGlyphs` dùng chung (đã gỡ `'status-busy'`) | Thêm hoặc sửa icon trong ứng dụng |
 | [components/common/UserAvatar.vue](../frontend/src/components/common/UserAvatar.vue) | Hiển thị avatar theo ảnh tổ chức/chữ cái viết tắt và hộp thoại xem ảnh lớn | Sửa hiển thị hoặc preview avatar |
 | [components/contacts/ContactCard.vue](../frontend/src/components/contacts/ContactCard.vue) | Một liên hệ, chấm trạng thái, sao yêu thích và nút gọi/chỉ đọc (`readonlyMode`) | Sửa giao diện một hàng liên hệ |
-| [components/contacts/ContactPresenceDot.vue](../frontend/src/components/contacts/ContactPresenceDot.vue) | Chấm trạng thái xanh/xám (xanh cho `online`/`busy`/`ringing`/`dnd`/`away`) | Sửa quy tắc hiển thị chấm trạng thái |
-| [components/contacts/DirectoryPanel.vue](../frontend/src/components/contacts/DirectoryPanel.vue) | Các tab danh bạ (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), tìm kiếm, lọc và danh sách kết quả | Sửa giao diện hoặc luồng thao tác danh bạ |
-| [components/layout/AppHeader.vue](../frontend/src/components/layout/AppHeader.vue) | Tên người dùng, trạng thái SIP, đổi presence (chờ xác nhận service) và nút cài đặt/logout | Sửa Header hoặc điều khiển presence |
+| [components/contacts/ContactPresenceDot.vue](../frontend/src/components/contacts/ContactPresenceDot.vue) | Chấm trạng thái xanh/xám (xanh cho `online`/`busy`/`ringing`/`away`, đã bỏ `dnd`) | Sửa quy tắc hiển thị chấm trạng thái |
+| [components/contacts/DirectoryPanel.vue](../frontend/src/components/contacts/DirectoryPanel.vue) | Các tab danh bạ (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), tìm kiếm, lọc (chỉ giữ `online`/`offline`) và danh sách kết quả | Sửa giao diện hoặc luồng thao tác danh bạ |
+| [components/layout/AppHeader.vue](../frontend/src/components/layout/AppHeader.vue) | Tên người dùng, badge site, trạng thái SIP, đổi presence (`available`/`away`, đã bỏ `dnd`) và nút cài đặt/logout | Sửa Header hoặc điều khiển presence |
 | [components/layout/AppSidebar.vue](../frontend/src/components/layout/AppSidebar.vue) | Thanh điều hướng Gọi điện & Danh bạ, Gọi nhóm và Lịch sử cuộc gọi | Sửa menu điều hướng bên trái |
+| [composables/useCertificateTrust.js](../frontend/src/composables/useCertificateTrust.js) | Kiểm tra chứng chỉ HTTPS/TLS tổng đài, mở popup tin cậy và theo dõi kết nối lại | Sửa quy trình tin cậy chứng chỉ đa site |
 | [composables/useDirectoryResults.js](../frontend/src/composables/useDirectoryResults.js) | Debounce tìm kiếm, hủy request cũ, giữ trạng thái tải/lỗi cho `DirectoryPanel` và modal mời | Sửa cơ chế tải/lọc danh bạ phản hồi theo phiên |
 | [composables/useMicrophoneMeter.js](../frontend/src/composables/useMicrophoneMeter.js) | Preview mic/VU meter và thu hồi stream đến muộn | Sửa mic preview/lifecycle |
-| [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue, error handler toàn cục và gắn router | Tìm nơi ứng dụng bắt đầu |
-| [router/index.js](../frontend/src/router/index.js) | Ánh xạ 5 view (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`) và chuyển hướng các route cũ | Thêm trang hoặc sửa điều hướng |
+| [i18n/index.js](../frontend/src/i18n/index.js) | Khởi tạo Vue I18n (`vi`/`en`/`ko`), `t()`, `localizedError()`, `translateError()` và `languageTag` | Sửa quy tắc dịch thông báo/lỗi backend |
+| [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue, gắn i18n, error handler toàn cục và gắn router | Tìm nơi ứng dụng bắt đầu |
+| [router/index.js](../frontend/src/router/index.js) | Ánh xạ 6 view (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`, `/download`) và catch-all về `/calls` | Thêm trang hoặc sửa điều hướng |
 | [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | `CallToneService` phát DTMF/ringback/nhạc báo cục bộ | Sửa âm báo Web |
 | [services/audio/wazoPhone.js](../frontend/src/services/audio/wazoPhone.js) | `PhoneAdapter` giữ thiết bị, remote stream và phần can thiệp auto-hold SDK | Sửa mic/loa/audio hoặc tương thích SDK |
-| [services/auth/adminApi.js](../frontend/src/services/auth/adminApi.js) | Gọi cụm `/api/admin/*` (đăng nhập quản trị, duyệt/từ chối SSO, tra cứu danh bạ quản trị) | Sửa API trang `/admin` |
+| [services/auth/adminApi.js](../frontend/src/services/auth/adminApi.js) | Gọi cụm `/api/admin/*` (Single ID quản trị, duyệt SSO, chuyển site, danh bạ và `/api/admin/releases*` upload XHR/xóa APK) | Sửa API trang `/admin` |
 | [services/auth/authService.js](../frontend/src/services/auth/authService.js) | Single ID SSO, restore/refresh/logout, `smartcall_client_id` dùng chung tab và thu hồi phiên | Sửa xác thực/định danh/cleanup phiên |
 | [services/auth/sdkAuthenticationGate.js](../frontend/src/services/auth/sdkAuthenticationGate.js) | Tuần tự hóa thao tác Auth SDK có side effect | Sửa timeout và SDK session về muộn |
 | [services/auth/sessionScope.js](../frontend/src/services/auth/sessionScope.js) | Đánh dấu chủ sở hữu phiên, abort fetch và chặn kết quả cũ | Sửa ranh giới tài khoản/request |
@@ -768,8 +788,9 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [services/common/smartCallApi.js](../frontend/src/services/common/smartCallApi.js) | `requestSmartCall` gọi backend `/api/*` kèm `X-Auth-Token` và timeout | Sửa chuẩn lỗi/JSON với FastAPI |
 | [services/createServices.js](../frontend/src/services/createServices.js) | Tạo service và nối dependency/lifecycle/hook socket tại một nơi | Thêm dependency hoặc tạo fixture kiểm thử |
 | [services/data/callGroupsService.js](../frontend/src/services/data/callGroupsService.js) | CRUD nhóm gọi cá nhân qua `/api/call-groups` | Sửa lưu/tải/xóa nhóm gọi |
-| [services/data/contactService.js](../frontend/src/services/data/contactService.js) | Danh bạ backend `/api/directory/*`, Dird, Chatd presence, yêu thích và hydrate UUID | Sửa nguồn danh bạ, presence hoặc favorite |
+| [services/data/contactService.js](../frontend/src/services/data/contactService.js) | Danh bạ backend `/api/directory/*`, Dird, Chatd presence (đã bỏ `dnd`), yêu thích và hydrate UUID | Sửa nguồn danh bạ, presence hoặc favorite |
 | [services/data/historyService.js](../frontend/src/services/data/historyService.js) | Call-logd CDR (phạm vi 1 tháng `from`), ánh xạ CDR, thông báo lỗi và cache RAM tạm | Sửa lịch sử cuộc gọi |
+| [services/data/releaseService.js](../frontend/src/services/data/releaseService.js) | Gọi endpoint công khai `GET /api/v1/check-update`, chuẩn hóa 10 trường JSON và định dạng kích thước APK | Sửa kiểm tra phiên bản APK mới nhất |
 | [services/index.js](../frontend/src/services/index.js) | Lắp SDK thật vào bộ service và export instance | View lấy service từ đây; nghiệp vụ không import ngược file này |
 | [services/realtime/wazoEventHandler.js](../frontend/src/services/realtime/wazoEventHandler.js) | Phân loại envelope WebSocket; xử lý presence, tín hiệu nhóm và ID hội nghị | Tìm `GROUP`/`ADD_REQ`/`LEFT`/`NOTICE`/`conference_deleted` |
 | [services/realtime/wazoEvents.js](../frontend/src/services/realtime/wazoEvents.js) | `EventConnection` sở hữu một socket và reconnect theo thế hệ | Sửa subscribe/kết nối/đóng WebSocket |
@@ -778,14 +799,15 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [state/sessionState.js](../frontend/src/state/sessionState.js) | `userSessionState` cho hồ sơ người đang đăng nhập | Đọc tên/UUID/máy lẻ/email trên Header và View |
 | [utils/avatar.js](../frontend/src/utils/avatar.js) | Trích Knox ID, tạo URL avatar, chữ viết tắt và màu avatar ổn định | Sửa avatar dùng chung |
 | [utils/callHistoryMapper.js](../frontend/src/utils/callHistoryMapper.js) | CDR → bản ghi lịch sử theo góc nhìn người dùng (`peerUuid`) | Sửa chiều gọi/trạng thái missed/định dạng CDR |
-| [utils/callPolicy.js](../frontend/src/utils/callPolicy.js) | Chuẩn hóa máy lẻ và kiểm tra chặn cuộc gọi (`busy`/`ringing`/`offline`; DND không chặn) | Sửa điều kiện cho phép gọi |
+| [utils/callPolicy.js](../frontend/src/utils/callPolicy.js) | Chuẩn hóa máy lẻ và kiểm tra chặn cuộc gọi (`busy`/`ringing`/`offline`) | Sửa điều kiện cho phép gọi |
 | [utils/contactMapper.js](../frontend/src/utils/contactMapper.js) | Dird/backend items hoặc bảng cột → Contact chuẩn, kiểm tra UUID Wazo | Sửa schema danh bạ |
 | [utils/directorySearch.js](../frontend/src/utils/directorySearch.js) | Kiểm tra độ dài tối thiểu khi tìm theo tên/máy lẻ/email/mã nhân viên | Sửa quy tắc gợi ý tìm kiếm |
 | [utils/userProfile.js](../frontend/src/utils/userProfile.js) | SDK/Confd/Single ID → hồ sơ Web có email và định danh rõ | Sửa cách đọc profile |
-| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`) duyệt tài khoản Single ID, tra cứu danh bạ và mở hộp thoại thêm người dùng căn giữa màn hình | Sửa giao diện quản trị |
+| [views/AdminView.vue](../frontend/src/views/AdminView.vue) | Trang quản trị độc lập (`/admin`, không có nút Single ID trên màn `!adminUser`): duyệt SSO, chuyển site, danh bạ và quản lý phát hành APK (`AdminReleasesPanel.vue`) | Sửa giao diện quản trị |
 | [views/CallbackView.vue](../frontend/src/views/CallbackView.vue) | Hoàn tất đăng nhập Single ID (`/callback`), nạp hồ sơ, xử lý chờ duyệt và tin cậy chứng chỉ | Sửa luồng callback SSO |
 | [views/CallGroupsView.vue](../frontend/src/views/CallGroupsView.vue) | Quản lý danh sách nhóm gọi cá nhân và gọi nhóm nhiều thành viên | Sửa màn hình/tab Gọi nhóm |
 | [views/CallsView.vue](../frontend/src/views/CallsView.vue) | Nối sự kiện của UI gọi điện/danh bạ với router và service; định nghĩa `@keyframes` `.calls-view` | Tìm lệnh từ bàn phím/danh bạ/khung cuộc gọi |
+| [views/DownloadView.vue](../frontend/src/views/DownloadView.vue) | Trang công khai (`/download`) hiển thị bản APK mới nhất từ `releaseService.js`, nút tải xuống và hướng dẫn cài đặt | Sửa trang tải ứng dụng Android |
 | [views/HistoryView.vue](../frontend/src/views/HistoryView.vue) | Lịch sử cuộc gọi 1 tháng gần nhất, trạng thái lỗi/thử lại, lọc và gọi lại | Tìm luồng xem/lọc/gọi lại CDR |
 
 Một phần CSS của màn hình gọi có selector phụ thuộc grid/trạng thái của trang. Khi tách component, các selector đó giữ namespace `.calls-view`; các animation dùng chung trong `CallsView.vue` gồm `calls-view-pulse-ring-amber`, `calls-view-fadeInModal`, `calls-view-scaleUpModal` (được `ActiveCallPanel.vue` và `AddParticipantModal.vue` dùng chung). Không chuyển API hoặc SDK vào component chỉ để làm View ngắn hơn.
@@ -825,25 +847,25 @@ State cuộc gọi/hội nghị được đặt chung file vì cùng thuộc m�
 
 ### Script kiểm tra kiến trúc
 
-`frontend/scripts/check-architecture.mjs` dùng parser đọc **51 module Web** (`.js`/`.vue`), kiểm tra đường import cục bộ, cycle, service không import ngược `index.js`/`createServices.js` hoặc giao diện, `state`/`utils` thuần không import ngược nghiệp vụ/giao diện, HTTP trực tiếp trong SFC, field `callState` hợp lệ (`isRegistered`, `dialing`, `activeCall`, `incomingCall`) và dấu vết tính năng đã bỏ. Nó không chạy SIP, không phân tích toàn bộ quyền server và không chứng minh tất cả fetch dưới mọi alias đều được phát hiện.
+`frontend/scripts/check-architecture.mjs` dùng parser đọc **60 module Web** (`.js`/`.vue`), kiểm tra đường import cục bộ, cycle, service không import ngược `index.js`/`createServices.js` hoặc giao diện, `state`/`utils` thuần không import ngược nghiệp vụ/giao diện, HTTP trực tiếp trong SFC, field `callState` hợp lệ (`isRegistered`, `dialing`, `activeCall`, `incomingCall`) và dấu vết tính năng đã bỏ. Nó không chạy SIP, không phân tích toàn bộ quyền server và không chứng minh tất cả fetch dưới mọi alias đều được phát hiện.
 
 Nếu checker thất bại, sửa nguyên nhân hoặc cập nhật rule có lý do. Không chuyển module sang vị trí khác chỉ để né kiểm tra.
 
 ### Bộ kiểm thử hiện hành
 
-Bộ test frontend hiện gồm **29 file Vitest** (**241 test**): 12 file trong `components/` và 17 file trong `unit/`, cùng các helper và bộ xem trước UI:
+Bộ test frontend hiện gồm **30 file Vitest** (**264 test**): 13 file trong `components/` và 17 file trong `unit/`, cùng các helper và bộ xem trước UI:
 
 | Nhóm / File dưới `frontend/tests` | Nội dung chính |
 | --- | --- |
 | `helpers/` (`createFixture.js`, `mountComponent.js`, `sdkPhoneEmitter.js`) | Tạo service thật với SDK/network/device/timer fixture, mount Vue thật bằng `createApp` và giả lập emitter `@wazo/sdk` |
 | `group-ui-preview/` (`build.mjs`, `preview.css`, `preview.js`, `fixtures.js`, `index.html`) | Đóng gói bản HTML tĩnh xem trước UI gọi nhóm, cài đặt và danh bạ |
 | `unit/services.test.js`, `unit/feature-contracts.test.js`, `unit/connection-lifecycle.test.js`, `unit/simplified-regressions.test.js` | Ownership phiên, ACK favorites, kết nối/listener SDK, lifecycle socket, logger và sửa lỗi dọn mã |
-| `unit/outgoing-calls.test.js`, `unit/session-group-cleanup.test.js`, `unit/group-presence-security.test.js`, `unit/latest-fixes.test.js` | Chặn số/status (DND không chặn), khóa quay số, hội nghị, thu hồi/cleanup nhóm, âm phím và `IncomingCallModal` |
+| `unit/outgoing-calls.test.js`, `unit/session-group-cleanup.test.js`, `unit/group-presence-security.test.js`, `unit/latest-fixes.test.js` | Chặn số/status (kiểm chứng đã bỏ DND), khóa quay số, hội nghị, thu hồi/cleanup nhóm, âm phím và `IncomingCallModal` |
 | `unit/authentication-security.test.js`, `unit/single-id.test.js`, `components/single-id-callback.test.js`, `components/session-revocation.test.js` | SSO callback, chứng chỉ TLS, cross-tab `client_id`, chờ `logout()`, gate SDK và thu hồi phiên |
 | `unit/paged-directory.test.js`, `unit/department-description.test.js`, `unit/directory-access-recovery.test.js`, `unit/ux-caches.test.js`, `unit/avatar.test.js`, `unit/mappers.test.js` | Tìm kiếm/phân trang danh bạ, `description`, phục hồi quyền nguồn, cache UX, `UserAvatar` và mapper CDR/contact |
 | `unit/history-enrichment.test.js`, `components/history-avatars.test.js` | Lịch sử 1 tháng (`from`), lỗi Call-Logd, guard spinner, `app-toast`, làm giàu `(!email \|\| !dept)` và avatar lịch sử |
 | `components/calls-layout.test.js`, `components/dialer-contact-preview.test.js`, `components/directory-page-contract.test.js`, `components/paged-directory.test.js`, `components/presentation.test.js` | Layout màn gọi, preview số bấm, `DirectoryPanel`, `AddParticipantModal`, `DialerPanel`, `UiIcon` và `ContactCard` |
-| `components/call-groups-draft.test.js`, `components/call-groups-flow.test.js`, `components/feature-views.test.js`, `components/admin-approval.test.js` | Nhóm gọi cá nhân, `AppHeader` xác nhận presence, `SettingsModal` và luồng quản trị `/admin` |
+| `components/call-groups-draft.test.js`, `components/call-groups-flow.test.js`, `components/feature-views.test.js`, `components/admin-approval.test.js`, `components/admin-releases.test.js` | Nhóm gọi cá nhân, `AppHeader` xác nhận presence (chỉ `available`/`away`), `SettingsModal`, luồng quản trị `/admin` (không còn nút Single ID thủ công), `AdminReleasesPanel` (upload XHR/xóa inline) và trang công khai `/download` (`DownloadView`) |
 
 Test là ví dụ thực thi về hợp đồng mong đợi. Một số mock nhẹ hơn SDK thật nên vẫn có khoảng trống. Các ghi chú audit lịch sử nằm trong `doc/lich-su/refactor/AUDIT_REPRO_CASES.md`.
 
@@ -863,6 +885,8 @@ Các URL tới backend SmartCall đi qua cùng origin (`/api/auth/*`, `/api/dire
 | `GET/POST /api/admin/accounts`, `DELETE /api/admin/accounts/{email}` | `adminApi.js`, `AdminAccountsPanel.vue` | Xem, thêm và xóa tài khoản Admin/Super Admin trong PostgreSQL (chỉ `super_admin`) |
 | `GET /api/admin/approvals`, `POST /api/admin/approvals/approve\|reject` | `adminApi.js` | Danh sách chờ duyệt SSO và thao tác phê duyệt/từ chối |
 | `GET /api/admin/directory/contacts`, `GET /api/admin/directory/departments` | `adminApi.js` | Tra cứu danh bạ và bộ phận trong trang `/admin` |
+| `GET/POST /api/admin/releases`, `DELETE /api/admin/releases/{id}` | `adminApi.js`, `AdminView.vue`, `AdminReleasesPanel.vue` | Xem lịch sử/endpoint check-update, stream upload `.apk` qua XHR (`X-CSRF-Token`), xóa bản phát hành APK |
+| `GET /api/v1/check-update` | `releaseService.js`, `DownloadView.vue`, `AdminView.vue` | Lấy JSON 10 trường bản APK mới nhất cho `/download` và JSON preview trong Admin |
 
 ### Xác thực Wazo, hồ sơ và presence
 
@@ -921,7 +945,7 @@ Sổ này phục vụ tìm code và đối chiếu. Trước khi đổi endpoint
 
 1. `frontend/index.html` và `src/main.js`: ứng dụng vào từ đâu.
 2. `src/App.vue`: khung chung, điều hướng SSO và khi nào màn hình riêng tư xuất hiện/bị gỡ.
-3. `src/router/index.js`: URL đi tới View nào (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`).
+3. `src/router/index.js`: URL đi tới View nào (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`, `/download`).
 4. `src/views/CallsView.vue`: các component được nối với command nào.
 5. `src/components/call/DialerPanel.vue`: một nút bấm phát event như thế nào.
 6. `src/components/contacts/DirectoryPanel.vue` và `ContactCard.vue`: cha giữ điều phối/bộ lọc, con phát hành động.
@@ -950,7 +974,7 @@ Không cần đọc logger, mic meter, mapper và toàn bộ gọi nhóm trong n
 
 ### Những việc phải thử với tổng đài thật
 
-Single ID SSO/restore/logout hai thiết bị; cấp quyền mic; gọi/nhận/cúp (kể cả DND và busy reject); nhiều nhánh hội nghị; host rời nhóm; lịch sử CDR 1 tháng từ Call-Logd; danh bạ PostgreSQL/Dird và `/admin`. Các test hiện tại kiểm soát ranh giới để tái hiện timing, không tự thay cho môi trường này.
+Single ID SSO/restore/logout hai thiết bị; cấp quyền mic; gọi/nhận/cúp (kể cả busy reject); nhiều nhánh hội nghị; host rời nhóm; lịch sử CDR 1 tháng từ Call-Logd; danh bạ PostgreSQL/Dird, `/admin` (gồm upload/xóa APK) và trang công khai `/download`. Các test hiện tại kiểm soát ranh giới để tái hiện timing, không tự thay cho môi trường này.
 
 ## 21 Cách đọc comment trong code
 
@@ -969,7 +993,7 @@ Khi đọc một chức năng, xem comment trước handler của View, rồi Ct
 
 Đợt thêm comment được đối chiếu AST với snapshot: thân chương trình không đổi; template và CSS cũng được giữ nguyên. Nếu sửa logic sau này, cập nhật comment ngay trong cùng thay đổi để tránh tài liệu mô tả hành vi cũ.
 
-> **Ghi chú lịch sử (20–23/11/2026):** Các mục từ chương 22 trở xuống được giữ lại để đối chiếu theo mốc thời gian cũ. Những phần nhắc tới `MessagesView`/`ChatService`, `LoginView`, luồng `idp-logout`, chặn gọi theo DND hay các mốc `143`–`185` test đã được thay thế bởi bản cập nhật hiện hành (xem các chương 1–21, [PROGRESS.md](refactor/PROGRESS.md) và [VERIFICATION.md](refactor/VERIFICATION.md)).
+> **Ghi chú lịch sử (20–23/11/2026):** Các mục từ chương 22 trở xuống được giữ lại để đối chiếu theo mốc thời gian cũ. Những phần nhắc tới `MessagesView`/`ChatService`, `LoginView`, luồng `idp-logout`, trạng thái `dnd` hay các mốc `143`–`185` test đã được thay thế bởi bản cập nhật hiện hành (xem các chương 1–21, [PROGRESS.md](refactor/PROGRESS.md) và [VERIFICATION.md](refactor/VERIFICATION.md)).
 
 ## 22 Các bản sửa mới và cách lần luồng — 20/11/2026
 

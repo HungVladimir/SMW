@@ -14,7 +14,7 @@ import { t } from '@/i18n/index.js'
 import { computed } from 'vue'
 
 const props = defineProps({ status: String, connectivityOnly: Boolean })
-const onlineStates = new Set(['online', 'busy', 'ringing', 'dnd', 'away'])
+const onlineStates = new Set(['online', 'busy', 'ringing', 'away'])
 
 /** Phân biệt đổ chuông và đang gọi trên Web. Thẻ Admin chỉ biểu thị có kết nối hay không. */
 const presenceClass = computed(function getPresenceClass() {
