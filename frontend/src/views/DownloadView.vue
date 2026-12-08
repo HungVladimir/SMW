@@ -6,7 +6,7 @@
       </div>
 
       <div class="download-app-icon" aria-hidden="true">{{ t('downloadUi.appMark') }}</div>
-      <h1 class="download-title">SmartCall</h1>
+      <h1 class="download-title">{{ t('brand.name') }}</h1>
 
       <div class="download-version-badge" :class="{ 'is-error': Boolean(loadError) }" role="status">
         {{ versionBadgeText }}

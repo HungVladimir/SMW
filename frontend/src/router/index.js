@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { watchEffect } from 'vue'
-import { t } from '@/i18n/index.js'
+import { APP_BRAND, t } from '@/i18n/index.js'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -52,7 +52,7 @@ const router = createRouter({
 /** Cập nhật tiêu đề tab khi route hoặc ngôn ngữ giao diện đổi. */
 function updatePageTitle() {
   const titleKey = router.currentRoute.value.meta.titleKey
-  document.title = titleKey ? `${t(titleKey)} - SmartCall Web` : 'SmartCall Web'
+  document.title = titleKey ? `${t(titleKey)} - ${APP_BRAND.webTitle}` : APP_BRAND.webTitle
 }
 
 watchEffect(updatePageTitle)

@@ -12,8 +12,8 @@
     <div v-else-if="!adminUser" class="admin-login-shell">
       <header class="admin-topbar">
         <div class="admin-brand">
-          <img src="/app-icon.webp" alt="SmartCall" class="admin-brand-logo" />
-          <span class="admin-brand-title">SmartCall</span>
+          <img src="/app-icon.webp" :alt="t('brand.name')" class="admin-brand-logo" />
+          <span class="admin-brand-title">{{ t('brand.name') }}</span>
           <span class="admin-badge">{{ t('admin.badge') }}</span>
         </div>
         <LanguageSelector compact />
@@ -37,8 +37,8 @@
     <div v-else class="admin-console-shell">
       <header class="admin-topbar">
         <div class="admin-brand">
-          <img src="/app-icon.webp" alt="SmartCall" class="admin-brand-logo" />
-          <span class="admin-brand-title">SmartCall</span>
+          <img src="/app-icon.webp" :alt="t('brand.name')" class="admin-brand-logo" />
+          <span class="admin-brand-title">{{ t('brand.name') }}</span>
           <span class="admin-badge">{{ t('admin.badge') }}</span>
         </div>
 

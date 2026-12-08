@@ -2,8 +2,8 @@
   <header class="app-header">
     <div class="header-left">
       <div class="brand-logo" @click="goHome">
-        <img src="/app-icon.webp" alt="SmartCall" class="brand-icon-img" />
-        <span>SmartCall</span>
+        <img src="/app-icon.webp" :alt="t('brand.name')" class="brand-icon-img" />
+        <span>{{ t('brand.name') }}</span>
       </div>
       <span
         v-if="siteBadgeLabel"

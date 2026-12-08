@@ -1,7 +1,7 @@
 <template>
   <div class="site-selector-card" role="region" :aria-label="t('site.title')">
     <div class="site-selector-header">
-      <img src="/app-icon.webp" alt="SmartCall" class="site-selector-logo" />
+      <img src="/app-icon.webp" :alt="t('brand.name')" class="site-selector-logo" />
       <LanguageSelector class="site-selector-language" compact />
     </div>
     <h1 class="site-selector-title">{{ t('site.title') }}</h1>

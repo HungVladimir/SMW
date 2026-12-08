@@ -133,6 +133,7 @@ frontend/src/
 │   ├── useDirectoryResults.js
 │   └── useMicrophoneMeter.js
 ├── i18n/
+│   ├── brand.js
 │   └── index.js
 ├── locales/
 │   ├── en.json
@@ -770,7 +771,8 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [composables/useCertificateTrust.js](../frontend/src/composables/useCertificateTrust.js) | Kiểm tra chứng chỉ HTTPS/TLS tổng đài, mở popup tin cậy và theo dõi kết nối lại | Sửa quy trình tin cậy chứng chỉ đa site |
 | [composables/useDirectoryResults.js](../frontend/src/composables/useDirectoryResults.js) | Debounce tìm kiếm, hủy request cũ, giữ trạng thái tải/lỗi cho `DirectoryPanel` và modal mời | Sửa cơ chế tải/lọc danh bạ phản hồi theo phiên |
 | [composables/useMicrophoneMeter.js](../frontend/src/composables/useMicrophoneMeter.js) | Preview mic/VU meter và thu hồi stream đến muộn | Sửa mic preview/lifecycle |
-| [i18n/index.js](../frontend/src/i18n/index.js) | Khởi tạo Vue I18n (`vi`/`en`/`ko`), `t()`, `localizedError()`, `translateError()` và `languageTag` | Sửa quy tắc dịch thông báo/lỗi backend |
+| [i18n/brand.js](../frontend/src/i18n/brand.js) | Nguồn chân lý duy nhất `APP_BRAND_NAME` / `APP_BRAND` cho tên hiển thị thương hiệu trên Web, HTML `<title>`, router và i18n | Đổi tên hiển thị sản phẩm đồng loạt ở một chỗ |
+| [i18n/index.js](../frontend/src/i18n/index.js) | Khởi tạo Vue I18n (`vi`/`en`/`ko`), tự gắn tham số `APP_BRAND`, `t()`, `localizedError()`, `translateError()` và `languageTag` | Sửa quy tắc dịch thông báo/lỗi backend |
 | [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue, gắn i18n, error handler toàn cục và gắn router | Tìm nơi ứng dụng bắt đầu |
 | [router/index.js](../frontend/src/router/index.js) | Ánh xạ 6 view (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`, `/download`) và catch-all về `/calls` | Thêm trang hoặc sửa điều hướng |
 | [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | `CallToneService` phát DTMF/ringback/nhạc báo cục bộ | Sửa âm báo Web |

@@ -4,7 +4,7 @@
       <div class="modal-head">
         <div class="head-title">
           <span><UiIcon name="settings" /> {{ t('settingsUi.modalTitle') }}</span>
-          <small>• SmartCall Web v2.0</small>
+          <small>{{ t('brand.settingsVersion') }}</small>
         </div>
         <button class="btn-close" :aria-label="t('settingsUi.closeDialog')" @click="$emit('close')">
           <UiIcon name="close-heavy" />

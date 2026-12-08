@@ -1341,28 +1341,50 @@ async def lifespan(app: FastAPI):
     settings = app.state.settings
     verify = ssl.create_default_context(cafile=settings.tls_ca_file or None)
     avatar_verify = verify if settings.avatar_tls_verify else False
-    async with httpx.AsyncClient(trust_env=False, verify=verify, timeout=15, follow_redirects=False) as client:
-        async with httpx.AsyncClient(trust_env=False, verify=avatar_verify, timeout=8, follow_redirects=False) as avatar_client:
-            app.state.store = Store(settings)
-            app.state.oidc = OidcClient(settings, client)
-            app.state.wazo = WazoClient(settings, client, app.state.store)
-            app.state.directory_db = WazoDirectoryDB(settings)
-            app.state.directory = Directory(app.state.wazo, app.state.directory_db)
-            app.state.avatar_client = avatar_client
+    # Tách riêng client cho Wazo (verify=False với tổng đài chứng chỉ tự ký nội bộ); OIDC giữ verify TLS theo CA và avatar theo avatar_tls_verify.
+    async with (
+        httpx.AsyncClient(
+            trust_env=False,
+            verify=verify,
+            timeout=15,
+            follow_redirects=False,
+        ) as client,
+        httpx.AsyncClient(
+            trust_env=False,
+            verify=False,
+            timeout=15,
+            follow_redirects=False,
+        ) as wazo_client,
+        httpx.AsyncClient(
+            trust_env=False,
+            verify=avatar_verify,
+            timeout=8,
+            follow_redirects=False,
+        ) as avatar_client,
+    ):
+        app.state.store = Store(settings)
+        app.state.oidc = OidcClient(settings, client)
+        app.state.wazo = WazoClient(settings, wazo_client, app.state.store)
+        app.state.directory_db = WazoDirectoryDB(settings)
+        app.state.directory = Directory(app.state.wazo, app.state.directory_db)
+        app.state.avatar_client = avatar_client
+
+        try:
+            # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
+            await app.state.store.start()
+
+            # Chỉ mở pool PostgreSQL khi có ít nhất một site dùng nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
+            if settings.has_postgres_directory_site():
+                await app.state.directory_db.start()
+            else:
+                logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
+
+            yield
+        finally:
             try:
-                # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
-                await app.state.store.start()
-                # Chỉ mở pool PostgreSQL khi có ít nhất một site dùng nguồn danh bạ SQL; ứng dụng vẫn lên dù DB tạm ngưng.
-                if settings.has_postgres_directory_site():
-                    await app.state.directory_db.start()
-                else:
-                    logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
-                yield
+                await app.state.directory_db.close()
             finally:
-                try:
-                    await app.state.directory_db.close()
-                finally:
-                    await app.state.store.close()
+                await app.state.store.close()
 
 
 # Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.

@@ -23,18 +23,7 @@ const visibleAttributes = new Set([
   'placeholder',
   'title',
 ])
-const productText = new Set([
-  'SmartCall',
-  'SmartCall Web',
-  '• SmartCall Web v2.0',
-  'Single ID',
-  'DTMF',
-  'dB',
-  'Hz',
-  'SIP',
-  'WebRTC',
-  'Esc',
-])
+const productText = new Set(['Single ID', 'DTMF', 'dB', 'Hz', 'SIP', 'WebRTC', 'Esc'])
 
 /** Duyệt cây từ điển để so sánh đầy đủ key lá thay vì so sánh cấp cao nhất. */
 function flattenMessages(tree, prefix = '', messages = new Map()) {

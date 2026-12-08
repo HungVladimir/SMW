@@ -1,5 +1,6 @@
 import { computed } from 'vue'
 import { createI18n } from 'vue-i18n'
+import { APP_BRAND } from './brand.js'
 import vi from '../locales/vi.json' with { type: 'json' }
 import en from '../locales/en.json' with { type: 'json' }
 import ko from '../locales/ko.json' with { type: 'json' }
@@ -41,16 +42,30 @@ export function setLanguage(value) {
   }
 }
 
+/** Bổ sung tham số thương hiệu mặc định vào mọi lời gọi dịch i18n; vẫn cho phép caller ghi đè khi cần. */
+function withBrandParams(params = {}) {
+  return {
+    brand: APP_BRAND.name,
+    webTitle: APP_BRAND.webTitle,
+    versionLabel: APP_BRAND.settingsVersion,
+    appMark: APP_BRAND.mark,
+    ...params,
+  }
+}
+
+export { APP_BRAND }
+
 /** Tra key trong ba bộ từ điển. Gọi từ template hoặc computed để cập nhật khi đổi ngôn ngữ. */
 export function t(key, params = {}) {
-  return i18n.global.t(key, params)
+  return i18n.global.t(key, withBrandParams(params))
 }
 
 /** Tạo lỗi có key và tham số để giao diện có thể dịch lại khi người dùng đổi ngôn ngữ. */
 export function localizedError(key, params = {}, options) {
-  return Object.assign(new Error(t(key, params), options), {
+  const resolvedParams = withBrandParams(params)
+  return Object.assign(new Error(t(key, resolvedParams), options), {
     messageKey: key,
-    messageParams: params,
+    messageParams: resolvedParams,
   })
 }
 
