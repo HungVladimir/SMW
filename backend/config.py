@@ -187,6 +187,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     redis_prefix: str = "smartcall"
     session_ttl: int = 3600
+    admin_session_ttl: int = Field(default=43200, ge=60, le=86400)
     tls_ca_file: str = ""
     wazo_url: str = "https://107.126.11.126:9443"
     auth_aes_key_base64: SecretStr = SecretStr("")
@@ -230,6 +231,15 @@ class Settings(BaseSettings):
 
     _cached_sites_raw: str | None = PrivateAttr(default=None)
     _cached_sites: tuple[SiteConfig, ...] | None = PrivateAttr(default=None)
+
+    # Chặn giá trị boolean lọt vào SMARTCALL_ADMIN_SESSION_TTL và fallback về 43200 giây (12 giờ) khi bỏ trống.
+    @field_validator("admin_session_ttl", mode="before")
+    @classmethod
+    def validate_admin_session_ttl(cls, value: object) -> object:
+        # Biến môi trường để trống vẫn phải khởi động được bằng mặc định 12 giờ thay vì lỗi parse int; bool bị chặn vì isinstance(True, int).
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return 43200
+        return _reject_bool_int(value)
 
     # Chuẩn hóa địa chỉ bind Uvicorn; fallback về 127.0.0.1 nếu để trống và chặn khoảng trắng/ký tự điều khiển.
     @field_validator("host", mode="before")

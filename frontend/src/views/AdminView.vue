@@ -1042,6 +1042,7 @@ let uploadAbortController = null
 let copyResetTimer = null
 let pendingDirectorySiteReload = false
 let hasDirectoryRequestStarted = false
+let redirectingToAdminSso = false
 
 /** Kiểm tra component còn mount và vẫn ở đúng thế hệ phiên quản trị đã gửi request. */
 function isCurrentAdminSession(sessionEpoch) {
@@ -1137,10 +1138,27 @@ function resetAdminConsoleState() {
   consoleError.value = null
 }
 
-/** Chuyển giao diện về trạng thái chưa xác thực khi cookie quản trị hết hạn hoặc bị thu hồi quyền. */
+/** Bật trạng thái chờ và chuyển hướng sang Single ID một lần khi phiên quản trị cần xác thực lại. */
+function redirectToAdminSingleId(reasonMessage) {
+  checkingSession.value = true
+  // Khóa chuyển hướng một lần để nhiều request song song cùng lỗi 401 không kích hoạt chuyển trang lặp lại.
+  if (redirectingToAdminSso) return
+  redirectingToAdminSso = true
+  logger.info('AUTH', reasonMessage)
+  startAdminSingleId()
+}
+
+/** Chuyển giao diện về trạng thái chưa xác thực hoặc tự điều hướng sang Single ID khi phiên hết hạn. */
 function handleAdminUnauthorized(error) {
   if (error?.status !== 401 && error?.code !== 'ADMIN_ACCESS_DENIED') return false
+  const requiresSingleId = error?.status === 401 && error?.code === 'ADMIN_SINGLE_ID_REQUIRED'
+  const hasCallbackError = Boolean(new URLSearchParams(window.location.search).get('error'))
   resetAdminConsoleState()
+  // Tự chuyển sang SSO khi phiên hết hạn giữa lúc thao tác để không dừng ở thẻ không có nút đăng nhập; dừng lại nếu không có quyền hoặc đang ở callback ?error=.
+  if (requiresSingleId && !hasCallbackError) {
+    redirectToAdminSingleId('Phiên Admin đã hết hạn giữa lúc thao tác, chuyển hướng sang SSO.')
+    return true
+  }
   loginError.value = { error, key: 'admin.sessionExpired' }
   return true
 }
@@ -1150,6 +1168,7 @@ async function initializeAdminSession() {
   let redirectingToSingleId = false
   checkingSession.value = true
   loginError.value = null
+  redirectingToAdminSso = false
   // Callback lỗi phải dừng ở thông báo từ chối truy cập, không tự bật lại OIDC rồi lặp chuyển hướng.
   const callbackError = new URLSearchParams(window.location.search).get('error')
   if (callbackError) {
@@ -1173,9 +1192,8 @@ async function initializeAdminSession() {
     if (!active) return
     adminUser.value = null
     if (error?.code === 'ADMIN_SINGLE_ID_REQUIRED') {
-      logger.info('AUTH', 'Phiên Admin chưa đăng nhập Single ID, chuyển hướng sang SSO.')
-      startAdminSingleId()
       redirectingToSingleId = true
+      redirectToAdminSingleId('Phiên Admin chưa đăng nhập Single ID, chuyển hướng sang SSO.')
       return
     }
     logger.error('AUTH', 'Khởi tạo phiên trang quản trị thất bại:', error)
@@ -1434,6 +1452,7 @@ function peekAdminContacts() {
 
 /** Tải danh bạ quản trị theo site đang chọn và đưa về đăng nhập nếu phiên hết hạn (401). */
 async function loadAdminContacts(query) {
+  const sessionEpoch = adminSessionEpoch
   hasDirectoryRequestStarted = true
   try {
     return await fetchAdminDirectoryContacts({
@@ -1441,13 +1460,16 @@ async function loadAdminContacts(query) {
       site: query?.site || selectedDirectorySite.value,
     })
   } catch (error) {
-    if (active && error?.name !== 'AbortError') handleAdminUnauthorized(error)
+    if (isCurrentAdminSession(sessionEpoch) && error?.name !== 'AbortError') {
+      handleAdminUnauthorized(error)
+    }
     throw error
   }
 }
 
 /** Tải danh sách bộ phận quản trị theo site đang chọn và đưa về đăng nhập nếu phiên hết hạn (401). */
 async function loadAdminDepartments(signal, force) {
+  const sessionEpoch = adminSessionEpoch
   hasDirectoryRequestStarted = true
   try {
     return await fetchAdminDirectoryDepartments({
@@ -1456,7 +1478,9 @@ async function loadAdminDepartments(signal, force) {
       site: selectedDirectorySite.value,
     })
   } catch (error) {
-    if (active && error?.name !== 'AbortError') handleAdminUnauthorized(error)
+    if (isCurrentAdminSession(sessionEpoch) && error?.name !== 'AbortError') {
+      handleAdminUnauthorized(error)
+    }
     throw error
   }
 }

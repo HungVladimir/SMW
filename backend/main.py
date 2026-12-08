@@ -262,7 +262,7 @@ async def callback(request: Request):
         fail("CODE_MISSING", "IdP chưa trả authorization code.", 400)
     session, ttl = await request.app.state.oidc.finish(code, transaction, request_id=request_id)
     if is_admin:
-        return await _finish_admin_sign_in(request, session, ttl, transaction.get("previous_admin_session"))
+        return await _finish_admin_sign_in(request, session, transaction.get("previous_admin_session"))
     raw_selected = str(transaction.get("selected_site") or "").strip().lower()
     selected_site = settings.site_by_key(raw_selected) if raw_selected else None
     session_payload = {
@@ -721,7 +721,7 @@ async def admin_sso_login(request: Request):
 
 
 # Cấp cookie quản trị khi email từ IdP nằm trong danh sách smartcall.admin_users.
-async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previous_admin_session: str | None):
+async def _finish_admin_sign_in(request: Request, session: dict, previous_admin_session: str | None):
     store = request.app.state.store
     email = str(session.get("profile", {}).get("email") or "").strip().casefold()
     # Không đòi lại claim email_verified hay khóa subject vì oidc.finish() đã xác thực chữ ký IdP và domain.
@@ -729,6 +729,11 @@ async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previ
     if not admin:
         fail("ADMIN_ACCESS_DENIED", "Bạn không có quyền truy cập trang quản trị SmartCall.", 403)
     settings = request.app.state.settings
+    # IdP doanh nghiệp có thể cấp ID token hết hạn sau ~3 phút; tách TTL phiên /admin khỏi hạn ID token
+    # để tránh đá quản trị viên về màn hình đăng nhập khi đang thao tác, trong khi require_admin_session() vẫn
+    # kiểm tra lại quyền và grant_id trong PostgreSQL ở mọi request.
+    admin_ttl = int(settings.admin_session_ttl)
+    admin_expires_at = int(time.time()) + admin_ttl
     session_id = secrets.token_urlsafe(48)
     await store.put("admin_sessions", session_id, {
         "email": admin["email"],
@@ -737,14 +742,14 @@ async def _finish_admin_sign_in(request: Request, session: dict, ttl: int, previ
         "grant_id": admin["grant_id"],
         "identity": session.get("identity", ""),
         "csrf_token": session["csrf_token"],
-        "expires_at": session["expires_at"],
-    }, ttl)
+        "expires_at": admin_expires_at,
+    }, admin_ttl)
     await store.delete("admin_sessions", previous_admin_session)
     response = RedirectResponse(settings.public_origin + "/admin", status_code=302)
     response.delete_cookie(ADMIN_OIDC_COOKIE, path="/api/auth")
     response.set_cookie(
         "smartcall_admin_session", session_id, httponly=True, secure=settings.secure_cookie,
-        samesite="lax", max_age=ttl, path="/api/admin",
+        samesite="lax", max_age=admin_ttl, path="/api/admin",
     )
     return response
 
