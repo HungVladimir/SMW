@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Tự chọn sẵn bộ phận của người dùng khi mở tab Bộ phận (Đợt 8)
+
+- **Gợi ý mặc định bộ phận theo hồ sơ Single ID (`frontend/src/views/CallsView.vue`, `frontend/src/components/contacts/DirectoryPanel.vue`)**: `CallsView.vue` truyền `:default-department="userSessionState.department"` xuống `<DirectoryPanel>`; trong `DirectoryPanel.vue`, bổ sung `resolveMatchedDefaultDepartment()`, `applyDefaultDepartmentSelection()`, `markManualDepartmentSelection()` và `resetDepartmentSelectionOnDefaultChange()` để khi mở tab `Bộ phận` mà người dùng chưa chọn hoặc xóa tay (`hasManualDepartmentChoice === false`) và khác chế độ quản trị (`!adminMode`), dropdown tự khớp và chọn bộ phận của tài khoản đang đăng nhập rồi tải ngay danh sách đồng nghiệp cùng bộ phận, đồng thời tôn trọng khi người dùng đổi hoặc bỏ chọn thủ công và tự cập nhật khi đổi tài khoản.
+
 ## Bổ sung log lỗi Backend/Frontend và sửa giao diện chọn người trong `AddParticipantModal` (Đợt 7)
 
 - **Ghi log lỗi tập trung ra terminal server (`backend/main.py`, `backend/avatar.py`, `backend/oidc.py`)**: Dùng `logging.getLogger("uvicorn.error")` tại [main.py](../../backend/main.py) kèm hàm che bí mật `_sanitize_log_token()` / `_sanitize_log_text()` để mọi handler lỗi trung tâm (`handle_http_failure()`, `hide_mobile_payload_input()`, `upstream_failure()`, `redis_failure()`, `identity_conflict()`, `storage_db_failure()`, `directory_db_failure()`), nhánh `?error=` ở `/api/auth/callback` (log rõ `idp_denied:<mã>`), lỗi máy chủ ảnh tại `avatar.py`, và lỗi metadata/JWKS/domain email ở `oidc.py` đều in ra terminal Uvicorn có status, route, mã lỗi và thông số đích an toàn.

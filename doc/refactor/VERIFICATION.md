@@ -1,5 +1,9 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tự chọn sẵn bộ phận của người dùng trong `DirectoryPanel` (Đợt 8)
+
+- **Frontend & Kiểm tra chéo**: `npm --prefix frontend run format:check` đạt (`All matched files use Prettier code style!`); `npm --prefix frontend run check` đạt toàn bộ (`eslint src`, `check:architecture` **60 module Web**, `check:i18n` **648 key** `vi`/`en`/`ko`, `vitest run` **273/273 ca / 30 file** gồm ca mới trong `tests/components/directory-page-contract.test.js` kiểm chứng tự chọn sẵn `defaultDepartment` theo hồ sơ Single ID không phân biệt hoa thường khi mở tab Bộ phận, giữ nguyên lựa chọn thủ công nếu người dùng tự bỏ/đổi, cập nhật khi đổi tài khoản, và không tự lọc ở `adminMode`, `vite build` **395 modules**), `node frontend/tests/group-ui-preview/build.mjs` (**92 modules**) và `git diff --check` đều đạt. Chưa chạy thử trực tiếp trên trình duyệt kết nối Single ID/Wazo thật sau đợt sửa này.
+
 ## Kiểm chứng bổ sung log lỗi Backend/Frontend và sửa giao diện `AddParticipantModal` (Đợt 7)
 
 - **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **174/174 ca** (0 skipped, gồm **4/4 ca** mới trong `backend/tests/test_error_logging.py` kiểm chứng `handle_http_failure()`, `upstream_failure()`, `_sanitize_log_token()` và `avatar.fetch_avatar()` ghi log lên `uvicorn.error` không lộ bí mật/query token); `.\backend\.venv\Scripts\python.exe -m pip check` đạt (`No broken requirements found.`).

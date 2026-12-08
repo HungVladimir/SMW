@@ -87,6 +87,7 @@
         :busy="isCalling || isDialing || preparingGroup"
         :my-extension="userSessionState.extension"
         :extension-digits="userSessionState.extensionDigits"
+        :default-department="userSessionState.department"
         :search-query="searchTerm"
         :recent-contacts="recentContacts"
         :load-contacts="loadDirectoryContacts"

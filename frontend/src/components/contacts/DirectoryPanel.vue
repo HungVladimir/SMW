@@ -90,7 +90,11 @@
         <div v-if="activeTab === 'department'" class="directory-controls directory-filters">
           <label class="directory-department-picker">
             {{ t('directoryUi.department') }}
-            <select v-model="department" :disabled="loadingDepartments">
+            <select
+              v-model="department"
+              :disabled="loadingDepartments"
+              @change="markManualDepartmentSelection"
+            >
               <option value="">
                 {{
                   departments.length || hasUnassigned
@@ -189,6 +193,7 @@ const props = defineProps({
   selectedIds: { type: Array, default: () => [] },
   myExtension: { type: String, default: '' },
   extensionDigits: { type: Number, default: DEFAULT_DIRECTORY_EXTENSION_DIGITS },
+  defaultDepartment: { type: String, default: '' },
   searchQuery: { type: String, default: '' },
   recentContacts: { type: Array, default: () => [] },
   loadContacts: { type: Function, required: true },
@@ -220,6 +225,7 @@ const activeTab = ref('all')
 const groupTabVisited = ref(false)
 const term = ref('')
 const department = ref('')
+let hasManualDepartmentChoice = false
 const presence = ref('')
 const presenceFilter = ref(null)
 /** Hiển thị tên và màu của bộ lọc đang chọn trên nút mở danh sách trạng thái. */
@@ -382,6 +388,49 @@ function trackGroupTabVisit(tab) {
 }
 watch(activeTab, trackGroupTabVisit, { immediate: true })
 
+/** Đánh dấu người dùng đã chủ động đổi hoặc xóa lựa chọn bộ phận trên dropdown. */
+function markManualDepartmentSelection() {
+  hasManualDepartmentChoice = true
+}
+
+/** Khớp tên bộ phận mặc định từ hồ sơ Single ID với danh sách tùy chọn thực tế của site. */
+function resolveMatchedDefaultDepartment(departmentItems) {
+  const target = String(props.defaultDepartment || '').trim()
+  if (!target || !Array.isArray(departmentItems) || !departmentItems.length) return ''
+  const exact = departmentItems.find((item) => item === target)
+  if (exact) return exact
+  const normalizedTarget = normalizeDirectoryText(target)
+  if (!normalizedTarget) return ''
+
+  /** So khớp tên bộ phận đã chuẩn hóa không phân biệt hoa thường/dấu cách dư. */
+  function matchesNormalizedDepartment(item) {
+    return normalizeDirectoryText(item) === normalizedTarget
+  }
+
+  return departmentItems.find(matchesNormalizedDepartment) || ''
+}
+
+/** Tự động chọn sẵn bộ phận của người dùng khi vào tab Bộ phận nếu chưa có lựa chọn thủ công. */
+function applyDefaultDepartmentSelection() {
+  // Không tự lọc sẵn ở trang quản trị và luôn tôn trọng bộ phận người dùng đã tự chọn/xóa tay.
+  if (props.adminMode || hasManualDepartmentChoice || department.value) return
+  const matched = resolveMatchedDefaultDepartment(departments.value)
+  if (matched) {
+    department.value = matched
+  }
+}
+
+/** Đặt lại trạng thái gợi ý bộ phận mặc định khi tài khoản/phiên Single ID thay đổi. */
+function resetDepartmentSelectionOnDefaultChange(nextDefault) {
+  hasManualDepartmentChoice = false
+  if (!String(nextDefault || '').trim()) {
+    department.value = ''
+    return
+  }
+  applyDefaultDepartmentSelection()
+}
+watch(() => props.defaultDepartment, resetDepartmentSelectionOnDefaultChange)
+
 /** Chỉ hiện tùy chọn chưa có bộ phận khi Wazo thực sự xác nhận có bản ghi trống. */
 async function reloadDepartments(force = false) {
   departmentRequest?.abort()
@@ -403,7 +452,9 @@ async function reloadDepartments(force = false) {
         : departments.value.includes(department.value))
     )
       department.value = ''
-    if (force === true && department.value) await results.refresh()
+    const hadSelectedDepartment = Boolean(department.value)
+    applyDefaultDepartmentSelection()
+    if (force === true && hadSelectedDepartment && department.value) await results.refresh()
   } catch (error) {
     if (request.signal.aborted) return
     logger.error('API', 'Tải danh sách bộ phận thất bại:', error)
