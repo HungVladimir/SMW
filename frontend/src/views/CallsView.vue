@@ -87,7 +87,8 @@
         :busy="isCalling || isDialing || preparingGroup"
         :my-extension="userSessionState.extension"
         :extension-digits="userSessionState.extensionDigits"
-        :default-department="userSessionState.department"
+        :default-department="defaultUserDepartment"
+        :fallback-department="userSessionState.directoryDepartment"
         :search-query="searchTerm"
         :recent-contacts="recentContacts"
         :load-contacts="loadDirectoryContacts"
@@ -149,6 +150,19 @@ const submittingInvite = ref(false)
 let inviteDialogVersion = 0
 /** Hiển thị lịch sử của phiên hiện tại với tên và presence đã biết. */
 const recentContacts = computed(() => contactService.getRecentContacts())
+
+/** Đọc bộ phận mặc định của người dùng từ state phiên hoặc localStorage (đồng nhất với Header). */
+function readDefaultUserDepartment() {
+  if (userSessionState.department) return userSessionState.department
+  try {
+    return localStorage.getItem('smartcall_department') || ''
+  } catch {
+    return ''
+  }
+}
+
+/** Bộ phận mặc định từ hồ sơ Single ID để gợi ý khi người dùng mở tab Bộ phận. */
+const defaultUserDepartment = computed(readDefaultUserDepartment)
 
 /** Đọc danh sách có phạm vi từ dịch vụ danh bạ. */
 function loadDirectoryContacts(query) {

@@ -194,6 +194,7 @@ const props = defineProps({
   myExtension: { type: String, default: '' },
   extensionDigits: { type: Number, default: DEFAULT_DIRECTORY_EXTENSION_DIGITS },
   defaultDepartment: { type: String, default: '' },
+  fallbackDepartment: { type: String, default: '' },
   searchQuery: { type: String, default: '' },
   recentContacts: { type: Array, default: () => [] },
   loadContacts: { type: Function, required: true },
@@ -226,6 +227,7 @@ const groupTabVisited = ref(false)
 const term = ref('')
 const department = ref('')
 let hasManualDepartmentChoice = false
+let retriedRefreshForDefaultDepartment = false
 const presence = ref('')
 const presenceFilter = ref(null)
 /** Hiển thị tên và màu của bộ lọc đang chọn trên nút mở danh sách trạng thái. */
@@ -393,43 +395,74 @@ function markManualDepartmentSelection() {
   hasManualDepartmentChoice = true
 }
 
-/** Khớp tên bộ phận mặc định từ hồ sơ Single ID với danh sách tùy chọn thực tế của site. */
-function resolveMatchedDefaultDepartment(departmentItems) {
-  const target = String(props.defaultDepartment || '').trim()
+/** Chuẩn hóa tên bộ phận để đối chiếu linh hoạt giữa IdP và Wazo (gộp khoảng trắng, bỏ dấu, bỏ khoảng cách quanh ngoặc/gạch). */
+function normalizeDepartmentKey(value) {
+  return normalizeDirectoryText(value)
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([()/-])\s*/g, '$1')
+}
+
+/** Tìm tùy chọn bộ phận khớp với một nhãn ứng viên (khớp nguyên văn trước, sau đó theo khóa đã chuẩn hóa). */
+function findDepartmentOption(departmentItems, candidateLabel) {
+  const target = String(candidateLabel || '').trim()
   if (!target || !Array.isArray(departmentItems) || !departmentItems.length) return ''
   const exact = departmentItems.find((item) => item === target)
   if (exact) return exact
-  const normalizedTarget = normalizeDirectoryText(target)
+  const normalizedTarget = normalizeDepartmentKey(target)
   if (!normalizedTarget) return ''
 
-  /** So khớp tên bộ phận đã chuẩn hóa không phân biệt hoa thường/dấu cách dư. */
+  /** So khớp tên bộ phận đã chuẩn hóa không phân biệt hoa thường, dấu hoặc khoảng trắng quanh dấu ngoặc. */
   function matchesNormalizedDepartment(item) {
-    return normalizeDirectoryText(item) === normalizedTarget
+    return normalizeDepartmentKey(item) === normalizedTarget
   }
 
   return departmentItems.find(matchesNormalizedDepartment) || ''
 }
 
+/** Khớp tên bộ phận mặc định từ hồ sơ Single ID hoặc description Wazo với danh sách bộ phận của site. */
+function resolveMatchedDefaultDepartment(departmentItems) {
+  return (
+    findDepartmentOption(departmentItems, props.defaultDepartment) ||
+    findDepartmentOption(departmentItems, props.fallbackDepartment)
+  )
+}
+
 /** Tự động chọn sẵn bộ phận của người dùng khi vào tab Bộ phận nếu chưa có lựa chọn thủ công. */
 function applyDefaultDepartmentSelection() {
   // Không tự lọc sẵn ở trang quản trị và luôn tôn trọng bộ phận người dùng đã tự chọn/xóa tay.
-  if (props.adminMode || hasManualDepartmentChoice || department.value) return
+  if (props.adminMode || hasManualDepartmentChoice || department.value) return ''
   const matched = resolveMatchedDefaultDepartment(departments.value)
   if (matched) {
     department.value = matched
+    logger.info('UI', `Tự chọn bộ phận mặc định của tài khoản: ${matched}`)
+    return matched
   }
+  const expected = String(props.defaultDepartment || props.fallbackDepartment || '').trim()
+  if (expected && departments.value.length) {
+    logger.warn('UI', 'Không khớp được bộ phận mặc định với danh sách bộ phận từ server:', {
+      defaultDepartment: props.defaultDepartment,
+      fallbackDepartment: props.fallbackDepartment,
+      availableDepartments: departments.value,
+    })
+  }
+  return ''
 }
 
 /** Đặt lại trạng thái gợi ý bộ phận mặc định khi tài khoản/phiên Single ID thay đổi. */
-function resetDepartmentSelectionOnDefaultChange(nextDefault) {
+function resetDepartmentSelectionOnDefaultChange(nextValues) {
   hasManualDepartmentChoice = false
-  if (!String(nextDefault || '').trim()) {
+  retriedRefreshForDefaultDepartment = false
+  const [nextDefault, nextFallback] = Array.isArray(nextValues) ? nextValues : [nextValues, '']
+  if (!String(nextDefault || nextFallback || '').trim()) {
     department.value = ''
     return
   }
   applyDefaultDepartmentSelection()
 }
-watch(() => props.defaultDepartment, resetDepartmentSelectionOnDefaultChange)
+watch(
+  [() => props.defaultDepartment, () => props.fallbackDepartment],
+  resetDepartmentSelectionOnDefaultChange,
+)
 
 /** Chỉ hiện tùy chọn chưa có bộ phận khi Wazo thực sự xác nhận có bản ghi trống. */
 async function reloadDepartments(force = false) {
@@ -440,8 +473,24 @@ async function reloadDepartments(force = false) {
   departmentError.value = null
   loadingDepartments.value = !departments.value.length || force === true
   try {
-    const data = await props.loadDepartments(request.signal, force === true)
+    let data = await props.loadDepartments(request.signal, force === true)
     if (request.signal.aborted) return
+    const expectedDefault = String(props.defaultDepartment || props.fallbackDepartment || '').trim()
+    // Nếu cache danh sách bộ phận cũ (TTL 120s) chưa chứa bộ phận mới đồng bộ của tài khoản, thử tải mới 1 lần từ server.
+    if (
+      force !== true &&
+      !props.adminMode &&
+      !hasManualDepartmentChoice &&
+      !department.value &&
+      expectedDefault &&
+      !retriedRefreshForDefaultDepartment &&
+      !resolveMatchedDefaultDepartment(data.items)
+    ) {
+      retriedRefreshForDefaultDepartment = true
+      const freshData = await props.loadDepartments(request.signal, true)
+      if (request.signal.aborted) return
+      data = freshData
+    }
     departments.value = data.items
     hasUnassigned.value = data.has_unassigned === true
     departmentResponse.value = data

@@ -265,6 +265,7 @@ export class AuthService {
     userSessionState.userUuid = ''
     userSessionState.displayName = ''
     userSessionState.department = ''
+    userSessionState.directoryDepartment = ''
     userSessionState.email = ''
     userSessionState.siteKey = ''
     userSessionState.siteLabel = ''
@@ -1395,11 +1396,13 @@ export class AuthService {
     }
     assertSessionContext(context)
     const profile = mapUserProfile(session, confdUser, username)
+    const directoryDepartment = String(confdUser?.description || profile.department || '').trim()
     if (this.singleIdProfile) {
       profile.displayName = this.singleIdProfile.name || profile.displayName
       profile.department = this.singleIdProfile.department || profile.department
       profile.email = this.singleIdProfile.email || profile.email
     }
+    profile.directoryDepartment = directoryDepartment
     this.pendingProfileEmailUuid = !profile.email && session?.uuid ? session.uuid : ''
     this._persistUserProfile(profile)
     return profile

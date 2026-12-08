@@ -28,6 +28,7 @@ export const userSessionState = reactive({
   userUuid: readStoredSessionValue('smartcall_user_uuid'),
   displayName: readStoredSessionValue('smartcall_username'),
   department: readStoredSessionValue('smartcall_department', 'smartcall_user_department'),
+  directoryDepartment: '',
   email: '',
   siteKey: readStoredSessionValue('smartcall_site_key'),
   siteLabel: readStoredSessionValue('smartcall_site_label'),
