@@ -247,6 +247,8 @@ SmartCall dùng Vue I18n với [tiếng Việt](../frontend/src/locales/vi.json)
 
 `LanguageSelector.vue` là bộ chọn dùng chung. Màn chọn site, màn xử lý Single ID, hộp thoại phiên bị thay thế và hai trạng thái của trang Admin đặt nút ở bên phải. Trong các màn sau đăng nhập, `AppHeader.vue` đặt nút giữa thông tin tài khoản và Cài đặt. Menu mở xuống dưới, căn phải theo nút và đóng khi chọn xong, bấm Escape hoặc chuyển ra ngoài.
 
+Khi phiên Web bị thay thế, `App.vue` hiện hộp thoại với **Đăng nhập lại** để tiếp tục qua Single ID theo khu vực đã lưu, hoặc **Chọn lại khu vực** để quay về `SiteSelectorShell`. Màn chọn khu vực tự tải lại danh sách và chờ người dùng bấm tiếp tục trước khi kiểm tra TLS và bắt đầu Single ID.
+
 Trong `/admin`, `AdminAccountsPanel.vue` hiển thị form thêm tài khoản (chấp nhận email đầy đủ hoặc tên trước `@` khi chỉ cấu hình một domain) và danh sách quyền hiện có. Component phát sự kiện thêm hoặc xóa sau bước xác nhận tại chỗ. `AdminView.vue` giữ dữ liệu theo phiên và gọi `adminApi.js`. Backend kiểm tra lại vai trò `super_admin` dưới khóa bảng PostgreSQL rồi mới thêm hoặc xóa dòng trong `admin_users`.
 
 1. Đặt key theo chức năng đang có, chẳng hạn `admin.*`, `site.*` hoặc `app.*`. Thêm cùng key vào cả ba file. Dùng tên thể hiện ý nghĩa để tìm được chỗ sửa ngay cả khi câu dịch đổi.

@@ -179,7 +179,8 @@
     "redirecting": "Đang chuyển hướng tới Single ID…",
     "sessionKickedHelp": "Phiên làm việc của bạn đã kết thúc vì tài khoản vừa được đăng nhập trên một thiết bị khác (ứng dụng di động hoặc trình duyệt khác).",
     "sessionKickedTitle": "Tài khoản đã đăng nhập nơi khác",
-    "signInAgain": "Đăng nhập lại"
+    "signInAgain": "Đăng nhập lại",
+    "backToSiteSelection": "Chọn lại khu vực"
   },
   "brand": {
     "name": "{brand}",

@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Chọn lại khu vực khi phiên Web bị thu hồi
+
+- Hộp thoại phiên bị thay thế trong `App.vue` có thêm nút **Chọn lại khu vực**. Nút này đóng cảnh báo và mở lại `SiteSelectorShell` để tải danh sách site. Phiên cũ vẫn bị thu hồi. Single ID chỉ bắt đầu khi người dùng bấm **Đăng nhập lại** hoặc tiếp tục từ màn chọn khu vực.
+
 ## Hồ sơ Single ID trên thanh quản trị
 
 - `/api/admin/me` trả thêm tên và bộ phận lấy từ phiên Single ID trong Redis. `AdminView.vue` hiển thị avatar theo email bằng `UserAvatar`, tên và bộ phận. Phiên cũ hiện email đến khi đăng nhập lại để nhận hồ sơ mới.

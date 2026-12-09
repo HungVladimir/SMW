@@ -65,7 +65,10 @@
         <h3 class="kicked-modal-title">{{ t('app.sessionKickedTitle') }}</h3>
         <p class="kicked-modal-desc">{{ t('app.sessionKickedHelp') }}</p>
         <div class="kicked-modal-actions">
-          <button class="btn-relogin-submit" @click="handleRelogin">
+          <button type="button" class="btn-relogin-back" @click="handleReturnToSiteSelection">
+            {{ t('app.backToSiteSelection') }}
+          </button>
+          <button type="button" class="btn-relogin-submit" @click="handleRelogin">
             {{ t('app.signInAgain') }}
           </button>
         </div>
@@ -126,6 +129,14 @@ const handleRelogin = () => {
     return
   }
   authService.beginSingleIdLogin()
+}
+
+/** Đóng cảnh báo, để màn chọn site tự nạp danh sách trong khi phiên cũ vẫn bị thu hồi. */
+function handleReturnToSiteSelection() {
+  availableSites.value = null
+  defaultSiteKey.value = ''
+  showSiteSelector.value = true
+  showKickedModal.value = false
 }
 
 /** Đọc trạng thái mở modal cuộc gọi đến trực tiếp từ callState (SSOT). */
@@ -510,20 +521,34 @@ body {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  align-items: center;
-  gap: 8px;
+  gap: 10px;
+  width: 100%;
 }
 
+.btn-relogin-back,
 .btn-relogin-submit {
-  width: 100%;
+  flex: 1 1 140px;
   padding: 12px;
-  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
-  color: white;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 10px;
   font-size: 0.95rem;
   font-weight: 700;
   cursor: pointer;
+}
+
+.btn-relogin-back {
+  border-color: #cbd5e1;
+  background: #fff;
+  color: #334155;
+}
+
+.btn-relogin-back:hover {
+  background: #f1f5f9;
+}
+
+.btn-relogin-submit {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+  color: white;
   transition: all 0.2s;
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
 }

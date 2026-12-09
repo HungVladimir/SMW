@@ -179,7 +179,8 @@
     "redirecting": "Redirecting to Single ID…",
     "sessionKickedHelp": "Your session ended because your account was used to sign in on another device or browser.",
     "sessionKickedTitle": "Account signed in elsewhere",
-    "signInAgain": "Sign in again"
+    "signInAgain": "Sign in again",
+    "backToSiteSelection": "Back to site selection"
   },
   "brand": {
     "name": "{brand}",

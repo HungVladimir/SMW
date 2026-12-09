@@ -179,7 +179,8 @@
     "redirecting": "Single ID로 이동 중…",
     "sessionKickedHelp": "다른 기기 또는 브라우저에서 계정에 로그인하여 현재 세션이 종료되었습니다.",
     "sessionKickedTitle": "다른 기기에서 로그인했습니다",
-    "signInAgain": "다시 로그인"
+    "signInAgain": "다시 로그인",
+    "backToSiteSelection": "근무지 다시 선택"
   },
   "brand": {
     "name": "{brand}",
