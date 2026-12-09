@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Xem giá trị hồ sơ công việc của Single ID trên máy test
+
+- Đặt `SMARTCALL_IDP_LOG_PROFILE_VALUES=true` trong `backend/.env`, khởi động lại FastAPI rồi đăng nhập Single ID. Tìm dòng `Single ID profile values` trong log để xem giá trị thực tế của các trường tổ chức, bộ phận, chức danh và khu vực. Giá trị mặc định là `false`. `SMARTCALL_IDP_LOG_CLAIM_SCHEMA` vẫn dùng để xem tên và kiểu trường.
+
 ## Hồ sơ Single ID trên thanh quản trị
 
 - `/api/admin/me` trả thêm tên và bộ phận lấy từ phiên Single ID trong Redis. `AdminView.vue` hiển thị avatar theo email bằng `UserAvatar`, tên và bộ phận. Phiên cũ hiện email đến khi đăng nhập lại để nhận hồ sơ mới.
