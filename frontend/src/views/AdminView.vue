@@ -43,10 +43,24 @@
         </div>
 
         <div class="admin-header-actions">
-          <span class="admin-user-pill" :title="adminUser.username">
-            <UiIcon name="user" class="admin-pill-icon" />
-            <span>{{ adminUser.username }}</span>
-          </span>
+          <div class="admin-user-pill" :title="adminUser.email || adminUser.username">
+            <UserAvatar
+              class="admin-user-avatar"
+              :name="adminDisplayName"
+              :email="adminUser.email || adminUser.username"
+              size="org"
+            />
+            <div class="admin-user-details">
+              <span class="admin-user-name">{{ adminDisplayName }}</span>
+              <span
+                v-if="adminUser.department"
+                class="admin-user-department"
+                :title="adminUser.department"
+              >
+                {{ adminUser.department }}
+              </span>
+            </div>
+          </div>
           <button
             type="button"
             class="admin-btn-danger-outline"
@@ -928,6 +942,7 @@ import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
 import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
+import UserAvatar from '@/components/common/UserAvatar.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
 import { i18n, languageTag, t, translateError } from '@/i18n/index.js'
 import {
@@ -973,6 +988,12 @@ const SITE_CHANGE_STATUS_CLASSES = {
 
 const checkingSession = ref(true)
 const adminUser = ref(null)
+
+/** Lấy tên từ Single ID và dùng email cho phiên cũ chưa lưu hồ sơ hiển thị. */
+const adminDisplayName = computed(function readAdminDisplayName() {
+  return adminUser.value?.name || adminUser.value?.email || adminUser.value?.username || ''
+})
+
 const loggingOut = ref(false)
 const loginError = ref(null)
 const consoleError = ref(null)
@@ -2586,16 +2607,15 @@ onUnmounted(cleanupAdminView)
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .admin-user-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 12px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 12px 4px 4px;
   border-radius: 999px;
   background: #334155;
   color: #e2e8f0;
@@ -2607,12 +2627,30 @@ onUnmounted(cleanupAdminView)
   white-space: nowrap;
 }
 
-.admin-user-pill > span {
+.admin-user-avatar {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.admin-user-details {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-user-name,
+.admin-user-department {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.admin-pill-icon,
+.admin-user-department {
+  color: #cbd5e1;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
 .admin-btn-icon,
 .admin-tab-icon {
   display: block;
@@ -3245,9 +3283,7 @@ onUnmounted(cleanupAdminView)
   }
 
   .admin-header-actions {
-    flex-shrink: 1;
     width: 100%;
-    min-width: 0;
   }
 
   .admin-user-pill {

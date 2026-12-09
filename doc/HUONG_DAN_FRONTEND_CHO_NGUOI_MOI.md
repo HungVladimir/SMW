@@ -233,6 +233,8 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 
 Trong `AdminView.vue`, nút làm mới danh bạ nằm trong `DirectoryPanel` cạnh ô tìm kiếm hoặc bộ lọc bộ phận. Icon cạnh hai tab Chờ phê duyệt và Đã phê duyệt gọi `refreshApprovals()` để cập nhật danh sách và số đếm mà vẫn giữ tab đang mở. Màn `!adminUser` khi chưa đăng nhập không còn nút bấm Đăng nhập Single ID thủ công (tự chuyển hướng `/api/admin/sso/login` khi nhận `ADMIN_SINGLE_ID_REQUIRED` và giữ hộp lỗi `loginError` nếu bị từ chối).
 
+Thanh quản trị lấy `name`, `department` và `email` từ `/api/admin/me` qua `adminApi.js`. `UserAvatar` tìm ảnh theo email và hiển thị chữ viết tắt khi ảnh không tải được. Phiên được tạo trước khi lưu hồ sơ Single ID vẫn hiện email cho đến lần đăng nhập kế tiếp.
+
 ### Quản lý tài khoản và phát hành APK trong Admin
 
 Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên từng kết quả. `AdminView.vue` quản lý form và giữ UUID kèm site khi mở xác nhận. `adminApi.js` gửi `POST /api/admin/users` hoặc `DELETE /api/admin/sites/{site}/users/{uuid}` với cookie phiên quản trị và CSRF. Khi server báo thành công, View làm mới danh bạ và danh sách phê duyệt. Nếu lỗi giữa chừng, giữ thông tin xác nhận để Admin có thể thử lại.

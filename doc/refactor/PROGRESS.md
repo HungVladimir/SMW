@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Hồ sơ Single ID trên thanh quản trị
+
+- `/api/admin/me` trả thêm tên và bộ phận lấy từ phiên Single ID trong Redis. `AdminView.vue` hiển thị avatar theo email bằng `UserAvatar`, tên và bộ phận. Phiên cũ hiện email đến khi đăng nhập lại để nhận hồ sơ mới.
+
 ## Đồng bộ bộ phận khi Android đăng nhập
 
 - `POST /api/v1/auth` nhận `department_name` hoặc `deptName` trong payload đã mã hóa. Sau khi xác thực đúng tài khoản, backend ghi bộ phận có thay đổi vào `description`, làm mới dữ liệu danh bạ của site khi có lượt tải tiếp theo và trả bộ phận vừa lưu trong `department` và `description`. Payload bỏ trống bộ phận giữ giá trị đang lưu. Luồng Web tiếp tục dùng hồ sơ Single ID.

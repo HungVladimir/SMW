@@ -611,7 +611,7 @@ async def delete_call_group(group: UUID, request: Request, x_auth_token: str = H
 # Web Admin — kiểm tra phiên, đăng nhập và chọn site
 
 
-# Trả trạng thái phiên quản trị Single ID và CSRF token hiện hành.
+# Trả hồ sơ hiển thị và CSRF của phiên quản trị; phiên cũ hiện email nếu chưa có tên.
 @admin_router.get("/me")
 async def admin_me(request: Request):
     session = await require_admin_session(request)
@@ -619,6 +619,8 @@ async def admin_me(request: Request):
         "authenticated": True,
         "username": session["email"],
         "email": session["email"],
+        "name": session.get("name") or session["email"],
+        "department": session.get("department") or "",
         "role": session["role"],
         "csrf_token": session["csrf_token"],
         "expires_at": session["expires_at"],
@@ -720,10 +722,11 @@ async def admin_sso_login(request: Request):
     })
 
 
-# Cấp cookie quản trị khi email từ IdP nằm trong danh sách smartcall.admin_users.
+# Cấp cookie quản trị cho email được cấp quyền và lưu tên, bộ phận Single ID để hiển thị.
 async def _finish_admin_sign_in(request: Request, session: dict, previous_admin_session: str | None):
     store = request.app.state.store
-    email = str(session.get("profile", {}).get("email") or "").strip().casefold()
+    profile = session.get("profile", {})
+    email = str(profile.get("email") or "").strip().casefold()
     # Không đòi lại claim email_verified hay khóa subject vì oidc.finish() đã xác thực chữ ký IdP và domain.
     admin = await store.get_active_admin_by_email(email)
     if not admin:
@@ -738,6 +741,8 @@ async def _finish_admin_sign_in(request: Request, session: dict, previous_admin_
     await store.put("admin_sessions", session_id, {
         "email": admin["email"],
         "username": admin["email"],
+        "name": str(profile.get("name") or "").strip(),
+        "department": str(profile.get("department") or "").strip(),
         "role": admin["role"],
         "grant_id": admin["grant_id"],
         "identity": session.get("identity", ""),
