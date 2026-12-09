@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Đồng bộ bộ phận khi Android đăng nhập
+
+- `POST /api/v1/auth` nhận `department_name` hoặc `deptName` trong payload đã mã hóa. Sau khi xác thực đúng tài khoản, backend ghi bộ phận có thay đổi vào `description`, làm mới dữ liệu danh bạ của site khi có lượt tải tiếp theo và trả bộ phận vừa lưu trong `department` và `description`. Payload bỏ trống bộ phận giữ giá trị đang lưu. Luồng Web tiếp tục dùng hồ sơ Single ID.
+
 ## Gom tên hiển thị thương hiệu về một nguồn `APP_BRAND` và cập nhật thành `SmartCall 2.0` (Đợt 11)
 
 - **Tạo nguồn chân lý duy nhất `APP_BRAND` (`frontend/src/i18n/brand.js`, `frontend/src/i18n/index.js`, `frontend/vite.config.js`, `frontend/index.html`, `frontend/src/router/index.js`)**: Tạo [`frontend/src/i18n/brand.js`](../../frontend/src/i18n/brand.js) khai báo `APP_BRAND_NAME = 'SmartCall 2.0'` cùng `APP_BRAND` (`name`, `webTitle`, `settingsVersion`, `mark`); `withBrandParams()` trong `frontend/src/i18n/index.js` tự động chèn `{brand}`, `{webTitle}`, `{versionLabel}`, `{appMark}` vào `t()`, `localizedError()` và `translateError()`, đồng thời re-export `APP_BRAND`. Plugin `brandHtmlTitlePlugin()` trong `frontend/vite.config.js` tự động thay `<title>` của `frontend/index.html` theo `APP_BRAND.webTitle` khi dev/build, và `router/index.js` dùng `APP_BRAND.webTitle` thay chuỗi cứng `'SmartCall Web'`.

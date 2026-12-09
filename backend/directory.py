@@ -346,7 +346,7 @@ class Directory:
                         return
             cache.popitem(last=False)
 
-    # Bỏ snapshot và giới hạn làm mới của tenant sau thao tác ghi Admin.
+    # Bỏ snapshot và giới hạn làm mới của tenant sau khi dữ liệu danh bạ thay đổi.
     def invalidate_tenant(self, tenant_uuid):
         for cache in (self.samples, self.tenant_samples, self.presence,
                       self.user_refresh_after, self.refresh_after):

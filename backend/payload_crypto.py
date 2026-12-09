@@ -7,7 +7,7 @@ import time
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from oidc import fail
 
@@ -31,7 +31,7 @@ class MobileProfile(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     package_name: str = Field(min_length=1, max_length=255)
     client_id: str = Field(min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
-    department_name: str = Field(default="", max_length=256)
+    department_name: str = Field(default="", max_length=256, validation_alias=AliasChoices("department_name", "deptName"))
     iat: int
     exp: int
 

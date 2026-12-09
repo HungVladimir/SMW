@@ -34,12 +34,14 @@ App chỉ gửi trường `payload`. Không cần `X-Auth-Token`, test key, cook
 | `package_name` | Package được hệ thống cấp cho điện thoại, khớp chính xác với bảng mapping |
 | `first_name`, `last_name` | Theo hợp đồng launcher, `first_name` là họ và tên đệm, `last_name` là tên gọi. Backend lưu lần lượt vào `lastname` và `firstname`. |
 | `client_id` | Định danh client của phiên SDK, 3–100 ký tự gồm chữ, số, `_` và `-` |
-| `department_name` | Tên bộ phận, tùy chọn. Dùng khi cấp tài khoản mới. |
+| `department_name` | Tên bộ phận từ launcher, tối đa 256 ký tự. Có thể gửi bằng tên `deptName`. Khi có cả hai trường, backend dùng `department_name`. |
 | `iat`, `exp` | Unix timestamp nguyên theo giây. Tạo payload mới cho mỗi lần gọi. |
 
 `user_name` và `department_code` có thể có trong payload của launcher. SmartCall dùng username thực tế của tổng đài với tài khoản đã tồn tại và suy ra username từ email khi cấp mới.
 
 Backend khởi tạo bảng `smartcall.app_package_sites` với hai mapping `com.display.launchv1 → v1` và `com.display.launchv3 → v3`. `site_key` phải trỏ vào một site có trong `SMARTCALL_SITES_JSON`. Package demo dùng ở Postman cần mapping riêng trên tenant test nếu khác tên trên.
+
+Khi tài khoản đang ở đúng site, backend cập nhật bộ phận sau khi xác thực tài khoản. Ví dụ tài khoản đang lưu `IT`, App gửi `"department_name": "QA"` trong payload trước khi mã hóa thì `department` và `description` đều trả `QA`. UUID và máy lẻ giữ nguyên. Nếu bỏ trống trường này, backend giữ bộ phận đã lưu. Khi tổng đài từ chối ghi bộ phận mới, API trả lỗi thay cho phản hồi đăng nhập thành công.
 
 **Ví dụ HTTP 200 khi đăng nhập lại ở đúng site**
 

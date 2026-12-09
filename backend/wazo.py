@@ -902,7 +902,7 @@ class WazoClient:
                     path + "/" + quote(item_id, safe=""), label=label, headers=headers, site=resolved_site,
                 )
 
-    # Đồng bộ bộ phận lên Wazo sau khi có user token; thu hồi phiên vừa cấp nếu cập nhật thất bại.
+    # Trả về bộ phận có đổi sau khi đồng bộ Wazo; thu hồi phiên vừa cấp nếu cập nhật thất bại.
     async def _sync_description_or_rollback(
         self,
         user_record,
@@ -913,10 +913,10 @@ class WazoClient:
         client_id,
         *,
         site=None,
-    ):
+    ) -> bool:
         resolved_site = self._resolve_site(site)
         try:
-            await self.synchronize_department_description(user_record, profile, admin_token, site=resolved_site)
+            return await self.synchronize_department_description(user_record, profile, admin_token, site=resolved_site)
         except Exception:
             # Không giữ phiên hoạt động nếu cập nhật bộ phận lỗi; lỗi thu hồi chỉ cảnh báo để giữ nguyên lỗi gốc.
             try:
@@ -999,8 +999,9 @@ class WazoClient:
             fail("WAZO_IDENTITY_MISMATCH", "Email xác thực không khớp tài khoản tổng đài.", 409)
         return user_uuid
 
-    # Cấp phiên cho Android, chỉ reset nếu tổng đài xác nhận sai credential người dùng.
-    async def _login_mobile_account(self, user, email, client_id, site, *, created, exists):
+    # Cấp phiên Android, đồng bộ bộ phận launcher sau khi xác thực và trả hồ sơ đã lưu.
+    async def _login_mobile_account(self, user, profile, client_id, site, invalidate_tenant, *, created, exists):
+        email = profile["email"]
         async with self.admin_token_scope("smartcall-mobile-login", site=site) as admin_token:
             user_uuid = await self._require_mobile_account(user, email, site, admin_token)
             record, username = await self._read_user_detail(user, admin_token, site=site)
@@ -1010,6 +1011,12 @@ class WazoClient:
                 username, self.settings.wazo_default_password, client_id, user_uuid, admin_token,
                 allow_reset=True, site=site,
             )
+            # Chỉ ghi bộ phận sau khi token đã khớp UUID; bỏ snapshot cũ nếu danh bạ vừa thay đổi.
+            department_changed = await self._sync_description_or_rollback(
+                record, profile, admin_token, user_uuid, session["token"], client_id, site=site,
+            )
+            if department_changed:
+                invalidate_tenant(site.tenant_uuid)
             sip_username, sip_password = await self._read_mobile_sip_credentials(user_uuid, admin_token, site=site)
         return {
             **self._build_public_user_summary(record, username, email, site=site),
@@ -1142,14 +1149,20 @@ class WazoClient:
                 user = await self.find_email(email, admin_token, site=target_site)
             if not user:
                 fail("WAZO_RESPONSE_INVALID", "Chưa tìm thấy tài khoản tại site đích.", 502)
-            return await self._login_mobile_account(user, email, client_id, target_site, created=True, exists=True)
+            return await self._login_mobile_account(
+                user, profile, client_id, target_site, invalidate_tenant, created=True, exists=True,
+            )
 
         if user:
-            return await self._login_mobile_account(user, email, client_id, target_site, created=False, exists=True)
+            return await self._login_mobile_account(
+                user, profile, client_id, target_site, invalidate_tenant, created=False, exists=True,
+            )
 
         user = await self._create_mobile_account(profile, target_site)
         invalidate_tenant(target_site.tenant_uuid)
-        return await self._login_mobile_account(user, email, client_id, target_site, created=True, exists=False)
+        return await self._login_mobile_account(
+            user, profile, client_id, target_site, invalidate_tenant, created=True, exists=False,
+        )
 
     # Thu hồi token/refresh mới cấp trên đúng site nếu phiên backend bị hủy trước khi giao cho Web.
     async def revoke_session(self, result, client_id, *, site=None):
@@ -1822,12 +1835,12 @@ class WazoClient:
                 json={"name": sip_username},
             )
 
-    # Ghi bộ phận IdP vào description của user Wazo trên site đích; thiếu department không xóa mô tả cũ.
-    async def synchronize_department_description(self, user, profile, admin_token, *, site=None):
+    # Ghi bộ phận từ hồ sơ đã xác thực vào Wazo và trả True khi đã ghi; giữ mô tả cũ nếu bộ phận rỗng.
+    async def synchronize_department_description(self, user, profile, admin_token, *, site=None) -> bool:
         resolved_site = self._resolve_site(site)
         department = " ".join(str(profile.get("department") or "").split())
         if not department or user.get("description") == department:
-            return
+            return False
         # Chỉ cập nhật field đã thống nhất; không gửi lại auth/password/line hay marker userfield.
         await self.request(
             "PUT",
@@ -1837,6 +1850,7 @@ class WazoClient:
             json={"description": department},
         )
         user["description"] = department
+        return True
 
     # Lấy nguyên phần trước @ làm username auth; chuẩn hóa chữ thường theo email từ IdP.
     def username_from_email(self, email):
