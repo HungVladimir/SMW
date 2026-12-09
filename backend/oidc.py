@@ -15,13 +15,6 @@ from postgres_store import encode_identity
 
 logger = logging.getLogger("uvicorn.error")
 
-# Chỉ cho phép ghi các thuộc tính công việc có thể dùng để chọn dữ liệu hiển thị.
-IDP_LOGGABLE_PROFILE_FIELDS = (
-    "busiCode", "busiName", "department", "departmentCode", "enDepartment", "enSubOrgName", "enTitle",
-    "locale", "organization", "organizationCode", "region", "regionName", "subOrgId", "subOrgName",
-    "title", "titleCode",
-)
-
 
 # Thống kê khóa và kiểu của phản hồi mà không ghi giá trị token hay dữ liệu cá nhân.
 def field_schema(payload):
@@ -234,18 +227,6 @@ class OidcClient:
         if ttl <= 0:
             log_oidc_failure(request_id, "id_token", "session_expired")
             fail("ID_TOKEN_EXPIRED", "Phiên IdP đã hết hạn.", 401)
-        # Chỉ ghi giá trị từ ID token đã xác minh và bỏ qua mọi trường ngoài danh sách cho phép.
-        if self.settings.idp_log_profile_values:
-            profile_values = {
-                field: claims[field] for field in IDP_LOGGABLE_PROFILE_FIELDS
-                if isinstance(claims.get(field), str)
-            }
-            logger.info(
-                "Single ID profile values request_id=%s entry_point=%s %s",
-                request_id,
-                "admin" if transaction.get("purpose") == "admin" else "web",
-                json.dumps(profile_values, ensure_ascii=False),
-            )
         return dict(profile=profile, identity=encode_identity(claims["iss"], claims["sub"]),
                     email_verified=claims.get("email_verified") is True,
                     expires_at=int(time.time()) + ttl, csrf_token=secrets.token_urlsafe(32)), ttl
