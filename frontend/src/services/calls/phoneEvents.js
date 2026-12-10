@@ -1,6 +1,8 @@
 import { t } from '@/i18n/index.js'
 import { callState } from '../../state/callState.js'
 import { userSessionState } from '../../state/sessionState.js'
+import { normalizeExtension } from '../../utils/callPolicy.js'
+import { isWazoUserUuid } from '../../utils/contactMapper.js'
 import { captureSessionContext, isSessionContextCurrent } from '../auth/sessionScope.js'
 import { logger } from '../common/loggerService.js'
 
@@ -145,7 +147,7 @@ function createCallIncomingHandler(callService) {
   /** Chuẩn hóa cuộc gọi đến vào incomingCall hoặc từ chối ngay nếu thiết bị đang bận. */
   function onCallIncoming(callSession) {
     const ext = callSession?.number || callSession?.callerNumber || callSession?.extension || ''
-    logger.info('CALL', `🔔 Cuộc gọi đến từ máy lẻ: ${ext || 'N/A'}`, callSession)
+    logger.info('CALL', '🔔 Có cuộc gọi đến.')
 
     // Chặn cuộc gọi đến thứ hai khi đang có activeCall hoặc incomingCall khác để tránh ghi đè nhánh hiện tại.
     if (
@@ -165,11 +167,7 @@ function createCallIncomingHandler(callService) {
       callSession?.realDisplayName ||
       callSession?.name ||
       ''
-    const dept = callSession?.dept || contact?.dept || ''
-    const sipHost = (callService.authService.host || '107.126.11.126:9443')
-      .replace(/^https?:\/\//, '')
-      .split(':')[0]
-    const sipUri = callSession?.sipUri || (ext ? `sip:${ext}@${sipHost}` : '')
+    const dept = contact?.dept || callSession?.dept || ''
 
     callState.incomingCall = {
       rawSession: callSession,
@@ -180,41 +178,64 @@ function createCallIncomingHandler(callService) {
       peerEmail: contact?.email || '',
       name,
       dept,
-      sipUri,
     }
 
     callService.groupCallService._requestGroupStateSync('incoming').catch(ignoreGroupStateSyncError)
-    if (!contact && ext) {
-      const context = captureSessionContext()
-      const generation = callService.callGeneration
-      const sipId = callService.getSipSessionId(callSession)
+    // Tra thêm khi thiếu liên hệ hoặc chưa có phòng ban; hồ sơ đã xác nhận trống không cần tra lại.
+    if (!ext || (contact && (dept || contact.departmentState === 'empty'))) return
+    const context = captureSessionContext()
+    const generation = callService.callGeneration
+    const sipId = callService.getSipSessionId(callSession)
+    const directory = callService.contactService
 
-      /** Bổ sung tên và UUID người gọi từ Dird nếu vẫn đúng nhánh đang đổ chuông hoặc đã nhận. */
-      async function resolveCallerName() {
-        try {
-          const found = await callService.contactService.getOrLookupContact(ext)
-          const current = callState.incomingCall || callState.activeCall
-          // Đối chiếu phiên, thế hệ gọi và SIP ID để response Dird đến muộn không đè lên cuộc gọi khác.
-          if (
-            !found ||
-            !current ||
-            !sipId ||
-            !isSessionContextCurrent(context) ||
-            generation !== callService.callGeneration ||
-            sipId !== callService.getSipSessionId(current.session || current.rawSession)
-          )
-            return
-          if (!found.nameIsFallback) current.name = found.name
-          current.dept = found.dept || current.dept
-          current.peerUuid = found.uuid || ''
-          current.peerEmail = found.email || ''
-        } catch {
-          // Caller ID SIP vẫn cho phép nghe hoặc từ chối khi Dird không phản hồi.
-        }
+    /** Chỉ trả nhánh ban đầu nếu vẫn thuộc cùng phiên và cuộc gọi, kể cả sau khi nghe máy. */
+    function getCurrentCallerCall() {
+      const current = callState.incomingCall || callState.activeCall
+      // Phản hồi danh bạ đến muộn không được cập nhật thông tin cho một cuộc gọi khác.
+      if (
+        !current ||
+        !sipId ||
+        !isSessionContextCurrent(context) ||
+        generation !== callService.callGeneration ||
+        sipId !== callService.getSipSessionId(current.session || current.rawSession)
+      ) {
+        return null
       }
-
-      void resolveCallerName()
+      return current
     }
+
+    /** Bổ sung hồ sơ theo máy lẻ, rồi dùng UUID để đọc phòng ban nếu kết quả tra số chưa có Part. */
+    async function resolveCallerProfile() {
+      try {
+        const found = isWazoUserUuid(contact?.uuid)
+          ? contact
+          : await directory.getOrLookupContact(ext)
+        const current = getCurrentCallerCall()
+        if (!found || !current) return
+        if (found.name && !found.nameIsFallback) current.name = found.name
+        current.dept = found.dept || current.dept
+        current.peerUuid = found.uuid || ''
+        current.peerEmail = found.email || ''
+
+        const uuid = found.uuid
+        if (current.dept || found.departmentState === 'empty' || !isWazoUserUuid(uuid)) return
+        await directory.hydrateContactsByUuid([uuid])
+        const updatedCall = getCurrentCallerCall()
+        const member = directory.findContactByUuid(uuid)
+        // Cùng UUID nhưng máy lẻ đã đổi thì không ghép phòng ban vào bản ghi đang hiển thị.
+        if (
+          updatedCall?.peerUuid === uuid &&
+          member?.dept &&
+          normalizeExtension(member.number) === normalizeExtension(ext)
+        ) {
+          updatedCall.dept = member.dept
+        }
+      } catch {
+        // Kết quả tra phòng ban không quyết định khả năng nghe hoặc từ chối cuộc gọi.
+      }
+    }
+
+    void resolveCallerProfile()
   }
 
   return onCallIncoming

@@ -359,7 +359,7 @@ export class AuthService {
     this.sdk.Auth.setClientId(cId)
     this.sdk.Auth.setHost(cleanHost)
     this.phoneAdapter.disableSdkAutomaticHold()
-    logger.info('AUTH', `Khởi tạo Wazo Auth SDK với host: ${cleanHost}, clientId: ${cId}`)
+    logger.info('AUTH', 'Đã khởi tạo SDK xác thực tổng đài.')
   }
 
   /**

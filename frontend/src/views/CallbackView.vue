@@ -99,7 +99,7 @@
           rel="noopener noreferrer"
           class="cert-fallback-link"
           @click="certificateTrust.startCertificateWatcher"
-          >{{ certificateTrust.certificateUrl.value }}</a
+          >{{ t('site.openCertificatePage') }}</a
         >
         {{ t('site.certificateResume') }}
       </p>
@@ -645,7 +645,6 @@ dd {
 .cert-fallback-link {
   color: #0369a1;
   font-weight: 600;
-  word-break: break-all;
 }
 .btn-cert-verify {
   background: #0284c7;

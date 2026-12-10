@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Ẩn địa chỉ tổng đài khỏi popup, link chứng chỉ và log trình duyệt
+
+- Popup cuộc gọi đến hiển thị Part từ danh bạ. Khi bộ nhớ tạm thiếu thông tin, luồng gọi bổ sung hồ sơ theo máy lẻ hoặc UUID cho đúng nhánh cuộc gọi. Nếu phần phòng ban trống, popup ẩn nhãn. Bỏ dòng hiển thị `sip:số@host` và phần tạo dữ liệu chỉ dùng cho dòng đó.
+- Màn chọn khu vực và callback Single ID dùng nhãn mở trang xác nhận chứng chỉ thay cho URL in trực tiếp khi popup bị chặn. Log ứng dụng che địa chỉ và dùng tên thương hiệu hiện hành.
+
 ## Chọn lại khu vực khi phiên Web bị thu hồi
 
 - Hộp thoại phiên bị thay thế trong `App.vue` có thêm nút **Chọn lại khu vực**. Nút này đóng cảnh báo và mở lại `SiteSelectorShell` để tải danh sách site. Phiên cũ vẫn bị thu hồi. Single ID chỉ bắt đầu khi người dùng bấm **Đăng nhập lại** hoặc tiếp tục từ màn chọn khu vực.

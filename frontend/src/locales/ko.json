@@ -513,7 +513,6 @@
   },
   "incomingUi": {
     "answer": "받기",
-    "internal": "사내",
     "reject": "거절",
     "rejectTitle": "통화 거절",
     "title": "수신 전화",
@@ -718,6 +717,7 @@
     "certificateInstructions": "‘전화 시스템 인증서 확인’을 누른 후 ‘고급’에서 계속 진행을 선택하세요. 확인을 마치면 열린 창을 닫으세요.",
     "certificatePopupBlocked": "브라우저가 팝업을 차단했습니다. 다음 링크를 열어 인증서를 신뢰할 수 있는지 확인하세요.",
     "certificateResume": "그런 다음 이 페이지로 돌아오면 연결을 자동으로 계속합니다.",
+    "openCertificatePage": "인증서 확인 페이지 열기",
     "certificateTitle": "전화 시스템 인증서 확인 필요",
     "checkingConnection": "전화 시스템 연결을 확인하는 중…",
     "connectionFailed": "전화 시스템에 연결할 수 있는지 확인하지 못했습니다.",

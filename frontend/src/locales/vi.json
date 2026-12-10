@@ -513,7 +513,6 @@
   },
   "incomingUi": {
     "answer": "Nghe máy",
-    "internal": "Nội bộ công ty",
     "reject": "Từ chối",
     "rejectTitle": "Từ chối cuộc gọi",
     "title": "CUỘC GỌI ĐẾN",
@@ -718,6 +717,7 @@
     "certificateInstructions": "Bấm “Xác nhận chứng chỉ tổng đài”, chọn Nâng cao (Advanced) → Tiếp tục truy cập, rồi đóng cửa sổ vừa mở.",
     "certificatePopupBlocked": "Trình duyệt đã chặn cửa sổ bật lên. Mở liên kết sau để xác nhận tin cậy.",
     "certificateResume": "Sau đó, quay lại trang này để tự động kết nối tiếp.",
+    "openCertificatePage": "Mở trang xác nhận chứng chỉ",
     "certificateTitle": "Cần xác nhận chứng chỉ bảo mật tổng đài",
     "checkingConnection": "Đang kiểm tra kết nối tổng đài…",
     "connectionFailed": "Không kiểm tra được kết nối tới máy chủ tổng đài.",

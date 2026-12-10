@@ -513,7 +513,6 @@
   },
   "incomingUi": {
     "answer": "Answer",
-    "internal": "Internal",
     "reject": "Decline",
     "rejectTitle": "Decline call",
     "title": "INCOMING CALL",
@@ -718,6 +717,7 @@
     "certificateInstructions": "Select “Confirm phone system certificate,” choose Advanced, then Proceed. Close the window when finished.",
     "certificatePopupBlocked": "Your browser blocked the pop-up. Open this link to confirm that you trust the certificate.",
     "certificateResume": "Then return to this page to continue connecting automatically.",
+    "openCertificatePage": "Open certificate confirmation page",
     "certificateTitle": "Phone system certificate confirmation required",
     "checkingConnection": "Checking the phone system connection…",
     "connectionFailed": "Could not verify the connection to the phone system.",

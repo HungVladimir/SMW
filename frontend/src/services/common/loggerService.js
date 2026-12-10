@@ -2,13 +2,18 @@
  * LoggerService - Hệ thống ghi nhật ký thao tác và sự kiện ra Console trình duyệt sau khi che dữ
  * liệu nhạy cảm (Live Debug Logging).
  */
+import { APP_BRAND_NAME } from '../../i18n/brand.js'
 
-// Chỉ giữ bản chụp đã che thông tin xác thực; không giữ object SDK có tham chiếu vòng.
+/** Che credential, địa chỉ kết nối và dùng tên thương hiệu trên console SmartCall. */
 function redactText(value) {
   return String(value)
     .replace(/((?:[?&]|\b)(?:[\w-]*token|password|secret)=)[^\s&#]+/gi, '$1[ĐÃ CHE]')
     .replace(/(Bearer\s+)[\w.~-]+/gi, '$1[ĐÃ CHE]')
     .replace(/(\/api\/auth\/0\.1\/token\/)[^/?\s]+/gi, '$1[ĐÃ CHE]')
+    .replace(/\bsips?:[^\s<>"']+/gi, '[ĐÃ CHE ĐỊA CHỈ]')
+    .replace(/\b(?:https?|wss?):\/\/[^/?#\s<>"']+/gi, '[ĐÃ CHE ĐỊA CHỈ]')
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, '[ĐÃ CHE ĐỊA CHỈ]')
+    .replace(/\bwazo\b/gi, () => APP_BRAND_NAME)
 }
 
 /**

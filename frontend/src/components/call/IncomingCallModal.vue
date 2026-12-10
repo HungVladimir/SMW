@@ -33,7 +33,6 @@
             <span v-if="callerDept" class="pill-divider">•</span>
             <span v-if="callerDept" class="pill-dept">{{ callerDept }}</span>
           </div>
-          <p class="caller-sip">{{ callerSip }}</p>
         </div>
 
         <!-- 4. Cặp nút tròn nổi chuẩn UX (Từ chối & Nghe máy) -->
@@ -74,7 +73,6 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, watch, onUnmounted } from 'vue'
 import { callToneService } from '@/services/audio/audioService.js'
-import { authService } from '@/services/index.js'
 import { getAvatarInitials, getAvatarColor } from '@/utils/avatar.js'
 
 const props = defineProps({
@@ -106,22 +104,10 @@ const callerName = computed(resolveCallerName)
 /** Đọc máy lẻ thực tế của cuộc gọi đến; thiếu dữ liệu thì để trống thay vì tự điền số mẫu. */
 const callerExt = computed(() => props.callData?.extension || props.callData?.number || '')
 
-/** Dựng địa chỉ SIP URI từ dữ liệu SDK hoặc từ máy lẻ và host tổng đài thật. */
-function resolveCallerSip() {
-  if (props.callData?.sipUri) return props.callData.sipUri
-  const ext = props.callData?.extension || props.callData?.number || ''
-  const domain = (authService.host || '')
-    .trim()
-    .replace(/^https?:\/\//, '')
-    .split(':')[0]
-  return ext && domain ? `sip:${ext}@${domain}` : ''
-}
-
-/** Hiển thị SIP URI được SDK cung cấp hoặc dựng từ máy lẻ/host thật khi cả hai đều có. */
-const callerSip = computed(resolveCallerSip)
-
-/** Đọc phòng ban của người gọi, dùng nhãn chung khi SDK/danh bạ chưa cung cấp. */
-const callerDept = computed(() => props.callData?.dept || t('incomingUi.internal'))
+/** Hiển thị phòng ban thật khi hồ sơ người gọi đã có dữ liệu. */
+const callerDept = computed(function resolveCallerDepartment() {
+  return String(props.callData?.dept || '').trim()
+})
 
 /** Email người gọi đến dùng để lấy ảnh đại diện nếu có trong danh bạ. */
 const callerEmail = computed(() => props.callData?.peerEmail || props.callData?.email || '')
@@ -354,13 +340,6 @@ onUnmounted(cleanupIncomingModalOnUnmount)
 
 .pill-divider {
   color: #94a3b8;
-}
-
-.caller-sip {
-  font-family: monospace;
-  font-size: 0.78rem;
-  color: #94a3b8;
-  margin: 0;
 }
 
 /* 4. Chân Card: Cặp nút tròn nổi */

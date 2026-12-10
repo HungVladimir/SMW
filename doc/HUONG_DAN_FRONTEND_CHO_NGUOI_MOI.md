@@ -247,6 +247,8 @@ SmartCall dùng Vue I18n với [tiếng Việt](../frontend/src/locales/vi.json)
 
 `LanguageSelector.vue` là bộ chọn dùng chung. Màn chọn site, màn xử lý Single ID, hộp thoại phiên bị thay thế và hai trạng thái của trang Admin đặt nút ở bên phải. Trong các màn sau đăng nhập, `AppHeader.vue` đặt nút giữa thông tin tài khoản và Cài đặt. Menu mở xuống dưới, căn phải theo nút và đóng khi chọn xong, bấm Escape hoặc chuyển ra ngoài.
 
+Khi trình duyệt chặn popup xác nhận chứng chỉ, màn chọn khu vực và callback Single ID hiện liên kết **Mở trang xác nhận chứng chỉ**. Liên kết dẫn đến tổng đài của khu vực đang chọn để trình duyệt có thể xác nhận kết nối.
+
 Khi phiên Web bị thay thế, `App.vue` hiện hộp thoại với **Đăng nhập lại** để tiếp tục qua Single ID theo khu vực đã lưu, hoặc **Chọn lại khu vực** để quay về `SiteSelectorShell`. Màn chọn khu vực tự tải lại danh sách và chờ người dùng bấm tiếp tục trước khi kiểm tra TLS và bắt đầu Single ID.
 
 Trong `/admin`, `AdminAccountsPanel.vue` hiển thị form thêm tài khoản (chấp nhận email đầy đủ hoặc tên trước `@` khi chỉ cấu hình một domain) và danh sách quyền hiện có. Component phát sự kiện thêm hoặc xóa sau bước xác nhận tại chỗ. `AdminView.vue` giữ dữ liệu theo phiên và gọi `adminApi.js`. Backend kiểm tra lại vai trò `super_admin` dưới khóa bảng PostgreSQL rồi mới thêm hoặc xóa dòng trong `admin_users`.
@@ -442,7 +444,7 @@ Khi bấm Gọi, `CallService` đọc lại máy lẻ từ Dird. Nếu người 
 
 ### Gọi đến và nghe máy
 
-`ON_CALL_INCOMING` đi vào `createCallIncomingHandler`, tìm tên liên hệ rồi ghi `callState.incomingCall`. `App.vue` đọc state này và mở `IncomingCallModal` ở mọi trang đang đăng nhập. Trong `IncomingCallModal.vue`, các hàm `handleAccept`/`handleReject`/`handleTimeout` được khai báo trước `watch(..., { immediate: true })` và dọn `ringTimer`/chuông trong `onUnmounted`.
+`ON_CALL_INCOMING` đi vào `createCallIncomingHandler`, lấy tên và phòng ban đang có rồi ghi `callState.incomingCall`. Nếu thiếu hồ sơ, handler tra máy lẻ hoặc nạp theo UUID và chỉ bổ sung kết quả cho đúng cuộc gọi. `App.vue` đọc state này và mở `IncomingCallModal` ở mọi trang đang đăng nhập. Popup hiện Part nếu có dữ liệu. Các hàm `handleAccept`/`handleReject`/`handleTimeout` vẫn dọn `ringTimer` và chuông trong `onUnmounted`.
 
 Bấm Nghe máy phát `accept` từ modal; `App.vue` gọi `acceptIncomingCall`. `CallService` dựng `activeCall` với `status: 'answering'`, xóa `incomingCall` và `await` SDK accept. Chỉ khi SDK xác nhận kết nối, handler mới chuyển `connected` và chạy thời gian đàm thoại.
 
