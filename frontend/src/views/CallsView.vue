@@ -73,6 +73,8 @@
         :group="groupCallService.state"
         :contacts="contacts"
         :my-extension="userSessionState.extension"
+        :my-name="userSessionState.displayName"
+        :my-email="userSessionState.email"
         :duration-text="durationText"
         :dtmf-log="dtmfLog"
         :can-add-participant="groupCallService.canInviteParticipants()"
@@ -268,6 +270,65 @@ const mobileTab = ref('dialer')
  * diện.
  */
 const contacts = computed(() => contactService.getKnownContacts())
+
+/** Đọc máy lẻ đã vào nhóm để nạp hồ sơ, kể cả khi người dùng chưa mở danh bạ. */
+function readConnectedGroupExtensions() {
+  const call = callState.activeCall
+  const group = groupCallService.state
+  if (!call || !(call.isGroupCall || group.isGroupCall)) return []
+  return [...(call.groupConnectedExtensions || group.groupConnectedExtensions || [])]
+}
+
+/** Tra tên và ảnh nền cho người mới vào nhóm, dùng lại cache và API danh bạ hiện có. */
+async function hydrateConnectedGroupProfiles([call, extensions], [previousCall, previous = []]) {
+  const context = captureSessionContext()
+
+  /** Chỉ tra người mới của cuộc gọi hiện tại, không tra lại mình hoặc người đã có trong nhóm. */
+  function isNewMember(extension) {
+    return (
+      extension !== userSessionState.extension &&
+      (call !== previousCall || !previous.includes(extension))
+    )
+  }
+
+  /** Đọc hồ sơ đã có hoặc tra chính xác máy lẻ, để UI vẫn dùng số khi dịch vụ danh bạ lỗi. */
+  async function loadMemberIdentity(extension) {
+    try {
+      return (
+        contactService.findContactByExtension(extension) ||
+        (await contactService.getOrLookupContact(extension))
+      )
+    } catch {
+      return null
+    }
+  }
+
+  const newMembers = extensions.filter(isNewMember)
+  if (!newMembers.length) return
+  const members = await Promise.all(newMembers.map(loadMemberIdentity))
+
+  // Lượt tra chậm không được gửi thêm yêu cầu cho cuộc gọi hoặc phiên đã đóng.
+  if (call !== callState.activeCall || !isSessionContextCurrent(context)) return
+  const connected = readConnectedGroupExtensions()
+
+  /** Bổ sung email theo UUID cho người còn trong nhóm và chưa có dữ liệu để tải ảnh. */
+  function needsAvatar(member, index) {
+    return connected.includes(newMembers[index]) && isWazoUserUuid(member?.uuid) && !member.email
+  }
+
+  const missingUuids = members.filter(needsAvatar).map((member) => member.uuid)
+  if (!missingUuids.length) return
+  try {
+    await contactService.hydrateContactsByUuid(missingUuids)
+  } catch {
+    // Giữ avatar viết tắt nếu không nạp được email, để cuộc gọi vẫn hiển thị thành viên.
+  }
+}
+
+/** Lấy danh sách hồ sơ bổ sung ngay cả khi người dùng mở màn gọi sau khi nhóm đã kết nối. */
+watch([() => callState.activeCall, readConnectedGroupExtensions], hydrateConnectedGroupProfiles, {
+  immediate: true,
+})
 
 /** Cho biết có cuộc gọi đang được quản lý để bật/tắt vùng đàm thoại và chặn thao tác gọi chồng. */
 const isCalling = computed(() => Boolean(callState.activeCall))

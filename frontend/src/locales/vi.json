@@ -252,7 +252,6 @@
     "subtitle": "Quản trị đàm thoại WebRTC và tra cứu danh bạ máy lẻ nội bộ"
   },
   "callUi": {
-    "adHoc": "Cuộc gọi nhóm tức thời",
     "connectingMembers": "Đang kết nối {members}…",
     "dtmf": "Phím số: {digits}",
     "extension": "Máy lẻ {extension}",
@@ -260,9 +259,9 @@
     "groupTitle": "{name} ({count} người)",
     "hangup": "Cúp máy",
     "inviteMember": "Mời thêm thành viên vào cuộc gọi",
-    "members": "Thành viên: {members}",
+    "memberList": "Thành viên cuộc gọi",
     "mute": "Tắt micro",
-    "ringingTarget": "Đang đổ chuông: {name}",
+    "showMoreMembers": "Xem danh sách cuộc gọi với {count} thành viên khác",
     "unmute": "Bật lại micro",
     "you": "Bạn"
   },

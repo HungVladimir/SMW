@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Avatar thành viên trong màn đàm thoại
+
+- Màn gọi 1–1 hiện avatar của mình và người bên kia. Màn gọi nhóm lấy danh sách đã kết nối từ snapshot, hiện tối đa bốn avatar và nút `+N` để mở toàn bộ danh sách. Người đang được mời hiện riêng và chưa tính vào số đã kết nối.
+- `CallsView` dùng danh bạ hiện có để bổ sung tên và ảnh cho thành viên mới. Part chỉ xuất hiện trong popup cuộc gọi đến, giúp nhận diện người gọi trước khi nghe máy.
+
 ## Ẩn địa chỉ tổng đài khỏi popup, link chứng chỉ và log trình duyệt
 
 - Popup cuộc gọi đến hiển thị Part từ danh bạ. Khi bộ nhớ tạm thiếu thông tin, luồng gọi bổ sung hồ sơ theo máy lẻ hoặc UUID cho đúng nhánh cuộc gọi. Nếu phần phòng ban trống, popup ẩn nhãn. Bỏ dòng hiển thị `sip:số@host` và phần tạo dữ liệu chỉ dùng cho dòng đó.

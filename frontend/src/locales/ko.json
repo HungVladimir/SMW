@@ -252,7 +252,6 @@
     "subtitle": "WebRTC로 통화하고 사내 내선 번호를 검색하세요"
   },
   "callUi": {
-    "adHoc": "즉석 그룹 통화",
     "connectingMembers": "{members} 연결 중…",
     "dtmf": "키패드: {digits}",
     "extension": "내선 {extension}",
@@ -260,9 +259,9 @@
     "groupTitle": "{name} ({count}명)",
     "hangup": "통화 종료",
     "inviteMember": "통화에 참여자 초대",
-    "members": "참여자: {members}",
+    "memberList": "통화 참여자",
     "mute": "마이크 끄기",
-    "ringingTarget": "{name} 호출 중",
+    "showMoreMembers": "외 {count}명 포함 통화 참여자 보기",
     "unmute": "마이크 켜기",
     "you": "나"
   },

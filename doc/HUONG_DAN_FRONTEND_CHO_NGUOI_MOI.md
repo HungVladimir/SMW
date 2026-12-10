@@ -404,6 +404,8 @@ State chỉ đổi sau xác nhận HTTP thành công. pendingFavorites gộp b�
 
 **Luồng chính sau khi tách UI:** DialerPanel → CallsView.handleDial → CallService.startCall → placeSdkCall/requestSdkCall → SDK Phone.call. Khi nghe máy: SDK ON_CALL_ACCEPTED → phoneEvents.createCallAcceptedHandler → kiểm tra SIP ID → callState.activeCall → ActiveCallPanel.
 
+`ActiveCallPanel` hiện avatar và tên của mình và người đối thoại khi gọi 1–1. Khi gọi nhóm, panel lấy `groupConnectedExtensions` để hiện tối đa bốn avatar và nút `+N` mở danh sách đầy đủ. `groupPendingExtensions` chỉ dùng cho dòng đang mời. `CallsView` tra bổ sung tên và email qua ContactService khi thành viên mới kết nối. Part của người gọi nằm trong popup cuộc gọi đến.
+
 Event tới trước Promise call được giữ tạm và chỉ phát lại khi SIP ID khớp kết quả thật. Event của cuộc gọi cũ không được đổi session/timer của cuộc gọi mới. Hộp thoại AddParticipantModal giữ lựa chọn tạm và phát confirm; GroupCallService quyết định gọi trực tiếp hay ủy quyền; View chỉ chuyển lựa chọn và hiển thị lỗi.
 
 ### Các điểm bắt đầu
@@ -825,7 +827,7 @@ State cuộc gọi/hội nghị được đặt chung file vì cùng thuộc m�
 | Component | Nhận dữ liệu | Phát sự kiện | Không làm |
 | --- | --- | --- | --- |
 | `DialerPanel` | Số nhập, liên hệ khớp, thông báo preview, trạng thái gọi | `digit`/`dial`/`erase` | Không gọi SDK |
-| `ActiveCallPanel` | `call`, `group`, `contacts`, `myExtension`, `durationText`, `dtmfLog`, `canAddParticipant` | `mute`/`hangup`/`add-participant` | Không tạo request |
+| `ActiveCallPanel` | `call`, `group`, `contacts`, `myExtension`, `myName`, `myEmail`, `durationText`, `dtmfLog`, `canAddParticipant` | `mute`/`hangup`/`add-participant` | Không tạo request |
 | `DirectoryPanel` | `active`, `busy`, `myExtension`, `searchQuery`, `recentContacts`, các hàm tải/làm mới/hydrate | `call`/`remember`/`favorite`/`clear-search`/`clear-recent` | Không tự giữ token hay gọi thẳng SDK |
 | `ContactCard` | Một `contact`, `groupSelectionMode`/`readonlyMode`/`selected`/`isSelf`/`canInvite` | `select`/`call`/`favorite`/`remember` | Không đọc session/service |
 | `AddParticipantModal` | `isOpen`, `contacts`, `call`/`group`, `myExtension`, `canInviteContact`, `loadContacts`, `refreshPresence`, `submitting` | `close`/`confirm` | Không tự mời hoặc chuyển quyền host |

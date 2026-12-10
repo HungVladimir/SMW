@@ -3,39 +3,52 @@
     <div class="call-status-box inCall" :class="{ isRinging: callStatus === 'ringing' }">
       <!-- Giao diện Đầy đủ khi Đang Gọi -->
       <div class="status-full-content">
-        <!-- 1. Trạng thái Đang Gọi (Active Call / Ringing / Talking) -->
-        <div
-          class="call-avatar pulsing"
-          :class="{
-            ringingPulse: callStatus === 'ringing',
-            groupCallAvatar: isGroupCall,
-          }"
-          :style="{ backgroundColor: activeCallAvatarBg }"
-        >
-          <UserAvatar
-            v-if="!isGroupCall && (activeCallEmail || activeCallAvatarText)"
-            class="call-avatar-media"
-            :name="activeCallPersonName"
-            :email="activeCallEmail"
-            :fallback-text="activeCallAvatarText"
-            :fallback-bg="activeCallAvatarBg"
-            size="org"
-          />
-          <UiIcon v-else :name="isGroupCall ? 'users-text' : 'phone-text'" />
-        </div>
-
         <div class="caller-details">
-          <div v-if="isGroupCall" class="group-call-badge-tag">
-            <UiIcon name="users-text" /> {{ t('callUi.adHoc') }}
-          </div>
-          <h2 class="caller-title">{{ activeCallTitle }}</h2>
-          <div v-if="activeCallDept" class="caller-dept-badge">{{ activeCallDept }}</div>
+          <h2 v-if="isCalling && isGroupCall" class="caller-title">
+            {{
+              t('callUi.groupTitle', {
+                name: call.savedGroupName || t('callUi.groupCall'),
+                count: callMembers.length,
+              })
+            }}
+          </h2>
           <p class="duration-text" :class="{ ringingText: callStatus === 'ringing' }">
             {{ durationText }}
           </p>
-          <div v-if="isGroupCall && groupMembersSummary" class="group-members-summary-text">
-            {{ t('callUi.members', { members: groupMembersSummary }) }}
-          </div>
+          <ul
+            v-if="callMembers.length"
+            class="call-member-row"
+            :class="{ 'is-pair': !isGroupCall }"
+            :aria-label="t('callUi.memberList')"
+          >
+            <li
+              v-for="member in visibleMembers"
+              :key="member.key"
+              class="call-member"
+              :class="{
+                'is-ringing-peer': !isGroupCall && callStatus === 'ringing' && !member.self,
+              }"
+            >
+              <UserAvatar
+                class="call-member-avatar"
+                :name="member.name"
+                :email="member.email"
+                size="md"
+              />
+              <span class="call-member-name" :title="member.label">{{ member.label }}</span>
+            </li>
+            <li v-if="hiddenMemberCount" class="call-member">
+              <button
+                type="button"
+                class="call-members-more"
+                aria-haspopup="dialog"
+                :aria-label="t('callUi.showMoreMembers', { count: hiddenMemberCount })"
+                @click="openMemberList"
+              >
+                {{ '+' + hiddenMemberCount }}
+              </button>
+            </li>
+          </ul>
           <div
             v-if="isGroupCall && pendingRingingMembers.length > 0"
             class="group-pending-summary-text"
@@ -82,6 +95,30 @@
         </div>
       </div>
     </div>
+    <dialog
+      ref="memberDialog"
+      class="call-member-dialog"
+      :aria-label="t('callUi.memberList')"
+      @close="clearMemberList"
+    >
+      <header class="call-member-dialog-header">
+        <h2>{{ t('callUi.memberList') }}</h2>
+        <button type="button" :aria-label="t('common.close')" @click="closeMemberList">
+          <UiIcon name="close" />
+        </button>
+      </header>
+      <ul v-if="memberListOpen" class="call-member-list">
+        <li v-for="member in callMembers" :key="member.key">
+          <UserAvatar
+            class="call-member-avatar"
+            :name="member.name"
+            :email="member.email"
+            size="md"
+          />
+          <span>{{ member.label }}</span>
+        </li>
+      </ul>
+    </dialog>
   </section>
 </template>
 
@@ -89,8 +126,10 @@
 import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
-import { computed } from 'vue'
-import { getAvatarInitials as getInitials, getAvatarColor } from '@/utils/avatar.js'
+import { computed, onDeactivated, ref, watch } from 'vue'
+import { normalizeExtension } from '@/utils/callPolicy.js'
+
+const MAX_VISIBLE_MEMBERS = 4
 
 /** Khung trình bày cuộc gọi; chỉ phát lệnh lên view, không gọi SDK/API. */
 const props = defineProps({
@@ -98,11 +137,34 @@ const props = defineProps({
   group: { type: Object, required: true },
   contacts: { type: Array, required: true },
   myExtension: { type: String, default: '' },
+  myName: { type: String, default: '' },
+  myEmail: { type: String, default: '' },
   durationText: { type: String, default: '00:00' },
   dtmfLog: { type: String, default: '' },
   canAddParticipant: { type: Boolean, default: false },
 })
 defineEmits(['mute', 'hangup', 'add-participant'])
+
+const memberDialog = ref(null)
+const memberListOpen = ref(false)
+
+/** Mở danh sách đầy đủ bằng dialog native để trình duyệt quản lý Escape và tiêu điểm bàn phím. */
+function openMemberList() {
+  if (!memberDialog.value || memberDialog.value.open) return
+  memberListOpen.value = true
+  memberDialog.value.showModal()
+}
+
+/** Đóng danh sách khi người dùng bấm đóng, kết thúc cuộc gọi hoặc rời màn gọi. */
+function closeMemberList() {
+  if (memberDialog.value?.open) memberDialog.value.close()
+  clearMemberList()
+}
+
+/** Gỡ nội dung để ảnh của các thành viên ngoài hàng chính chỉ được tải khi mở danh sách. */
+function clearMemberList() {
+  memberListOpen.value = false
+}
 /** Cho biết có cuộc gọi đang được quản lý để bật/tắt vùng đàm thoại và chặn thao tác gọi chồng. */
 const isCalling = computed(() => Boolean(props.call))
 /**
@@ -113,122 +175,114 @@ const callStatus = computed(() => props.call?.status || 'idle')
 /** Đọc trạng thái tắt microphone của cuộc gọi để đồng bộ biểu tượng và nút điều khiển. */
 const isMuted = computed(() => Boolean(props.call?.isMuted))
 /** Tìm liên hệ theo máy lẻ trong dữ liệu được truyền vào component, không phát sinh request API. */
-const findContact = (ext) =>
-  props.contacts.find((contact) => String(contact.number || '').trim() === String(ext || '').trim())
-
-/** Tìm thông tin danh bạ của số đang gọi để bổ sung tên, phòng ban và avatar cho UI. */
-function resolveActiveCallContact() {
-  const num = props.call?.number || ''
-  if (!num) return null
-  return findContact(num) || null
+function findContact(extension, expectedUuid) {
+  if (!extension) return null
+  /** Khi cuộc gọi có UUID, chỉ dùng hồ sơ danh bạ của đúng người để tránh ghép ảnh cũ của máy lẻ. */
+  function matchesCallMember(contact) {
+    return (
+      normalizeExtension(contact.number) === extension &&
+      (!expectedUuid || contact.uuid === expectedUuid)
+    )
+  }
+  return props.contacts.find(matchesCallMember)
 }
-
-/** Liên hệ khớp với số đang gọi nếu có trong danh bạ đã tải. */
-const activeCallContact = computed(resolveActiveCallContact)
 
 /** Xác định cuộc gọi hiện tại là gọi nhóm từ state cuộc gọi và state hội nghị. */
 const isGroupCall = computed(() => Boolean(props.call?.isGroupCall || props.group.isGroupCall))
 
-/** Ghép tên thật và máy lẻ của thành viên, nếu thiếu tên thì chỉ hiện máy lẻ. */
-function formatGroupExtension(extension) {
+/** Dùng số làm nhãn dự phòng, chỉ lấy phần máy lẻ nếu SDK cung cấp cả địa chỉ kết nối. */
+function formatMemberExtension(value) {
+  const number = normalizeExtension(value).replace(/^sips?:/i, '')
+  return /^[+*#\d -]+$/.test(number)
+    ? t('callUi.extension', { extension: number })
+    : t('logic.calls.recipient')
+}
+
+/** Đọc tên danh bạ, hoặc tên do cuộc gọi cung cấp khi SDK trả tên hiển thị hợp lệ. */
+function resolveMemberName(contact, callerName) {
+  if (contact?.name && !contact.nameIsFallback) return contact.name
+  const name = String(callerName || '').trim()
+  return /@|\bsips?:|:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\b/i.test(name) ? '' : name
+}
+
+/** Tạo dữ liệu hiển thị cho thành viên nhóm từ máy lẻ. Thiếu hồ sơ thì dùng nhãn máy lẻ. */
+function buildGroupMember(extension) {
   const contact = findContact(extension)
-  if (contact?.name && !contact.nameIsFallback) return `${contact.name} (${extension})`
-  return t('callUi.extension', { extension })
+  const name = resolveMemberName(contact)
+  return {
+    key: extension,
+    name,
+    email: contact?.email,
+    label: name || formatMemberExtension(extension),
+  }
 }
 
-/** Đánh dấu máy lẻ của phiên hiện tại bằng nhãn "Bạn" trong danh sách đã kết nối. */
-function formatGroupMemberLabel(extension) {
-  if (extension === props.myExtension) return t('callUi.you')
-  return formatGroupExtension(extension)
-}
+/** Luôn đặt mình trước trong cuộc gọi 1–1. Với cuộc gọi nhóm, chỉ hiện máy lẻ đã kết nối. */
+const callMembers = computed(function buildCallMembers() {
+  if (!props.call) return []
+  const myExtension = normalizeExtension(props.myExtension)
+  const self = {
+    key: 'self',
+    self: true,
+    name: props.myName || t('callUi.you'),
+    email: props.myEmail,
+    label: t('callUi.you'),
+  }
+  if (isGroupCall.value) {
+    const connected =
+      props.call.groupConnectedExtensions || props.group.groupConnectedExtensions || []
+    /** Nhận ra máy lẻ của mình để đặt avatar đầu hàng theo góc nhìn của từng người. */
+    function isCurrentUser(extension) {
+      return extension === myExtension
+    }
+    /** Tách các thành viên bên kia, đồng thời bỏ máy lẻ trống khỏi danh sách hiển thị. */
+    function isOtherMember(extension) {
+      return Boolean(extension) && !isCurrentUser(extension)
+    }
+    const extensions = [...new Set(connected.map(normalizeExtension))]
+    const others = extensions.filter(isOtherMember).map(buildGroupMember)
+    return extensions.some(isCurrentUser) ? [self, ...others] : others
+  }
 
-/** Ghép tên/máy lẻ thành viên thành mô tả nhóm, đánh dấu người dùng hiện tại là Bạn. */
-function buildGroupMembersSummary() {
-  const exts = props.call?.groupConnectedExtensions || props.group.groupConnectedExtensions || []
-  if (!exts || exts.length === 0) return ''
-  return exts.map(formatGroupMemberLabel).join(', ')
-}
+  const extension = normalizeExtension(props.call.number)
+  const peer = findContact(extension, props.call.peerUuid)
+  const name = resolveMemberName(peer, props.call.name)
+  return [
+    self,
+    {
+      key: 'peer',
+      name,
+      email: props.call.peerEmail || props.call.email || peer?.email,
+      label: name || formatMemberExtension(extension),
+    },
+  ]
+})
 
-/** Chuỗi liệt kê các thành viên đã kết nối trong cuộc gọi nhóm. */
-const groupMembersSummary = computed(buildGroupMembersSummary)
+/** Chỉ hiện tối đa bốn avatar trên màn gọi. Dialog dùng toàn bộ danh sách. */
+const visibleMembers = computed(() => callMembers.value.slice(0, MAX_VISIBLE_MEMBERS))
+
+/** Đếm số người phải mở danh sách mới xem được. */
+const hiddenMemberCount = computed(() =>
+  Math.max(0, callMembers.value.length - MAX_VISIBLE_MEMBERS),
+)
+
+/** Tìm tên của người đang được mời, dùng máy lẻ khi danh bạ chưa có tên. */
+function formatPendingMember(extension) {
+  return resolveMemberName(findContact(extension)) || formatMemberExtension(extension)
+}
 
 /** Liệt kê các nhánh phụ chưa nghe máy; bỏ nhánh answered để không báo đang kết nối sai. */
 function buildPendingRingingMembers() {
   const pending = props.call?.groupPendingExtensions || props.group.groupPendingExtensions || []
-  return pending.map(formatGroupExtension)
+  return pending.map(formatPendingMember)
 }
 
 /** Danh sách thành viên đang đổ chuông chờ nhận cuộc gọi nhóm. */
 const pendingRingingMembers = computed(buildPendingRingingMembers)
 
-/** Chọn tiêu đề cho cuộc gọi một người hoặc gọi nhóm, có xét trạng thái đang đổ chuông. */
-function buildActiveCallTitle() {
-  if (!props.call) return ''
-  if (isGroupCall.value) {
-    const count = (
-      props.call.groupConnectedExtensions ||
-      props.group.groupConnectedExtensions ||
-      []
-    ).length
-    return t('callUi.groupTitle', {
-      name: props.call.savedGroupName || t('callUi.groupCall'),
-      count,
-    })
-  }
-  const ext = props.call.number || ''
-  const name = activeCallPersonName.value || t('callUi.extension', { extension: ext })
-  if (props.call.status === 'ringing') return t('callUi.ringingTarget', { name })
-  return name
-}
-
-/** Tiêu đề hiển thị ở phần trung tâm bảng trạng thái cuộc gọi. */
-const activeCallTitle = computed(buildActiveCallTitle)
-
-/** Ưu tiên phòng ban của cuộc gọi; dùng danh bạ làm nguồn bổ sung khi dữ liệu cuộc gọi chưa có. */
-const activeCallDept = computed(() => props.call?.dept || activeCallContact.value?.dept || '')
-
-/** Chọn ký hiệu nhóm hoặc chữ viết tắt của người đang gọi cho avatar. */
-function buildActiveCallAvatarText() {
-  if (isGroupCall.value) return ''
-  const name = activeCallPersonName.value
-  if (name) return getInitials(name)
-  if (props.call?.number) return props.call.number.slice(-2)
-  return ''
-}
-
-/** Văn bản ký hiệu bên trong avatar cuộc gọi đang diễn ra. */
-const activeCallAvatarText = computed(buildActiveCallAvatarText)
-
-/** Chọn màu avatar theo nhóm/tên để nhận diện người đang gọi một cách ổn định. */
-function buildActiveCallAvatarBg() {
-  if (isGroupCall.value) return '#059669'
-  const name = activeCallPersonName.value
-  if (name) return getAvatarColor(name)
-  return '#2563eb'
-}
-
-/** Lấy tên thật của người đang gọi để hiển thị và tạo màu/chữ cái cho avatar. */
-const activeCallPersonName = computed(function resolveActiveCallPersonName() {
-  const contact = activeCallContact.value
-  const matchesPeer =
-    contact &&
-    !contact.nameIsFallback &&
-    contact.name &&
-    (!props.call?.peerUuid || !contact.uuid || contact.uuid === props.call.peerUuid)
-  if (matchesPeer) return contact.name
-  if (props.call?.name) return props.call.name
-  return ''
-})
-
-/** Email người đang gọi 1-1 để tải ảnh đại diện khi không phải cuộc gọi nhóm. */
-const activeCallEmail = computed(() =>
-  isGroupCall.value
-    ? ''
-    : props.call?.peerEmail || props.call?.email || activeCallContact.value?.email || '',
-)
-
-/** Màu nền avatar của khung đàm thoại hiện tại. */
-const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
+/** Không giữ dialog cũ khi cuộc gọi kết thúc hoặc được thay bằng một cuộc gọi khác. */
+watch(() => props.call, closeMemberList)
+onDeactivated(closeMemberList)
 </script>
 
 <style>
@@ -305,33 +359,130 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   transition: all 0.3s ease;
 }
 
-.calls-view .call-avatar {
-  width: 86px;
-  height: 86px;
+.calls-view .status-full-content {
+  width: 100%;
+}
+
+.calls-view .call-member-row {
+  --call-avatar-size: clamp(2rem, 12vw, 3.25rem);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+  width: min(100%, 340px);
+  margin: 0 auto 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.calls-view .call-member-row.is-pair {
+  --call-avatar-size: clamp(3.25rem, 16vw, 4.5rem);
+  width: min(100%, 240px);
+  gap: 16px;
+}
+
+.calls-view .call-member-avatar,
+.calls-view .call-members-more {
+  width: var(--call-avatar-size, 2.5rem);
+  height: var(--call-avatar-size, 2.5rem);
+  max-width: 100%;
+  border: 2px solid #475569;
   border-radius: 50%;
-  border: 3px solid #3b82f6;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 2rem;
-  margin: 0 auto 16px auto;
-  background: linear-gradient(135deg, #1e3a8a, #2563eb);
-  color: white;
   font-weight: 700;
-  position: relative;
-  transition: all 0.3s;
+  color: #f8fafc;
 }
 
-.calls-view .call-avatar.pulsing {
-  border-color: #10b981;
-  box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.25);
-  animation: calls-view-pulse-ring 2s infinite;
+.calls-view .call-member-row.is-pair .call-member-avatar {
+  font-size: 1.3rem;
 }
 
-.calls-view .call-avatar.ringingPulse {
-  border-color: #f59e0b;
+.calls-view .call-member.is-ringing-peer .call-member-avatar {
+  border-color: #fbbf24;
   box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.25);
   animation: calls-view-pulse-ring-amber 1.5s infinite;
+}
+
+.calls-view .call-member-name {
+  display: block;
+  min-width: 0;
+  margin-top: 6px;
+  overflow: hidden;
+  color: #f1f5f9;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calls-view .call-members-more,
+.calls-view .call-member-dialog-header button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  background: #1e3a5f;
+  color: #dbeafe;
+  cursor: pointer;
+}
+
+.calls-view .call-members-more:hover,
+.calls-view .call-member-dialog-header button:hover {
+  background: #284c79;
+}
+
+.calls-view .call-member-dialog {
+  width: min(360px, calc(100% - 32px));
+  max-height: min(480px, calc(100% - 32px));
+  margin: auto;
+  padding: 18px;
+  overflow: auto;
+  border: 1px solid #475569;
+  border-radius: 16px;
+  background: #1e293b;
+  color: #f8fafc;
+  box-shadow: 0 16px 48px #02061780;
+}
+
+.calls-view .call-member-dialog::backdrop {
+  background: #02061780;
+}
+
+.calls-view .call-member-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.calls-view .call-member-dialog-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.calls-view .call-member-dialog-header button {
+  flex: 0 0 2rem;
+  height: 2rem;
+  border: 1px solid #475569;
+  border-radius: 50%;
+}
+
+.calls-view .call-member-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calls-view .call-member-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.calls-view .call-member-list .call-member-avatar {
+  flex-shrink: 0;
 }
 
 .calls-view .caller-title {
@@ -340,18 +491,6 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   margin: 0 0 6px 0;
   color: #f8fafc;
   letter-spacing: -0.2px;
-}
-
-.calls-view .caller-dept-badge {
-  display: inline-block;
-  padding: 3px 10px;
-  background: rgba(59, 130, 246, 0.2);
-  color: #93c5fd;
-  border: 1px solid rgba(59, 130, 246, 0.35);
-  border-radius: 12px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  margin-bottom: 12px;
 }
 
 .calls-view .duration-text {
@@ -456,13 +595,6 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
     padding: 24px 16px;
   }
 
-  .calls-view .status-col.is-active-call .call-avatar {
-    width: 68px;
-    height: 68px;
-    font-size: 1.5rem;
-    margin-bottom: 10px;
-  }
-
   .calls-view .status-col.is-active-call .duration-text {
     margin: 6px 0 12px 0;
   }
@@ -475,6 +607,7 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   .calls-view .calls-grid-layout.mobile-show-dialer .status-col.is-active-call {
     display: block;
     width: 100%;
+    min-width: 0;
     max-width: 100%;
     margin-right: 0;
     margin-bottom: 16px;
@@ -494,12 +627,6 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
     min-height: 280px;
     padding: 24px 16px;
   }
-
-  .calls-view .call-avatar {
-    width: 68px;
-    height: 68px;
-    font-size: 1.6rem;
-  }
 }
 .calls-view .custom-check-box.disabled {
   opacity: 0.4;
@@ -507,29 +634,9 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   background: #f1f5f9;
 }
 
-.calls-view .group-call-badge-tag {
-  display: inline-block;
-  padding: 3px 10px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  border-radius: 12px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  margin-bottom: 6px;
-}
-
-.calls-view .group-members-summary-text {
-  font-size: 0.82rem;
-  color: #64748b;
-  margin-top: 4px;
-  line-height: 1.35;
-  max-width: 320px;
-  text-align: center;
-}
-
 .calls-view .group-pending-summary-text {
   font-size: 0.8rem;
-  color: #d97706;
+  color: #fbbf24;
   font-weight: 600;
   margin-top: 4px;
   display: flex;
@@ -537,10 +644,6 @@ const activeCallAvatarBg = computed(buildActiveCallAvatarBg)
   justify-content: center;
   gap: 6px;
   animation: calls-view-pulseOpacity 1.5s infinite;
-}
-
-.calls-view .call-avatar.groupCallAvatar {
-  background: #059669 !important;
 }
 
 .calls-view .control-btn.btn-add-member {

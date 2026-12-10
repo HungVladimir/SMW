@@ -252,7 +252,6 @@
     "subtitle": "Make WebRTC calls and look up internal extensions"
   },
   "callUi": {
-    "adHoc": "Ad hoc group call",
     "connectingMembers": "Connecting {members}…",
     "dtmf": "Keypad: {digits}",
     "extension": "Ext. {extension}",
@@ -260,9 +259,9 @@
     "groupTitle": "{name} ({count})",
     "hangup": "Hang up",
     "inviteMember": "Invite a participant",
-    "members": "Members: {members}",
+    "memberList": "Call participants",
     "mute": "Mute microphone",
-    "ringingTarget": "Ringing: {name}",
+    "showMoreMembers": "View call participants, including {count} more",
     "unmute": "Unmute microphone",
     "you": "You"
   },
