@@ -4,6 +4,8 @@
 
 - Màn gọi 1–1 hiện avatar của mình và người bên kia. Màn gọi nhóm lấy danh sách đã kết nối từ snapshot, hiện tối đa bốn avatar và nút `+N` để mở toàn bộ danh sách. Người đang được mời hiện riêng và chưa tính vào số đã kết nối.
 - `CallsView` dùng danh bạ hiện có để bổ sung tên và ảnh cho thành viên mới. Part chỉ xuất hiện trong popup cuộc gọi đến, giúp nhận diện người gọi trước khi nghe máy.
+- Hàng avatar và danh sách mở bằng `+N` tải ảnh gốc `org` để ảnh rõ hơn trong khung tròn.
+- Hàng avatar giữ định danh theo máy lẻ khi chuyển từ gọi 1–1 sang nhóm. Thành viên đã có trượt vào vị trí mới, thành viên mới hiện dần, tôn trọng thiết lập giảm chuyển động của trình duyệt.
 
 ## Ẩn địa chỉ tổng đài khỏi popup, link chứng chỉ và log trình duyệt
 

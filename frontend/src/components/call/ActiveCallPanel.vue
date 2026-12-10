@@ -15,8 +15,10 @@
           <p class="duration-text" :class="{ ringingText: callStatus === 'ringing' }">
             {{ durationText }}
           </p>
-          <ul
+          <TransitionGroup
             v-if="callMembers.length"
+            tag="ul"
+            name="call-roster"
             class="call-member-row"
             :class="{ 'is-pair': !isGroupCall }"
             :aria-label="t('callUi.memberList')"
@@ -33,11 +35,11 @@
                 class="call-member-avatar"
                 :name="member.name"
                 :email="member.email"
-                size="md"
+                size="org"
               />
               <span class="call-member-name" :title="member.label">{{ member.label }}</span>
             </li>
-            <li v-if="hiddenMemberCount" class="call-member">
+            <li v-if="hiddenMemberCount" key="more" class="call-member">
               <button
                 type="button"
                 class="call-members-more"
@@ -48,7 +50,7 @@
                 {{ '+' + hiddenMemberCount }}
               </button>
             </li>
-          </ul>
+          </TransitionGroup>
           <div
             v-if="isGroupCall && pendingRingingMembers.length > 0"
             class="group-pending-summary-text"
@@ -113,7 +115,7 @@
             class="call-member-avatar"
             :name="member.name"
             :email="member.email"
-            size="md"
+            size="org"
           />
           <span>{{ member.label }}</span>
         </li>
@@ -244,13 +246,14 @@ const callMembers = computed(function buildCallMembers() {
     return extensions.some(isCurrentUser) ? [self, ...others] : others
   }
 
-  const extension = normalizeExtension(props.call.number)
+  const extension = normalizeExtension(props.call.number).replace(/^sips?:/i, '')
   const peer = findContact(extension, props.call.peerUuid)
   const name = resolveMemberName(peer, props.call.name)
   return [
     self,
     {
-      key: 'peer',
+      // Giữ cùng khóa máy lẻ sau khi đổi sang gọi nhóm để Vue tái sử dụng ảnh đã tải.
+      key: extension || 'peer',
       name,
       email: props.call.peerEmail || props.call.email || peer?.email,
       label: name || formatMemberExtension(extension),
@@ -381,6 +384,21 @@ onDeactivated(closeMemberList)
   gap: 16px;
 }
 
+.calls-view .call-roster-move {
+  transition: transform 180ms ease-out;
+}
+
+.calls-view .call-roster-enter-active {
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms ease-out;
+}
+
+.calls-view .call-roster-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
 .calls-view .call-member-avatar,
 .calls-view .call-members-more {
   width: var(--call-avatar-size, 2.5rem);
@@ -390,6 +408,20 @@ onDeactivated(closeMemberList)
   border-radius: 50%;
   font-weight: 700;
   color: #f8fafc;
+}
+
+.calls-view .call-member-row .call-member-avatar {
+  transition:
+    width 180ms ease-out,
+    height 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calls-view .call-roster-move,
+  .calls-view .call-roster-enter-active,
+  .calls-view .call-member-row .call-member-avatar {
+    transition: none;
+  }
 }
 
 .calls-view .call-member-row.is-pair .call-member-avatar {
