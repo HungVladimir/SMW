@@ -273,7 +273,7 @@ flowchart LR
   State --> Component
 ```
 
-Ví dụ ở `CallsView`: `DialerPanel` phát `dial`; View gọi `callService.startCall`. `ActiveCallPanel` phát `mute`/`hangup`/`add-participant`. `DirectoryPanel` phát `call`/`remember`/`favorite`/`clear-search`/`clear-recent`. `AddParticipantModal` chỉ trả danh sách máy lẻ đã chọn. Không component con nào trong luồng này tự tạo token, URL hoặc socket.
+Ví dụ ở `CallsView`: `DialerPanel` phát `dial`; View gọi `callService.startCall`. `ActiveCallPanel` phát `mute`/`hangup`/`add-participant`. `DirectoryPanel` phát `call`/`remember`/`favorite`/`clear-search`/`clear-recent`. `AddParticipantModal` nhờ View tải Yêu thích khi ô tìm kiếm trống. Khi nhập từ ba chữ số, hộp thoại tìm riêng theo phần máy lẻ qua `/api/directory/contacts` với `field=extension_contains`. Kết quả chứa máy lẻ đầy đủ để mời đúng người. Không component con nào trong luồng này tự tạo token, URL hoặc socket.
 
 Ứng dụng là Web SPA dùng chung `smartcall_client_id` trong `localStorage` giữa các tab cùng trình duyệt để khớp với cơ chế refresh token. State module trong RAM thuộc runtime của từng tab.
 

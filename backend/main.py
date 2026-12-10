@@ -458,21 +458,33 @@ async def directory_contacts(
     term: str = Query("", max_length=160),
     department: str = Query("", max_length=160),
     presence: str = Query("", pattern="^(online|offline)?$"),
-    field: str = Query("", pattern="^(name|extension|employee_id|email|department)?$"),
+    field: str = Query("", pattern="^(name|extension|extension_contains|employee_id|email|department)?$"),
     offset: int = Query(0, ge=0, le=10000),
     limit: int = Query(30, ge=1, le=50),
     refresh: bool = False,
     x_auth_token: str = Header(""),
 ):
+    is_web_directory = request.url.path == "/api/directory/contacts"
+    # Chế độ khớp một phần máy lẻ chỉ dùng cho Web, giữ hợp đồng trường tìm kiếm của alias Android.
+    if field == "extension_contains" and not is_web_directory:
+        raise HTTPException(422, detail="Invalid directory search field")
     directory = request.app.state.directory
     owner, token, key, site = await directory.actor_with_site(x_auth_token)
     source_id = str(source) if source else None
     normalized_term = term.strip() if field else term
     # Yêu cầu tìm theo trường quá ngắn vẫn phải kiểm tra quyền đọc nguồn, nhưng không nạp danh bạ.
-    if field and not _is_matchable_directory_field_query(field, normalized_term, department):
+    if field == "extension_contains":
+        matchable = (
+            3 <= len(normalized_term) <= site.extension_digits
+            and normalized_term.isascii()
+            and normalized_term.isdecimal()
+        )
+    else:
+        matchable = _is_matchable_directory_field_query(field, normalized_term, department)
+    if field and not matchable:
         await directory.authorize_source(source_id, token, key, site=site)
         return {"items": [], "limited": False}
-    use_web_sql_search = request.url.path == "/api/directory/contacts" and bool(
+    use_web_sql_search = is_web_directory and bool(
         field or (not presence and (term.strip() or department.strip()))
     )
     sql_total = None

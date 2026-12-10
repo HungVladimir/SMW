@@ -239,6 +239,8 @@ def search_contacts(rows, field, term, department, owner, *, allowed_email_domai
         rows = [row for row in rows if normalize(department_name(row)) == normalize(department)]
     elif field == "extension":
         rows = [row for row in rows if normalize(row.get("number")) == term]
+    elif field == "extension_contains":
+        rows = [row for row in rows if term in normalize(row.get("number"))]
     elif field == "email" and term:
         rows = [row for row in rows if _email_matches_term(search_field(row, "email"), term, allowed_suffixes)]
     elif term:

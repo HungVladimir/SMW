@@ -520,9 +520,10 @@
   "inviteUi": {
     "confirm": "Mời vào cuộc gọi ({count})",
     "empty": "Không có đồng nghiệp trực tuyến nào khả dụng để mời.",
+    "extensionLength": "Nhập từ {min} đến {max} chữ số để tìm máy lẻ.",
+    "favoriteEmpty": "Không có liên hệ yêu thích để mời. Hãy tìm theo tên hoặc máy lẻ.",
     "loading": "Đang tìm đồng nghiệp…",
     "search": "Tìm theo tên, số máy lẻ...",
-    "searchHint": "Nhập tên hoặc máy lẻ để tìm người cần mời.",
     "selectedPeople": "Người đã chọn",
     "title": "Thêm người vào cuộc gọi"
   },

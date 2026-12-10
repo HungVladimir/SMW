@@ -520,9 +520,10 @@
   "inviteUi": {
     "confirm": "Invite to call ({count})",
     "empty": "No colleagues are available to invite.",
+    "extensionLength": "Enter {min} to {max} digits to find an extension.",
+    "favoriteEmpty": "No favorites to invite. Search by name or extension.",
     "loading": "Searching for colleagues…",
     "search": "Search by name or extension…",
-    "searchHint": "Enter a name or extension to find someone to invite.",
     "selectedPeople": "Selected people",
     "title": "Add people to the call"
   },

@@ -85,6 +85,7 @@ WITH contacts AS (
     WHERE CASE $5
         WHEN 'department' THEN department_key = $4
         WHEN 'extension' THEN extension_key = $3
+        WHEN 'extension_contains' THEN STRPOS(extension_key, $3) > 0
         WHEN 'name' THEN $3 <> '' AND STRPOS(name_key, $3) > 0
         WHEN 'employee_id' THEN $3 <> '' AND STRPOS(employee_key, $3) > 0
         WHEN 'email' THEN $3 <> '' AND LEFT($3, 1) <> '@' AND (

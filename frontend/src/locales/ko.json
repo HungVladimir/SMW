@@ -520,9 +520,10 @@
   "inviteUi": {
     "confirm": "통화에 초대 ({count}명)",
     "empty": "초대할 수 있는 온라인 동료가 없습니다.",
+    "extensionLength": "내선 번호를 검색하려면 숫자를 {min}~{max}자리 입력하세요.",
+    "favoriteEmpty": "초대할 즐겨찾기 연락처가 없습니다. 이름 또는 내선 번호로 검색하세요.",
     "loading": "동료 검색 중…",
     "search": "이름 또는 내선 번호 검색…",
-    "searchHint": "초대할 동료의 이름이나 내선 번호를 입력하세요.",
     "selectedPeople": "선택한 사용자",
     "title": "통화에 참여자 추가"
   },

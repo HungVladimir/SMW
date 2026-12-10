@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Yêu thích khi mời thêm người vào cuộc gọi
+
+- Hộp thoại Thêm người hiển thị Yêu thích khi ô tìm kiếm trống. Nhập từ khóa sẽ tìm trong danh bạ chung. Giữ danh sách người đã chọn khi chuyển giữa hai nguồn. Người ngoại tuyến và thành viên đang gọi tiếp tục dùng quy tắc mời hiện có.
+- Hộp thoại Thêm người tìm máy lẻ từ ba chữ số tới độ dài của site. PostgreSQL và danh bạ Dird đều tìm phần số nằm trong máy lẻ, sau đó dùng máy lẻ đầy đủ khi xác nhận mời.
+
 ## Avatar thành viên trong màn đàm thoại
 
 - Màn gọi 1–1 hiện avatar của mình và người bên kia. Màn gọi nhóm lấy danh sách đã kết nối từ snapshot, hiện tối đa bốn avatar và nút `+N` để mở toàn bộ danh sách. Người đang được mời hiện riêng và chưa tính vào số đã kết nối.

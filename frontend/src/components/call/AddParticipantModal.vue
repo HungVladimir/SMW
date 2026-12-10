@@ -41,6 +41,10 @@
         </button>
       </div>
       <div class="add-participant-list">
+        <h3 v-if="showingFavorites" class="add-favorites-title">
+          <UiIcon name="star" aria-hidden="true" />
+          {{ t('directoryUi.favorites') }}
+        </h3>
         <p v-if="results.notice.value" class="add-participant-notice" role="status">
           {{ results.notice.value }}
         </p>
@@ -48,7 +52,7 @@
           v-if="results.loading.value && !availableAddParticipants.length"
           class="add-participant-empty"
         >
-          <p>{{ t('inviteUi.loading') }}</p>
+          <p>{{ showingFavorites ? t('directoryUi.loading') : t('inviteUi.loading') }}</p>
         </div>
         <div v-else-if="results.error.value" class="add-participant-empty" role="alert">
           <p>{{ results.error.value }}</p>
@@ -59,11 +63,8 @@
         <div v-else-if="searchHint" class="add-participant-empty">
           <p>{{ searchHint }}</p>
         </div>
-        <div v-else-if="!addParticipantSearch.trim()" class="add-participant-empty">
-          <p>{{ t('inviteUi.searchHint') }}</p>
-        </div>
         <div v-else-if="availableAddParticipants.length === 0" class="add-participant-empty">
-          <p>{{ t('inviteUi.empty') }}</p>
+          <p>{{ showingFavorites ? t('inviteUi.favoriteEmpty') : t('inviteUi.empty') }}</p>
         </div>
         <div
           v-for="c in availableAddParticipants"
@@ -119,7 +120,11 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { ref, computed, watch } from 'vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
-import { DEFAULT_DIRECTORY_EXTENSION_DIGITS, directorySearchHint } from '@/utils/directorySearch.js'
+import {
+  DEFAULT_DIRECTORY_EXTENSION_DIGITS,
+  directorySearchHint,
+  resolveExtensionDigits,
+} from '@/utils/directorySearch.js'
 import { directoryContactName } from '@/utils/contactMapper.js'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 
@@ -138,34 +143,43 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'confirm'])
 const addParticipantSearch = ref('')
+const MIN_INVITE_EXTENSION_SEARCH_DIGITS = 3
 
 const selectedContacts = ref(new Map())
 
-/** Xác định trường tìm kiếm theo chuỗi toàn chữ số hay theo tên nhân viên. */
+/** Bỏ khoảng trắng trước khi quyết định hiển thị Yêu thích hay tìm trong danh bạ. */
+const searchTerm = computed(() => addParticipantSearch.value.trim())
+
+/** Mặc định mở danh sách Yêu thích khi người dùng chưa nhập gì. */
+const showingFavorites = computed(() => !searchTerm.value)
+
+/** Chuỗi toàn chữ số tìm riêng trong máy lẻ. Từ khóa còn lại vẫn tìm theo tên nhân viên. */
 function resolveAddParticipantSearchField() {
-  return /^\d+$/.test(addParticipantSearch.value.trim()) ? 'extension' : 'name'
+  return /^\d+$/.test(searchTerm.value) ? 'extension_contains' : 'name'
 }
 
 /** Chọn tìm theo số hoặc tên dựa trên nội dung người dùng nhập. */
 const searchField = computed(resolveAddParticipantSearchField)
 
-/** Kiểm tra điều kiện độ dài máy lẻ theo site đang dùng hoặc số ký tự tối thiểu khi gõ tên. */
+/** Chỉ tra khi có ít nhất ba chữ số, giới hạn trên theo độ dài máy lẻ của site hiện tại. */
 function computeAddParticipantSearchHint() {
-  return directorySearchHint(
-    searchField.value,
-    addParticipantSearch.value.trim(),
-    props.extensionDigits,
-  )
+  const field = searchField.value
+  const term = searchTerm.value
+  if (field !== 'extension_contains') return directorySearchHint(field, term, props.extensionDigits)
+  const min = MIN_INVITE_EXTENSION_SEARCH_DIGITS
+  const max = resolveExtensionDigits(props.extensionDigits)
+  return term.length >= min && term.length <= max ? '' : t('inviteUi.extensionLength', { min, max })
 }
 
-/** Dùng cùng giới hạn nhập máy lẻ như danh bạ chính. */
+/** Gợi ý nhập thêm số hoặc rút gọn về đúng độ dài khi từ khóa chưa thể tìm. */
 const searchHint = computed(computeAddParticipantSearchHint)
 
-/** Chỉ tìm khi modal đang mở và từ khóa đủ điều kiện. */
+/** Khi mở modal, tải Yêu thích trước. Có từ khóa hợp lệ thì chuyển sang tìm toàn bộ danh bạ. */
 function getQuery() {
-  if (!props.isOpen || searchHint.value || !addParticipantSearch.value.trim()) return null
-  const term = addParticipantSearch.value.trim()
-  return { field: searchField.value, term, callId: props.call?.callId }
+  if (!props.isOpen || searchHint.value) return null
+  const callId = props.call?.callId
+  if (showingFavorites.value) return { tab: 'favorites', callId }
+  return { field: searchField.value, term: searchTerm.value, callId }
 }
 
 /** Nhờ View tải trang qua ContactService. */
@@ -192,7 +206,7 @@ function normalizeExtensionText(value) {
   return String(value || '').trim()
 }
 
-/** Trả về danh sách đồng nghiệp từ kết quả tìm kiếm sau khi loại chính mình và người đã ở trong cuộc gọi. */
+/** Lọc cả Yêu thích lẫn kết quả tìm kiếm để không hiện chính mình hoặc người đã có trong cuộc gọi. */
 function computeAvailableAddParticipants() {
   const myExt = normalizeExtensionText(props.myExtension)
   const activeExt = normalizeExtensionText(props.call?.number)
@@ -400,6 +414,22 @@ const confirmAddParticipants = () => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.calls-view .add-favorites-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 8px;
+  color: #475569;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.calls-view .add-favorites-title svg {
+  width: 14px;
+  height: 14px;
+  color: #a16207;
 }
 
 .calls-view .add-participant-empty {
