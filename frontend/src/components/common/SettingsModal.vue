@@ -51,6 +51,7 @@
           <label class="st-label">{{ t('settingsUi.speakerOutput') }}</label>
           <div class="output-row">
             <select v-model="selectedSpeaker" class="st-select">
+              <option value="default">{{ t('settingsUi.defaultSpeaker') }}</option>
               <option v-for="spk in availableSpeakers" :key="spk.deviceId" :value="spk.deviceId">
                 {{
                   spk.label ||
@@ -60,11 +61,8 @@
                   })
                 }}
               </option>
-              <option v-if="availableSpeakers.length === 0" value="default">
-                {{ t('settingsUi.defaultSpeaker') }}
-              </option>
             </select>
-            <button class="btn-test-sound" @click="testSound">
+            <button class="btn-test-sound" :disabled="testingSpeaker" @click="testSound">
               <UiIcon name="speaker" /> {{ t('settingsUi.testSpeaker') }}
             </button>
           </div>
@@ -83,7 +81,7 @@
 
 <script setup>
 import { t, translateError } from '@/i18n/index.js'
-import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
+import UiIcon from '@/components/common/UiIcon.vue'
 import { useMicrophoneMeter } from '../../composables/useMicrophoneMeter.js'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { phoneAdapter } from '@/services/index.js'
@@ -103,6 +101,8 @@ const availableSpeakers = ref([])
 const selectedMic = ref(localStorage.getItem('smartcall_selected_mic') || 'default')
 const selectedSpeaker = ref(localStorage.getItem('smartcall_selected_speaker') || 'default')
 const saving = ref(false)
+const testingSpeaker = ref(false)
+let speakerTestController = null
 
 /** Chỉ cho phép VU Meter hoạt động khi modal Cài đặt đang mở. */
 function isAudioMeterActive() {
@@ -138,9 +138,9 @@ function mapMicrophoneDevice(device, index) {
   }
 }
 
-/** Kiểm tra thiết bị MediaDeviceInfo là loa hoặc tai nghe đầu ra. */
+/** Lấy loa chỉ định được; lựa chọn mặc định đã có một dòng riêng trong form. */
 function isAudioOutputDevice(device) {
-  return device.kind === 'audiooutput'
+  return device.kind === 'audiooutput' && Boolean(device.deviceId) && device.deviceId !== 'default'
 }
 
 /** Chuẩn hóa thiết bị đầu ra thành mục có ID, tên và số thứ tự để hiển thị trong dropdown. */
@@ -155,6 +155,7 @@ function mapSpeakerDevice(device, index) {
 /** Quét danh sách thiết bị micro/loa thật của máy khách và chọn mặc định nếu chưa có cấu hình. */
 const loadAudioDevices = async () => {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return
+  const context = captureSessionContext()
 
   try {
     // Xin quyền nhẹ để trình duyệt cung cấp nhãn thiết bị đầy đủ (label).
@@ -168,6 +169,7 @@ const loadAudioDevices = async () => {
     }
 
     const devices = await navigator.mediaDevices.enumerateDevices()
+    if (!props.isOpen || !isSessionContextCurrent(context)) return
     const mics = devices.filter(isAudioInputDevice).map(mapMicrophoneDevice)
     const speakers = devices.filter(isAudioOutputDevice).map(mapSpeakerDevice)
 
@@ -177,8 +179,12 @@ const loadAudioDevices = async () => {
     if (mics.length > 0 && (!selectedMic.value || selectedMic.value === 'default')) {
       selectedMic.value = mics[0].deviceId
     }
-    if (speakers.length > 0 && (!selectedSpeaker.value || selectedSpeaker.value === 'default')) {
-      selectedSpeaker.value = speakers[0].deviceId
+    if (selectedSpeaker.value !== 'default') {
+      /** Chỉ giữ đầu ra đã chọn nếu trình duyệt vẫn liệt kê được đúng thiết bị. */
+      function isSelectedSpeaker(speaker) {
+        return speaker.deviceId === selectedSpeaker.value
+      }
+      if (!speakers.some(isSelectedSpeaker)) selectedSpeaker.value = 'default'
     }
   } catch (err) {
     logger.warn('AUDIO', 'Lỗi quét thiết bị âm thanh:', err)
@@ -194,12 +200,20 @@ async function loadAudioDevicesAndStartMeter() {
 /** Khởi động lại phép đo VU meter khi đổi thiết bị micro trong dropdown. */
 const restartMicMeter = () => startMicMeter()
 
+/** Hủy thử loa và giải phóng mic khi đóng Cài đặt hoặc đổi phiên. */
+function stopAudioChecks() {
+  speakerTestController?.abort()
+  speakerTestController = null
+  testingSpeaker.value = false
+  stopMicMeter()
+}
+
 /** Bật hoặc dừng tài nguyên đo micro mỗi khi modal Cài đặt được mở hoặc đóng. */
 function onModalVisibilityChange(isModalOpen) {
   if (isModalOpen) {
     void loadAudioDevicesAndStartMeter()
   } else {
-    stopMicMeter()
+    stopAudioChecks()
   }
 }
 
@@ -211,46 +225,36 @@ function initSettingsOnMount() {
 }
 
 watch(() => props.isOpen, onModalVisibilityChange)
-watch(() => userSessionState.userUuid, stopMicMeter)
+watch(() => userSessionState.userUuid, stopAudioChecks)
 onMounted(initSettingsOnMount)
-onUnmounted(stopMicMeter)
+onUnmounted(stopAudioChecks)
 
 /** Phát âm thanh kiểm tra trên loa được chọn để người dùng xác nhận thiết bị đầu ra. */
-const testSound = () => {
+async function testSound() {
+  if (testingSpeaker.value) return
+  speakerTestController?.abort()
+  const controller = new AbortController()
+  const context = captureSessionContext()
+  speakerTestController = controller
+  testingSpeaker.value = true
   try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const now = ctx.currentTime
-
-    /** Phát một nốt nhạc kiểm tra theo tần số và thứ tự trễ để tạo hợp âm thử loa. */
-    function playTestToneNote(freq, idx) {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = 'sine'
-      osc.frequency.setValueAtTime(freq, now + idx * 0.16)
-      gain.gain.setValueAtTime(0.2, now + idx * 0.16)
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.28)
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start(now + idx * 0.16)
-      osc.stop(now + idx * 0.16 + 0.28)
-    }
-
-    // Chuỗi 3 nốt nhạc C5 - E5 - G5 để kiểm tra loa đầu ra thật.
-    const notes = [523.25, 659.25, 783.99]
-    notes.forEach(playTestToneNote)
-
+    const played = await phoneAdapter.testSpeaker(selectedSpeaker.value, controller.signal)
+    if (!played || controller.signal.aborted || !isSessionContextCurrent(context)) return
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: {
-          message: `${iconGlyphs['speaker']} ${t('settingsUi.playingTone')}`,
-          type: 'info',
-        },
+        detail: { message: t('settingsUi.playingTone'), type: 'info' },
       }),
     )
-  } catch (e) {
-    logger.warn('AUDIO', 'Lỗi thử loa:', e)
+  } catch (error) {
+    if (controller.signal.aborted || !isSessionContextCurrent(context)) return
+    logger.warn('AUDIO', 'Lỗi thử loa:', error)
+    window.dispatchEvent(
+      new CustomEvent('app-toast', {
+        detail: { message: translateError(error, 'settingsUi.speakerTestFailed'), type: 'error' },
+      }),
+    )
+  } finally {
+    if (speakerTestController === controller) testingSpeaker.value = false
   }
 }
 

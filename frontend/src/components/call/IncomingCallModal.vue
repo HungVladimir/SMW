@@ -35,6 +35,10 @@
           </div>
         </div>
 
+        <p v-if="callData?.microphoneIssue" class="incoming-microphone-error" role="alert">
+          {{ t(callData.microphoneIssue) }}
+        </p>
+
         <!-- 4. Cặp nút tròn nổi chuẩn UX (Từ chối & Nghe máy) -->
         <div class="action-footer">
           <!-- Nút Từ chối -->
@@ -54,6 +58,8 @@
             <button
               class="btn-circle btn-accept"
               :title="t('incomingUi.answer')"
+              :disabled="callData?.checkingMicrophone"
+              :aria-busy="Boolean(callData?.checkingMicrophone)"
               @click="handleAccept"
             >
               <div class="btn-pulse-wave"></div>
@@ -131,9 +137,8 @@ function clearIncomingRingState() {
   }
 }
 
-/** Phát yêu cầu nghe máy lên nơi sở hữu cuộc gọi; component không tự quyết định đã connected. */
+/** Phát yêu cầu nghe máy, giữ chuông và hẹn giờ cho tới khi service xác nhận có thể trả lời. */
 function handleAccept() {
-  clearIncomingRingState()
   emit('accept', props.callData)
 }
 
@@ -343,6 +348,18 @@ onUnmounted(cleanupIncomingModalOnUnmount)
 }
 
 /* 4. Chân Card: Cặp nút tròn nổi */
+.incoming-microphone-error {
+  width: 100%;
+  margin: 4px 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .action-footer {
   width: 100%;
   display: flex;
@@ -397,7 +414,12 @@ onUnmounted(cleanupIncomingModalOnUnmount)
   box-shadow: 0 8px 20px -4px rgba(16, 185, 129, 0.45);
 }
 
-.btn-accept:hover {
+.btn-accept:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.btn-accept:hover:not(:disabled) {
   background: linear-gradient(135deg, #059669, #047857);
   box-shadow: 0 10px 24px -4px rgba(5, 150, 105, 0.6);
 }

@@ -8,6 +8,7 @@ import {
 } from '../auth/sessionScope.js'
 import { callState } from '../../state/callState.js'
 import { logger } from '../common/loggerService.js'
+import { notifyDefaultSpeaker } from '../audio/wazoPhone.js'
 
 /** Bỏ qua lỗi promise khi dọn nhánh hoặc hội nghị nền để không làm kẹt vòng đời kết thúc cuộc gọi. */
 function ignoreCallCleanupRejection() {
@@ -17,6 +18,24 @@ function ignoreCallCleanupRejection() {
 /** Kiểm tra thiết bị MediaDeviceInfo hiện tại có phải đầu vào microphone hay không. */
 function isAudioInputDevice(device) {
   return device.kind === 'audioinput'
+}
+
+/** Chọn hướng xử lý dựa trên loại lỗi thiết bị mà trình duyệt trả về. */
+function resolveMicrophoneIssue(error) {
+  switch (error?.name) {
+    case 'NotFoundError':
+      return 'logic.calls.microphoneMissing'
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'logic.calls.microphonePermissionRequired'
+    case 'NotReadableError':
+    case 'OverconstrainedError':
+      return 'logic.calls.microphoneUnavailable'
+    case 'NotSupportedError':
+      return 'logic.calls.microphoneUnsupported'
+    default:
+      return ''
+  }
 }
 
 /** Điều phối cuộc gọi Web và sự kiện SDK; giao việc quản lý hội nghị cho GroupCallService. */
@@ -122,16 +141,13 @@ export class CallService {
         throw localizedError('logic.calls.phoneConnectionCanceled')
       // SDK xóa listener trong connect(); gỡ thế hệ cũ rồi gắn sau khi SDK hoàn tất.
       this.detachPhoneListeners()
-      const microphoneId = localStorage.getItem('smartcall_selected_mic')
+      const speaker = await this.phoneAdapter.resolveStartupSpeaker()
+      assertSessionContext(context)
+      if (generation !== this.connectionGeneration)
+        throw localizedError('logic.calls.phoneConnectionCanceled')
       await this.sdk.Phone.connect({
-        media: {
-          audio:
-            microphoneId && microphoneId !== 'default'
-              ? { deviceId: { exact: microphoneId } }
-              : true,
-          video: false,
-        },
-        audioDeviceOutput: localStorage.getItem('smartcall_selected_speaker') || 'default',
+        media: this.phoneAdapter.getCallMediaConstraints(),
+        audioDeviceOutput: speaker.speakerId,
       })
       assertSessionContext(context)
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
@@ -141,12 +157,13 @@ export class CallService {
       this.attachPhoneListeners()
       // REGISTERED có thể phát sớm; đọc trạng thái thật thay vì suy từ token.
       if (this.sdk.Phone.phone?.isRegistered?.()) this._onRegisteredHandler()
-      await this.phoneAdapter.applyAudioDevices()
+      const speakerIssue = await this.phoneAdapter.applyStartupSpeaker(speaker)
       assertSessionContext(context)
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu
       // đến muộn sau hủy/đổi phiên.
       if (generation !== this.connectionGeneration)
         throw localizedError('logic.calls.phoneConnectionCanceled')
+      if (speakerIssue) notifyDefaultSpeaker(speakerIssue)
       this.phoneAdapter.disableSdkAutomaticHold()
 
       /** Đọc chính sách phát âm thanh hiện tại mỗi khi SDK chuẩn bị gắn media của một nhánh SIP. */
@@ -1054,12 +1071,49 @@ export class CallService {
     this.finalizeCallTermination('rejected', session)
   }
 
+  /** Kiểm tra quyền và thiết bị trước khi đóng popup, để người dùng còn có thể thử nghe lại. */
+  async checkIncomingMicrophone(incoming, context) {
+    incoming.checkingMicrophone = true
+    incoming.microphoneIssue = ''
+    try {
+      await this.phoneAdapter.checkMicrophone()
+      return true
+    } catch (error) {
+      // Lỗi của hộp thoại cấp quyền có thể về sau khi người gọi đã cúp hoặc phiên đã đổi.
+      if (isSessionContextCurrent(context) && callState.incomingCall === incoming) {
+        incoming.microphoneIssue =
+          resolveMicrophoneIssue(error) || 'logic.calls.microphoneUnavailable'
+      }
+      return false
+    } finally {
+      if (isSessionContextCurrent(context) && callState.incomingCall === incoming) {
+        incoming.checkingMicrophone = false
+      }
+    }
+  }
+
   /** Chuyển sang answering và chờ ACK; giữ lỗi nghe máy khỏi trạng thái connected. */
   async acceptIncomingCall(callData = null) {
     const context = captureSessionContext()
-    const incoming = callData || callState.incomingCall
-    if (!incoming || callState.activeCall) return false
+    const incoming = callState.incomingCall
+    if (
+      !incoming ||
+      (callData && callData !== incoming) ||
+      callState.activeCall ||
+      incoming.checkingMicrophone
+    )
+      return false
+    if (!(await this.checkIncomingMicrophone(incoming, context))) return false
+    // Giữ cuộc gọi ở trạng thái đổ chuông trong khi kiểm tra. Nếu nó đã kết thúc thì không trả lời muộn.
+    if (
+      !isSessionContextCurrent(context) ||
+      callState.incomingCall !== incoming ||
+      callState.activeCall
+    )
+      return false
+
     const session = incoming.rawSession || incoming.session || this.currentCallSession
+    const generation = this.callGeneration
     const active = {
       session,
       callId: `rec-${Date.now()}`,
@@ -1089,21 +1143,27 @@ export class CallService {
       assertSessionContext(context)
       return callState.activeCall?.callId === active.callId
     } catch (err) {
-      // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
-      // muộn sau hủy/đổi phiên.
-      if (isSessionContextCurrent(context) && callState.activeCall?.callId === active.callId) {
-        this.finalizeCallTermination('failed', session, true)
-        window.dispatchEvent(
-          new CustomEvent('app-toast', {
-            detail: {
-              type: 'error',
-              message: err.messageKey
+      if (!isSessionContextCurrent(context)) return false
+      const ownsActiveCall = callState.activeCall?.callId === active.callId
+      const microphoneIssue = resolveMicrophoneIssue(err)
+      // Event SDK có thể dọn đúng nhánh trước khi Promise trả lỗi mic. Vẫn báo lỗi thiết bị,
+      // nhưng bỏ kết quả muộn nếu đã có cuộc gọi mới hoặc đã dọn thêm một thế hệ khác.
+      const justCleanedUp =
+        this.callGeneration === generation + 1 && !callState.activeCall && !callState.incomingCall
+      if (!ownsActiveCall && !(microphoneIssue && justCleanedUp)) return false
+      if (ownsActiveCall) this.finalizeCallTermination('failed', session, true)
+      window.dispatchEvent(
+        new CustomEvent('app-toast', {
+          detail: {
+            type: 'error',
+            message: microphoneIssue
+              ? t(microphoneIssue)
+              : err?.messageKey
                 ? t('logic.calls.answerFailed', { reason: translateError(err) })
                 : t('logic.calls.answerUnknown'),
-            },
-          }),
-        )
-      }
+          },
+        }),
+      )
       return false
     }
   }

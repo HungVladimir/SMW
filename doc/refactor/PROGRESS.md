@@ -1,5 +1,25 @@
 # Nhật ký refactor SmartCall Web
 
+## Chọn và thử loa trên Web
+
+- Nút Thử loa định tuyến ba nốt thử vào đúng thiết bị đang chọn trong Cài đặt. Luôn có lựa chọn theo loa mặc định của hệ thống. Khi cất hộp cài đặt, dừng thẻ phát và giải phóng tài nguyên âm thử.
+- Xác minh loa trước khi lưu hoặc khởi tạo kết nối thoại. Nếu loa đã lưu không dùng được, đăng ký thoại bằng loa mặc định và báo lý do. Đổi loa giữa cuộc gọi đồng bộ cả thẻ phát của SDK lẫn thẻ dự phòng.
+
+## Báo lỗi micro khi nghe máy
+
+- Kiểm tra micro đã chọn trước khi nhận cuộc gọi đến. Popup báo rõ khi thiếu mic, thiếu quyền hoặc thiết bị không mở được. Người dùng có thể thử lại trong thời gian đầu dây kia vẫn chờ.
+- Giữ thời hạn đổ chuông khi chờ thiết bị hoặc quyền truy cập. Hủy kết quả cũ khi đổi phiên hoặc cuộc gọi đã kết thúc. Lỗi mic trả về ngay sau khi SDK dọn cuộc gọi vẫn hiện một toast.
+
+## Đồng bộ màu khung Web và Admin
+
+- Header Web và Admin dùng cùng màu xanh than. Sidebar dùng xanh xám đậm, tăng tương phản cho mục đang mở và thêm viền focus khi điều hướng bằng bàn phím.
+- Bộ chọn ngôn ngữ dùng nút và menu tối trên header Web và Admin, mặc định sáng trên các màn còn lại. Các màu chung nằm trong `frontend/src/assets/shell-theme.css`.
+
+## Việc để sau — Thông báo xung đột khi cấp tài khoản tổng đài
+
+- Ngày 11/12/2026, Web đã qua xác nhận chứng chỉ và gọi cấp phiên. Tổng đài trả HTTP 400 cho `POST /api/confd/1.1/users`, với `409 Conflict` trong nội dung. Backend trả `WAZO_REQUEST_FAILED` nên Web hiện lỗi chung. Người vận hành xác nhận tạo được tài khoản sau khi xóa Auth Identity còn sót trong **Credentials → Identities**.
+- Khi xử lý, phân biệt xung đột `409` trực tiếp và `400` bọc `409` ở bước tạo user. Đề xuất dùng mã tra cứu chung giữa Web và log backend, ghi site, bước và mã HTTP gốc. Chỉ nêu Identity mồ côi và hướng xử lý khi đã đối chiếu được dữ liệu. Kiểm tra hợp đồng API Android trước khi đổi cách ánh xạ lỗi dùng chung.
+
 ## Phân trang lịch sử quản trị
 
 - Phê duyệt, từ chối và chuyển site thành công hiển thị toast chung tự ẩn sau 4 giây. Thông tin lỗi vẫn hiển thị tại tab tương ứng.
