@@ -4,6 +4,7 @@
 
 - Phê duyệt, từ chối và chuyển site thành công hiển thị toast chung tự ẩn sau 4 giây. Thông tin lỗi vẫn hiển thị tại tab tương ứng.
 - Console chỉ tải 20 bản ghi lịch sử đã phê duyệt hoặc đã xử lý mỗi trang từ PostgreSQL. Huy hiệu hiển thị tổng bản ghi và bộ lọc site phê duyệt đưa lịch sử về trang đầu.
+- Hai tab lịch sử tìm theo email, tên hoặc mã nhân viên trước khi chia trang. Áp dụng hoặc xóa từ khóa sẽ về trang đầu và giữ bộ lọc site hiện tại.
 
 ## Yêu thích khi mời thêm người vào cuộc gọi
 

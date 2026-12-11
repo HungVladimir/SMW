@@ -812,6 +812,7 @@ async def admin_list_approvals(
     request: Request,
     site: str = Query("", max_length=64),
     history_page: int | None = Query(None, ge=1),
+    history_query: str = Query("", max_length=160),
 ):
     await require_admin_session(request)
     settings = request.app.state.settings
@@ -821,8 +822,9 @@ async def admin_list_approvals(
     else:
         tenants = list(dict.fromkeys(item.tenant_uuid for item in settings.get_sites() if item.tenant_uuid))
     store = request.app.state.store
-    if history_page is not None:
-        items, paging = await store.list_registration_approval_page(tenants, history_page)
+    keyword = history_query.strip()
+    if history_page is not None or keyword:
+        items, paging = await store.list_registration_approval_page(tenants, history_page or 1, keyword)
     else:
         items = await store.list_registration_approvals(tenants) if tenants else []
         paging = {}
@@ -883,6 +885,7 @@ async def admin_list_site_changes(
     request: Request,
     status: str = Query("", max_length=64),
     history_page: int | None = Query(None, ge=1),
+    history_query: str = Query("", max_length=160),
 ):
     await require_admin_session(request)
     settings = request.app.state.settings
@@ -891,8 +894,9 @@ async def admin_list_site_changes(
     if any(item not in allowed_statuses for item in requested_statuses):
         fail("SITE_CHANGE_STATUS_INVALID", "Trạng thái lọc yêu cầu chuyển site không hợp lệ.", 400)
     store = request.app.state.store
-    if history_page is not None:
-        items, paging = await store.list_site_change_page(requested_statuses, history_page)
+    keyword = history_query.strip()
+    if history_page is not None or keyword:
+        items, paging = await store.list_site_change_page(requested_statuses, history_page or 1, keyword)
     else:
         items = await store.list_site_change_requests(
             status=",".join(requested_statuses) if requested_statuses else None,

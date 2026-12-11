@@ -186,11 +186,12 @@ function readAdminHistoryList(data) {
 }
 
 /** Đọc hàng chờ và lịch sử phê duyệt, có thể lọc theo site và lấy một trang lịch sử. */
-export async function fetchAdminApprovals(site = '', historyPage) {
+export async function fetchAdminApprovals(site = '', historyPage, historyQuery = '') {
   const cleanSite = String(site || '').trim()
   const params = new URLSearchParams()
   if (cleanSite) params.set('site', cleanSite)
   if (historyPage) params.set('history_page', historyPage)
+  if (historyQuery) params.set('history_query', historyQuery)
   const query = params.toString()
   return readAdminHistoryList(await requestAdmin(query ? '/approvals?' + query : '/approvals'))
 }
@@ -220,11 +221,12 @@ export async function rejectAdminRegistration(email, csrfToken = '', site = '') 
 }
 
 /** Đọc yêu cầu chuyển site, có thể lọc trạng thái và phân trang phần đã xử lý. */
-export async function fetchAdminSiteChanges(status = '', historyPage) {
+export async function fetchAdminSiteChanges(status = '', historyPage, historyQuery = '') {
   const cleanStatus = String(status || '').trim()
   const params = new URLSearchParams()
   if (cleanStatus) params.set('status', cleanStatus)
   if (historyPage) params.set('history_page', historyPage)
+  if (historyQuery) params.set('history_query', historyQuery)
   const query = params.toString()
   return readAdminHistoryList(
     await requestAdmin(query ? '/site-changes?' + query : '/site-changes'),

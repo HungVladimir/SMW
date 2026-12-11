@@ -545,8 +545,8 @@ class Store:
         )
         return [_serialize_approval_row(row) for row in rows]
 
-    # Đọc toàn bộ hàng chờ theo site và đúng một trang tài khoản đã phê duyệt.
-    async def list_registration_approval_page(self, tenants, history_page):
+    # Đọc hàng chờ theo site và lọc lịch sử đã phê duyệt trước khi đếm hoặc cắt trang.
+    async def list_registration_approval_page(self, tenants, history_page, keyword=""):
         if not tenants:
             return [], _admin_history_paging(0, history_page)
         schema = self.pg.schema
@@ -560,17 +560,29 @@ class Store:
         count = await self.pg.fetchrow(
             f"""SELECT COUNT(*) AS total
             FROM {schema}.sso_registration_requests
-            WHERE tenant = ANY($1::text[]) AND approved = TRUE""",
+            WHERE tenant = ANY($1::text[]) AND approved = TRUE
+              AND (
+                  STRPOS(LOWER(email), LOWER($2)) > 0
+                  OR STRPOS(LOWER(name), LOWER($2)) > 0
+                  OR STRPOS(employee_id, $2) > 0
+              )""",
             tenants,
+            keyword,
         )
         paging = _admin_history_paging(count["total"], history_page)
         history = await self.pg.fetch(
             f"""SELECT *
             FROM {schema}.sso_registration_requests
             WHERE tenant = ANY($1::text[]) AND approved = TRUE
+              AND (
+                  STRPOS(LOWER(email), LOWER($2)) > 0
+                  OR STRPOS(LOWER(name), LOWER($2)) > 0
+                  OR STRPOS(employee_id, $2) > 0
+              )
             ORDER BY updated_at DESC, created_at DESC, email ASC, tenant ASC
-            LIMIT $2 OFFSET $3""",
+            LIMIT $3 OFFSET $4""",
             tenants,
+            keyword,
             ADMIN_HISTORY_PAGE_SIZE,
             (paging["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
         )
@@ -833,8 +845,8 @@ class Store:
         )
         return [_serialize_row_dict(row) for row in rows]
 
-    # Giữ hàng chờ và yêu cầu cần thử lại, chỉ lấy một trang cho trạng thái đã xử lý.
-    async def list_site_change_page(self, statuses, history_page):
+    # Giữ hàng chờ và lọc lịch sử các trạng thái đã xử lý trước khi chia trang.
+    async def list_site_change_page(self, statuses, history_page, keyword=""):
         schema = self.pg.schema
         pending_statuses = [status for status in ("pending", "migration_partial") if not statuses or status in statuses]
         history_statuses = [status for status in ("approved", "rejected") if not statuses or status in statuses]
@@ -848,17 +860,29 @@ class Store:
         count = await self.pg.fetchrow(
             f"""SELECT COUNT(*) AS total
             FROM {schema}.site_change_requests
-            WHERE status = ANY($1::text[])""",
+            WHERE status = ANY($1::text[])
+              AND (
+                  STRPOS(LOWER(email), LOWER($2)) > 0
+                  OR STRPOS(LOWER(name), LOWER($2)) > 0
+                  OR STRPOS(employee_id, $2) > 0
+              )""",
             history_statuses,
+            keyword,
         )
         paging = _admin_history_paging(count["total"], history_page)
         history = await self.pg.fetch(
             f"""SELECT *
             FROM {schema}.site_change_requests
             WHERE status = ANY($1::text[])
+              AND (
+                  STRPOS(LOWER(email), LOWER($2)) > 0
+                  OR STRPOS(LOWER(name), LOWER($2)) > 0
+                  OR STRPOS(employee_id, $2) > 0
+              )
             ORDER BY updated_at DESC, created_at DESC, id ASC
-            LIMIT $2 OFFSET $3""",
+            LIMIT $3 OFFSET $4""",
             history_statuses,
+            keyword,
             ADMIN_HISTORY_PAGE_SIZE,
             (paging["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
         )

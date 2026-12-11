@@ -441,6 +441,11 @@
             </div>
           </div>
 
+          <AdminHistorySearch
+            v-if="approvalSubTab === 'approved'"
+            :keyword="approvalHistoryKeyword"
+            @search="searchApprovalHistory"
+          />
           <div v-if="approvalError" class="admin-alert is-error" role="alert">
             <UiIcon name="warning-outline" class="admin-alert-icon" />
             <span>{{ renderAdminMessage(approvalError) }}</span>
@@ -459,7 +464,9 @@
               t(
                 approvalSubTab === 'pending'
                   ? 'admin.noPendingApprovals'
-                  : 'admin.noApprovedAccounts',
+                  : approvalHistoryKeyword
+                    ? 'admin.historyNoMatches'
+                    : 'admin.noApprovedAccounts',
               )
             }}
           </div>
@@ -621,6 +628,11 @@
             </div>
           </div>
 
+          <AdminHistorySearch
+            v-if="siteChangeSubTab === 'processed'"
+            :keyword="siteChangeHistoryKeyword"
+            @search="searchSiteChangeHistory"
+          />
           <div v-if="siteChangeError" class="admin-alert is-error" role="alert">
             <UiIcon name="warning-outline" class="admin-alert-icon" />
             <span>{{ renderAdminMessage(siteChangeError) }}</span>
@@ -639,7 +651,9 @@
               t(
                 siteChangeSubTab === 'pending'
                   ? 'admin.noPendingSiteChanges'
-                  : 'admin.noProcessedSiteChanges',
+                  : siteChangeHistoryKeyword
+                    ? 'admin.historyNoMatches'
+                    : 'admin.noProcessedSiteChanges',
               )
             }}
           </div>
@@ -950,6 +964,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
+import AdminHistorySearch from '@/components/common/AdminHistorySearch.vue'
 import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
@@ -1026,6 +1041,7 @@ const approvalSubTab = ref('pending')
 const selectedApprovalSite = ref('')
 const approvals = ref([])
 const approvalHistory = ref(null)
+const approvalHistoryKeyword = ref('')
 const loadingApprovals = ref(false)
 const approvalError = ref(null)
 const pendingApprovalKeys = ref({})
@@ -1034,6 +1050,7 @@ const confirmingRejectKey = ref('')
 const siteChangeSubTab = ref('pending')
 const siteChanges = ref([])
 const siteChangeHistory = ref(null)
+const siteChangeHistoryKeyword = ref('')
 const loadingSiteChanges = ref(false)
 const siteChangeError = ref(null)
 const pendingSiteChangeIds = ref({})
@@ -1158,11 +1175,13 @@ function resetAdminConsoleState() {
   selectedApprovalSite.value = ''
   approvals.value = []
   approvalHistory.value = null
+  approvalHistoryKeyword.value = ''
   approvalError.value = null
   confirmingRejectKey.value = ''
   pendingApprovalKeys.value = {}
   siteChanges.value = []
   siteChangeHistory.value = null
+  siteChangeHistoryKeyword.value = ''
   siteChangeError.value = null
   confirmingSiteChangeAction.value = null
   siteChangeRejectReason.value = ''
@@ -1694,9 +1713,19 @@ function loadApprovalHistoryPage(page) {
   void refreshApprovals(true, page)
 }
 
+/** Đổi từ khóa lịch sử, giữ hàng chờ và quay về trang đầu của kết quả mới. */
+function searchApprovalHistory(keyword) {
+  if (keyword === approvalHistoryKeyword.value) return
+  approvalHistoryKeyword.value = keyword
+  approvalHistory.value = null
+  approvals.value = approvals.value.filter(isPendingApproval)
+  void refreshApprovals(true, 1)
+}
+
 /** Tải hàng chờ và trang lịch sử hiện tại theo bộ lọc site đang chọn. */
 async function refreshApprovals(force = false, page = approvalHistory.value?.page || 1) {
   const requestedSite = selectedApprovalSite.value
+  const keyword = approvalHistoryKeyword.value
   /** Tăng token lượt tải phê duyệt để loại phản hồi cũ đến muộn. */
   function bumpApprovalToken() {
     return ++approvalRequestToken
@@ -1707,7 +1736,7 @@ async function refreshApprovals(force = false, page = approvalHistory.value?.pag
   }
   /** Gọi API đọc danh sách yêu cầu phê duyệt theo site đã chọn lúc gửi request. */
   function executeFetchApprovals() {
-    return fetchAdminApprovals(requestedSite, page)
+    return fetchAdminApprovals(requestedSite, page, keyword)
   }
   /** Chỉ cập nhật danh sách khi bộ lọc site chưa đổi trong lúc chờ mạng. */
   function applyApprovalsData(data) {
@@ -1890,8 +1919,18 @@ function loadSiteChangeHistoryPage(page) {
   void refreshSiteChanges(true, page)
 }
 
+/** Đổi từ khóa phần Đã xử lý, giữ yêu cầu đang chờ và bắt đầu lại từ trang đầu. */
+function searchSiteChangeHistory(keyword) {
+  if (keyword === siteChangeHistoryKeyword.value) return
+  siteChangeHistoryKeyword.value = keyword
+  siteChangeHistory.value = null
+  siteChanges.value = siteChanges.value.filter(isPendingSiteChange)
+  void refreshSiteChanges(true, 1)
+}
+
 /** Tải hàng chờ và một trang lịch sử chuyển site. */
 async function refreshSiteChanges(force = false, page = siteChangeHistory.value?.page || 1) {
+  const keyword = siteChangeHistoryKeyword.value
   /** Tăng token lượt tải chuyển site để loại phản hồi cũ đến muộn. */
   function bumpSiteChangeToken() {
     return ++siteChangeRequestToken
@@ -1902,7 +1941,7 @@ async function refreshSiteChanges(force = false, page = siteChangeHistory.value?
   }
   /** Gọi API với số trang tại thời điểm gửi để lượt phản hồi khớp đúng yêu cầu. */
   function executeFetchSiteChanges() {
-    return fetchAdminSiteChanges('', page)
+    return fetchAdminSiteChanges('', page, keyword)
   }
   /** Cập nhật danh sách yêu cầu chuyển site sau khi phản hồi hợp lệ. */
   function applySiteChangesData(data) {

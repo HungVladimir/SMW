@@ -241,6 +241,8 @@ Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên t
 
 Trong tab Phê duyệt và Chuyển site, View hiển thị toast sau khi thao tác thành công. Console gửi `history_page` khi đọc danh sách để nhận toàn bộ hàng chờ, tối đa 20 bản ghi lịch sử của trang đang xem và tổng số bản ghi lịch sử. `AdminHistoryPager` chỉ phát yêu cầu đổi trang sang View.
 
+`AdminHistorySearch` chỉ xuất hiện ở **Đã phê duyệt** và **Đã xử lý**. View gửi `history_query` để PostgreSQL tra email, tên hoặc mã nhân viên trong lịch sử trước khi đếm và phân trang. Bộ lọc site vẫn áp dụng và hàng chờ không bị lọc theo từ khóa lịch sử.
+
 Tab **Phiên bản App** (`#admin-tab-releases`) dùng component `AdminReleasesPanel.vue` hiển thị form phát hành APK (nhập `versionCode`, `versionName`, ghi chú, cờ `forceUpdate`, chọn tệp `.apk` qua `shallowRef`, thanh tiến trình `%`), thẻ `API Check Update` sao chép endpoint + preview JSON thực tế từ `/api/v1/check-update` (`releaseService.js`) và bảng lịch sử 5 cột với nút tải/xác nhận xóa tại chỗ. `AdminView.vue` gọi `fetchAdminReleases()`, `uploadAdminRelease()` (stream nhị phân qua `XMLHttpRequest` kèm `X-CSRF-Token`) và `deleteAdminRelease()` trong `adminApi.js`, đồng thời kiểm tra ACK (`result?.release?.id`, `result?.deleted === true`) và dọn `AbortController`/timer khi rời màn quản trị. Trang công khai `/download` (`DownloadView.vue`) đọc trực tiếp `fetchLatestAppRelease()` từ `releaseService.js` để hiển thị phiên bản mới nhất, kích thước, ngày phát hành, ghi chú cập nhật và nút tải APK mà không cần đăng nhập SSO.
 
 ### Thêm hoặc sửa chữ hiển thị
