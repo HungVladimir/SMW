@@ -51,7 +51,7 @@
         </div>
       </div>
 
-      <LanguageSelector compact />
+      <LanguageSelector compact dark />
 
       <!-- Nút Cài đặt hệ thống -->
       <button
@@ -84,6 +84,7 @@ import { t } from '@/i18n/index.js'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { ref, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import '@/assets/shell-theme.css'
 import { authService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
 import { userSessionState } from '@/state/sessionState.js'
@@ -216,14 +217,14 @@ const updatePresence = async () => {
 
 <style scoped>
 .app-header {
-  background-color: #1e2227;
-  color: white;
+  background-color: var(--shell-header-bg);
+  color: var(--shell-text);
   height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 20px;
-  border-bottom: 1px solid #343a40;
+  border-bottom: 1px solid var(--shell-divider);
   flex-shrink: 0;
   z-index: 100;
   position: relative;
@@ -241,7 +242,7 @@ const updatePresence = async () => {
   gap: 8px;
   font-weight: 700;
   font-size: 1.25rem;
-  color: #64b5f6;
+  color: var(--shell-accent);
   cursor: pointer;
 }
 
@@ -342,30 +343,29 @@ const updatePresence = async () => {
 .user-name {
   font-size: 0.88rem;
   font-weight: 600;
-  color: #e2e8f0;
+  color: var(--shell-text);
 }
 
 .status-select {
-  background: #2d333b;
+  background: var(--shell-control-bg);
   color: #48bb78;
-  border: 1px solid #444c56;
+  border: 1px solid var(--shell-control-border);
   border-radius: 14px;
   padding: 3px 8px;
   font-size: 0.75rem;
   font-weight: 600;
-  outline: none;
   cursor: pointer;
 }
 
 .status-select option {
-  background: #1e2227;
-  color: white;
+  background: var(--shell-control-bg);
+  color: var(--shell-text);
 }
 
 .btn-settings-header {
-  background: #2d333b;
-  border: 1px solid #444c56;
-  color: #cbd5e1;
+  background: var(--shell-control-bg);
+  border: 1px solid var(--shell-control-border);
+  color: var(--shell-text);
   padding: 5px 12px;
   border-radius: 6px;
   font-size: 0.8rem;
@@ -378,9 +378,15 @@ const updatePresence = async () => {
 }
 
 .btn-settings-header:hover {
-  background: #384252;
+  background: var(--shell-control-hover-bg);
   color: white;
-  border-color: #64b5f6;
+  border-color: var(--shell-accent);
+}
+
+.status-select:focus-visible,
+.btn-settings-header:focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 2px;
 }
 
 .btn-logout-header {

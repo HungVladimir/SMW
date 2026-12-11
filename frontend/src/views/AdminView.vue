@@ -16,7 +16,7 @@
           <span class="admin-brand-title">{{ t('brand.name') }}</span>
           <span class="admin-badge">{{ t('admin.badge') }}</span>
         </div>
-        <LanguageSelector compact />
+        <LanguageSelector compact dark />
       </header>
 
       <main class="admin-login-wrapper">
@@ -70,7 +70,7 @@
             <UiIcon name="logout-outline" class="admin-btn-icon" />
             <span>{{ t(loggingOut ? 'admin.logoutPending' : 'common.signOut') }}</span>
           </button>
-          <LanguageSelector compact />
+          <LanguageSelector compact dark />
         </div>
       </header>
 
@@ -951,6 +951,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import '@/assets/shell-theme.css'
 import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import AdminHistorySearch from '@/components/common/AdminHistorySearch.vue'
@@ -2571,13 +2572,13 @@ onUnmounted(cleanupAdminView)
   min-height: 58px;
   height: auto;
   padding: 8px 24px;
-  background: #1e293b;
-  color: #f8fafc;
+  background: var(--shell-header-bg);
+  color: var(--shell-text);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 1px solid #334155;
+  border-bottom: 1px solid var(--shell-divider);
 }
 
 .admin-brand {
@@ -2627,8 +2628,8 @@ onUnmounted(cleanupAdminView)
   min-height: 40px;
   padding: 4px 12px 4px 4px;
   border-radius: 999px;
-  background: #334155;
-  color: #e2e8f0;
+  background: var(--shell-control-hover-bg);
+  color: var(--shell-text);
   font-size: 0.84rem;
   font-weight: 600;
   line-height: 1.2;

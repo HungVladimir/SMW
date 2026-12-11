@@ -1,0 +1,13 @@
+:root {
+  --shell-header-bg: #1e293b;
+  --shell-sidebar-bg: #243247;
+  --shell-divider: #334155;
+  --shell-text: #e2e8f0;
+  --shell-muted-text: #b8c6d8;
+  --shell-accent: #93c5fd;
+  --shell-control-bg: #273449;
+  --shell-control-hover-bg: #334155;
+  --shell-control-border: #52637a;
+  --shell-control-selected-text: #bfdbfe;
+  --shell-nav-selected-bg: #1d4ed8;
+}

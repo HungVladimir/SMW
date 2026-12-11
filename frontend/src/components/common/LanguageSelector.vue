@@ -2,7 +2,7 @@
   <details
     ref="menu"
     class="language-selector"
-    :class="{ 'language-selector--compact': compact }"
+    :class="{ 'language-selector--compact': compact, 'language-selector--dark': dark }"
     @keydown.esc.stop.prevent="closeAndFocus"
     @focusout="closeWhenFocusLeaves"
   >
@@ -33,10 +33,11 @@
 
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
+import '@/assets/shell-theme.css'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { language, setLanguage, supportedLanguages, t } from '@/i18n/index.js'
 
-defineProps({ compact: Boolean })
+defineProps({ compact: Boolean, dark: Boolean })
 
 const menu = ref(null)
 const trigger = ref(null)
@@ -76,10 +77,29 @@ onUnmounted(stopListeningForOutsideClick)
 
 <style scoped>
 .language-selector {
+  --language-text: #1e3a5f;
+  --language-trigger-bg: #f8fafc;
+  --language-menu-bg: #fff;
+  --language-border: #cbd5e1;
+  --language-hover-bg: #eff6ff;
+  --language-selected-bg: #dbeafe;
+  --language-selected-text: #1d4ed8;
+  --language-focus: #2563eb;
   position: relative;
   flex: none;
-  color: #1e3a5f;
+  color: var(--language-text);
   font-size: 0.875rem;
+}
+
+.language-selector--dark {
+  --language-text: var(--shell-text);
+  --language-trigger-bg: var(--shell-control-bg);
+  --language-menu-bg: var(--shell-control-bg);
+  --language-border: var(--shell-control-border);
+  --language-hover-bg: var(--shell-control-hover-bg);
+  --language-selected-bg: var(--shell-control-hover-bg);
+  --language-selected-text: var(--shell-control-selected-text);
+  --language-focus: var(--shell-accent);
 }
 
 .language-selector__trigger {
@@ -89,9 +109,9 @@ onUnmounted(stopListeningForOutsideClick)
   gap: 8px;
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid #cfdef1;
+  border: 1px solid var(--language-border);
   border-radius: 9px;
-  background: #eff5ff;
+  background: var(--language-trigger-bg);
   font-weight: 650;
   cursor: pointer;
   list-style: none;
@@ -114,11 +134,6 @@ onUnmounted(stopListeningForOutsideClick)
   transform: translateY(-2px) rotate(45deg);
 }
 
-.language-selector[open] .language-selector__trigger {
-  border-color: #93b8ec;
-  background: #dbeafe;
-}
-
 .language-selector__menu {
   position: absolute;
   z-index: 20;
@@ -127,10 +142,10 @@ onUnmounted(stopListeningForOutsideClick)
   min-width: 132px;
   margin: 0;
   padding: 4px;
-  border: 1px solid #cfdef1;
+  border: 1px solid var(--language-border);
   border-radius: 10px;
-  background: #f3f7fd;
-  box-shadow: 0 8px 22px #1e3a5f24;
+  background: var(--language-menu-bg);
+  box-shadow: 0 8px 22px #0f172a29;
   list-style: none;
 }
 
@@ -154,18 +169,23 @@ onUnmounted(stopListeningForOutsideClick)
 
 .language-selector__option:hover,
 .language-selector__trigger:hover {
-  background: #e3efff;
+  background: var(--language-hover-bg);
 }
 
+.language-selector[open] .language-selector__trigger,
 .language-selector__option[aria-pressed='true'] {
-  background: #dbeafe;
-  color: #1d4ed8;
+  background: var(--language-selected-bg);
+  color: var(--language-selected-text);
   font-weight: 650;
+}
+
+.language-selector[open] .language-selector__trigger {
+  border-color: var(--language-focus);
 }
 
 .language-selector__trigger:focus-visible,
 .language-selector__option:focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--language-focus);
   outline-offset: 1px;
 }
 

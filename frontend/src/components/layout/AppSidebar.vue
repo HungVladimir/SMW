@@ -32,6 +32,7 @@
 </template>
 
 <script setup>
+import '@/assets/shell-theme.css'
 import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 </script>
@@ -39,11 +40,11 @@ import UiIcon from '@/components/common/UiIcon.vue'
 <style scoped>
 .app-sidebar {
   width: 220px;
-  background: #262c34;
+  background: var(--shell-sidebar-bg);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  border-right: 1px solid #1a1e24;
+  border-right: 1px solid var(--shell-divider);
   user-select: none;
   height: 100%;
 }
@@ -63,7 +64,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  color: #94a3b8;
+  color: var(--shell-muted-text);
   border-radius: 8px;
   text-decoration: none;
   cursor: pointer;
@@ -73,15 +74,19 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .nav-btn:hover {
-  background: #323a45;
+  background: var(--shell-control-hover-bg);
   color: white;
 }
 
+.nav-btn:focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 2px;
+}
+
 .nav-btn.active {
-  background: #1e88e5;
+  background: var(--shell-nav-selected-bg);
   color: white;
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(30, 136, 229, 0.4);
 }
 
 .nav-btn .icon {
@@ -92,9 +97,9 @@ import UiIcon from '@/components/common/UiIcon.vue'
 
 .sidebar-footer {
   padding: 10px 12px;
-  border-top: 1px solid #1a1e24;
+  border-top: 1px solid var(--shell-divider);
   font-size: 0.72rem;
-  background: #1e232a;
+  background: var(--shell-header-bg);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -107,7 +112,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .dept-line {
-  color: #38bdf8;
+  color: var(--shell-accent);
   font-size: 0.69rem;
   font-weight: 600;
   margin-top: 1px;
@@ -123,7 +128,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
     height: 56px;
     flex-direction: row;
     border-right: none;
-    border-top: 1px solid #1a1e24;
+    border-top: 1px solid var(--shell-divider);
     box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.2);
     z-index: 100;
   }
