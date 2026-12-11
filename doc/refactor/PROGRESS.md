@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Thông báo cuộc gọi trên Windows
+
+- Cài đặt có mục bật hoặc tắt thông báo cuộc gọi. Web xin quyền khi người dùng bấm bật và lưu lựa chọn trên trình duyệt.
+- Khi tab SmartCall còn mở, đã đăng nhập và không ở trước mắt, mỗi cuộc gọi đang đổ chuông có tối đa một banner hệ thống. Bấm banner để quay lại popup, không tự nghe máy. Banner tự đóng khi trang về trước mắt, cuộc gọi kết thúc hoặc phiên đóng.
+
 ## Tab Sự cố quản trị
 
 - Admin và Super Admin xem cùng danh sách sự cố theo site, thời gian, nhóm chức năng, mã lỗi hoặc mã tra cứu. Mỗi trang tải tối đa 20 dòng. Chi tiết gồm HTTP SmartCall, HTTP dịch vụ, bước xử lý và hướng dẫn theo loại lỗi.

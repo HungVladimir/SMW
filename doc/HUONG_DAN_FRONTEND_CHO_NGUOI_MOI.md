@@ -462,6 +462,8 @@ Bấm Nghe máy phát `accept` từ modal để `App.vue` gọi `acceptIncomingC
 
 Bấm Từ chối hoặc hết thời gian đổ chuông đi qua `rejectIncomingCall` / `missIncomingCall` và cleanup (`CallService` xóa `incomingCall`/`currentCallSession` rồi phát `playCallEndedTone()` một lần duy nhất; modal chỉ dừng chuông đến và timer). Nếu đang bận, `rejectBusyIncomingCall()` gọi `callSession.reject()` hoặc trực tiếp `sdk.Phone.reject(callSession)` (không gọi `callService.rejectSdkCall()` để tránh tắt âm chờ hoặc ngắt cuộc gọi đi đang hoạt động) và ghi CDR nhỡ.
 
+`App.vue` đưa phiên SIP đang đổ chuông vào `useIncomingCallNotification`. Khi người dùng đã bật trong Cài đặt và cấp quyền cho trang, composable mở một banner hệ thống nếu tab bị ẩn hoặc cửa sổ mất tiêu điểm. Bấm banner chỉ đưa tab về trước mắt để dùng popup nghe máy. Banner đóng theo vòng đời cuộc gọi và phiên đăng nhập. Đây là thông báo từ tab đang chạy, không cần đăng ký Web Push.
+
 ### Mute DTMF và cúp máy
 
 toggleMute đổi trạng thái microphone và gọi SDK mute/unmute. DTMF là các phím tín hiệu gửi vào cuộc gọi đang diễn ra, chẳng hạn chọn menu tổng đài; sendDtmfDigits chuyển tone tới SDK. Nó không gửi chat message.
