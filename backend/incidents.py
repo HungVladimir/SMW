@@ -22,10 +22,12 @@ _EXPECTED_CODES = frozenset({
     "WAZO_APPROVAL_REQUIRED", "SITE_CHANGE_REQUIRED", "ADMIN_SINGLE_ID_REQUIRED", "SESSION_REQUIRED",
     "ORIGIN_INVALID", "CSRF_INVALID", "STATE_INVALID",
 })
-_SKIP_ROUTES = frozenset({"/api/health", "/api/admin/incidents", "/api/auth/incidents"})
+_SKIP_ROUTES = frozenset({"/api/health", "/api/admin/incidents", "/api/auth/incidents", "/api/v1/avatar"})
 _CODE = re.compile(r"[A-Z][A-Z0-9_]{1,79}")
 _SITE = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 _REASON = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]{0,79}")
+_ACTOR_EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+")
+_ACTOR_UUID = re.compile(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 _SAFE_UPSTREAM_SEGMENTS = frozenset({
     "api", "auth", "confd", "0.1", "1.1", "users", "token", "tokens", "sessions", "password", "reset",
     "contexts", "endpoints", "sip", "templates", "extensions", "lines", "main", "associated", "oauth2",
@@ -135,8 +137,8 @@ def build_incident(request, status, metadata, *, browser=False):
     code = raw_code if _CODE.fullmatch(raw_code) else f"HTTP_{status}"
     if not route.startswith("/api/") or (not browser and route in _SKIP_ROUTES) or code in _EXPECTED_CODES:
         return None
-    # Avatar thiếu ảnh và thăm dò route không tồn tại là trạng thái thường gặp.
-    if status == 404 and route in ("/api/avatar", "/api/v1/avatar"):
+    # Route ảnh tương thích vẫn bỏ qua 404 vì người dùng có thể chưa có ảnh.
+    if status == 404 and route == "/api/avatar":
         return None
     if code == "SESSION_EXPIRED" and not request.cookies.get("smartcall_session"):
         return None
@@ -145,6 +147,8 @@ def build_incident(request, status, metadata, *, browser=False):
     reason = str(metadata.get("reason") or "")
     stage = str(metadata.get("stage") or "")
     site = str(metadata.get("site") or "")
+    actor_email = str(metadata.get("actor_email") or "").strip()
+    actor_uuid = str(metadata.get("actor_uuid") or "")
     category = "site_change" if stage == "migration_destination" else classify_incident(code, route)
     return {
         "request_id": request.state.request_id,
@@ -152,6 +156,8 @@ def build_incident(request, status, metadata, *, browser=False):
         "category": category,
         "guide": incident_guide(code, category, status, reason),
         "site": site if _SITE.fullmatch(site) else "",
+        "actor_email": actor_email if len(actor_email) <= 254 and _ACTOR_EMAIL.fullmatch(actor_email) else "",
+        "actor_uuid": actor_uuid if _ACTOR_UUID.fullmatch(actor_uuid) else "",
         "origin": "browser" if browser else "android" if route.startswith("/api/v1/") else "backend",
         "method": request.method,
         "route": route,
@@ -166,9 +172,10 @@ def build_incident(request, status, metadata, *, browser=False):
     }
 
 
-# Log có cấu trúc luôn có mã tra cứu. Ghi DB có hạn chờ và không được làm đổi kết quả request gốc.
+# Log máy chủ giữ mã tra cứu. Chỉ kho sự cố dành cho quản trị lưu email và UUID người thực hiện.
 async def save_incident(request, event):
-    logger.warning("[INCIDENT] %s", json.dumps(event, ensure_ascii=False, default=str))
+    log_event = {key: value for key, value in event.items() if key not in ("actor_email", "actor_uuid")}
+    logger.warning("[INCIDENT] %s", json.dumps(log_event, ensure_ascii=False, default=str))
     record = getattr(getattr(request.app.state, "store", None), "record_incident", None)
     if record is None:
         return

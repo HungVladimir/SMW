@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 from fastapi import HTTPException
 
+from incidents import annotate_incident
 from postgres_store import StorageDatabaseUnavailable
 from wazo_directory_db import DirectoryDatabaseUnavailable
 
@@ -451,6 +452,7 @@ class Directory:
         # Đối chiếu tenant ngay tại backend để không chấp nhận token từ tenant chưa cấu hình hoặc khác site.
         if not user or not token_tenant or matched_site is None:
             raise HTTPException(403, "Tài khoản không thuộc tenant Wazo được cấu hình.")
+        annotate_incident(actor_uuid=user)
         return user, token, key, matched_site
 
     # Giữ tương thích chữ ký 3 giá trị cho các caller/test cũ và ủy quyền xác minh sang actor_with_site.

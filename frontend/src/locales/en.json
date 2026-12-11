@@ -22,6 +22,8 @@
       "requestId": "Request ID",
       "code": "Error code",
       "source": "Source",
+      "actor": "Associated account",
+      "actorUnknown": "Unknown",
       "endpoint": "SmartCall API",
       "responseStatus": "SmartCall HTTP status",
       "upstream": "Service API",

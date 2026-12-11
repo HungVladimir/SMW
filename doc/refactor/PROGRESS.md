@@ -10,6 +10,7 @@
 - Admin và Super Admin xem cùng danh sách sự cố theo site, thời gian, nhóm chức năng, mã lỗi hoặc mã tra cứu. Mỗi trang tải tối đa 20 dòng. Chi tiết gồm HTTP SmartCall, HTTP dịch vụ, bước xử lý và hướng dẫn theo loại lỗi.
 - Backend trả `X-Request-ID` và giữ hợp đồng response hiện có. Xung đột tổng đài HTTP 400 bọc 409 được phân loại rõ trong tab Sự cố. PostgreSQL tạo `operation_incidents` khi dùng lần đầu và giữ lịch sử 30 ngày. Bảng này độc lập với khởi tạo schema bắt buộc. Nếu việc ghi bảng lỗi, log máy chủ vẫn có bản ghi cùng mã tra cứu.
 - Browser chỉ gửi mã sự cố mic, loa, chứng chỉ và WebRTC được cho phép từ phiên Single ID có CSRF. Redis gộp cảnh báo cùng mã của cùng người dùng trong một phút. Tab hiển thị dữ liệu đã lọc, không lưu payload, token, cookie hoặc IP.
+- Chi tiết sự cố mới hiện email từ phiên đã xác thực hoặc payload Android đã được xác minh. Với API xác thực bằng token tổng đài, hiện UUID tài khoản đã được xác minh. Hai trường nằm trong JSON của bản ghi sự cố dành cho Admin, không được ghi vào log `[INCIDENT]` của server. Bỏ qua mọi lỗi `/api/v1/avatar` khi thu thập sự cố.
 
 ## Chọn và thử loa trên Web
 

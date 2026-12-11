@@ -91,6 +91,10 @@
               </dd>
               <dt>{{ t('admin.incidents.source') }}</dt>
               <dd>{{ t(`admin.incidents.sources.${item.origin}`) }}</dd>
+              <dt>{{ t('admin.incidents.actor') }}</dt>
+              <dd>
+                {{ item.actor_email || item.actor_uuid || t('admin.incidents.actorUnknown') }}
+              </dd>
               <template v-if="item.status">
                 <dt>{{ t('admin.incidents.endpoint') }}</dt>
                 <dd>

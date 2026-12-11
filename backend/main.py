@@ -275,6 +275,7 @@ async def callback(request: Request):
         log_oidc_failure(request_id, "callback", "code_missing")
         fail("CODE_MISSING", "IdP chưa trả authorization code.", 400)
     session, ttl = await request.app.state.oidc.finish(code, transaction, request_id=request_id)
+    annotate_incident(actor_email=(session.get("profile") or {}).get("email"))
     if is_admin:
         return await _finish_admin_sign_in(request, session, transaction.get("previous_admin_session"))
     raw_selected = str(transaction.get("selected_site") or "").strip().lower()
@@ -332,13 +333,13 @@ async def require_session(request: Request, csrf: bool = False):
     # Từ chối ngay khi thiếu phiên hoặc đã quá hạn, tránh kéo dài hiệu lực cookie cũ; bỏ qua sẽ cho phép dùng cookie hết hạn.
     if not session or session.get("expires_at", 0) <= time.time():
         fail("SESSION_EXPIRED", "Phiên Single ID không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
-    annotate_incident(site=session.get("selected_site", ""))
     # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token dạng byte UTF-8 để chặn giả mạo và tránh TypeError khi header chứa ký tự ngoài ASCII.
     if csrf:
         supplied_csrf = request.headers.get("x-csrf-token", "")
         expected_csrf = str(session.get("csrf_token") or "")
         if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
             fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
+    annotate_incident(site=session.get("selected_site", ""), actor_email=(session.get("profile") or {}).get("email"))
     return session
 
 
@@ -358,7 +359,7 @@ async def report_client_incident(body: ClientIncidentRequest, request: Request):
             assignment = None
         site = (assignment or {}).get("site_key") or session.get("selected_site", "")
         event = build_incident(
-            request, 0, {"code": body.code, "site": site}, browser=True,
+            request, 0, {**(incident_context.get() or {}), "code": body.code, "site": site}, browser=True,
         )
         if event is not None:
             await save_incident(request, event)
@@ -691,6 +692,7 @@ async def require_admin_session(request: Request, csrf: bool = False):
         expected_csrf = str(session.get("csrf_token") or "")
         if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
             fail("CSRF_INVALID", "Yêu cầu không thuộc phiên quản trị hiện tại.", 403)
+    annotate_incident(actor_email=admin_email)
     # Kiểm tra lại quyền và mã đợt cấp quyền (grant_id) tại bảng admin_users trên mỗi request.
     # Nhờ đối chiếu grant_id, thao tác xóa rồi tạo lại ngay sau đó không làm sống lại cookie Redis cũ trước khi hết TTL.
     expected_grant_id = str(session.get("grant_id") or "")
@@ -1219,6 +1221,7 @@ async def download_app_apk(file_name: str, request: Request):
 async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
     settings = request.app.state.settings
     profile, nonce_hash, replay_ttl = decode_mobile_payload(body.payload, settings)
+    annotate_incident(actor_email=profile.email)
     # Không ánh xạ package V1 vào cấu hình một tenant dự phòng chỉ vì trùng site key.
     if not settings.sites_json.strip():
         fail("APP_AUTH_UNAVAILABLE", "Chưa cấu hình site Android.", 503)

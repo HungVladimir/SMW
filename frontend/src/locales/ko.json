@@ -22,6 +22,8 @@
       "requestId": "요청 ID",
       "code": "오류 코드",
       "source": "발생 위치",
+      "actor": "관련 계정",
+      "actorUnknown": "확인할 수 없음",
       "endpoint": "SmartCall API",
       "responseStatus": "SmartCall HTTP 상태",
       "upstream": "서비스 API",

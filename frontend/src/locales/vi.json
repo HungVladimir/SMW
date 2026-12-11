@@ -22,6 +22,8 @@
       "requestId": "Mã tra cứu",
       "code": "Mã lỗi",
       "source": "Nguồn",
+      "actor": "Tài khoản liên quan",
+      "actorUnknown": "Không xác định",
       "endpoint": "API SmartCall",
       "responseStatus": "HTTP SmartCall",
       "upstream": "API dịch vụ",

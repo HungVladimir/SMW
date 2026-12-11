@@ -247,6 +247,8 @@ Tab **Sự cố** gọi `GET /api/admin/incidents` qua `adminApi.js`. Admin và 
 
 Backend chuẩn hóa sự cố trong `incidents.py`, sinh `X-Request-ID` ở đầu request và giữ lỗi gốc khi ghi sự cố thất bại. Web đã có phiên Single ID ghi mã mic, loa và kết nối vào `POST /api/auth/incidents`. Các endpoint public Android giữ nguyên định dạng. Log proxy hoặc sự cố xảy ra khi Web mất mạng hoàn toàn vẫn cần kiểm tra tại hạ tầng hoặc nhật ký trình duyệt.
 
+Chi tiết sự cố hiển thị email từ phiên hoặc payload Android đã xác minh, hay UUID tài khoản nếu đăng nhập bằng token tổng đài. Nếu chưa xác thực được tài khoản hoặc bản ghi cũ không có dữ liệu này, giao diện hiện **Không xác định**. `/api/v1/avatar` vẫn trả ảnh và mã HTTP như cũ, nhưng lỗi từ route này không được ghi vào tab Sự cố.
+
 Tab **Phiên bản App** (`#admin-tab-releases`) dùng component `AdminReleasesPanel.vue` hiển thị form phát hành APK (nhập `versionCode`, `versionName`, ghi chú, cờ `forceUpdate`, chọn tệp `.apk` qua `shallowRef`, thanh tiến trình `%`), thẻ `API Check Update` sao chép endpoint + preview JSON thực tế từ `/api/v1/check-update` (`releaseService.js`) và bảng lịch sử 5 cột với nút tải/xác nhận xóa tại chỗ. `AdminView.vue` gọi `fetchAdminReleases()`, `uploadAdminRelease()` (stream nhị phân qua `XMLHttpRequest` kèm `X-CSRF-Token`) và `deleteAdminRelease()` trong `adminApi.js`, đồng thời kiểm tra ACK (`result?.release?.id`, `result?.deleted === true`) và dọn `AbortController`/timer khi rời màn quản trị. Trang công khai `/download` (`DownloadView.vue`) đọc trực tiếp `fetchLatestAppRelease()` từ `releaseService.js` để hiển thị phiên bản mới nhất, kích thước, ngày phát hành, ghi chú cập nhật và nút tải APK mà không cần đăng nhập SSO.
 
 ### Thêm hoặc sửa chữ hiển thị
