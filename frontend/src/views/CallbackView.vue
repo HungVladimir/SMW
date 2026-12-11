@@ -105,8 +105,8 @@
       </p>
     </div>
     <p v-else-if="errorMessage" role="alert">{{ errorMessage }}</p>
-    <p v-if="route.query.request_id" class="callback-request-id">
-      {{ t('callback.requestId', { id: route.query.request_id }) }}
+    <p v-if="incidentRequestId" class="callback-request-id">
+      {{ t('callback.requestId', { id: incidentRequestId }) }}
     </p>
     <div
       v-if="
@@ -170,6 +170,12 @@ const errorMessage = computed(function resolveLoginErrorMessage() {
   if (!loginIssue.value) return ''
   const { error, key } = loginIssue.value
   return error ? translateError(error, key) : t(key)
+})
+
+/** Chỉ hiện mã tra cứu của lỗi thực tế, không thêm mã vào thông báo chờ duyệt hoặc chuyển site. */
+const incidentRequestId = computed(function resolveIncidentRequestId() {
+  if (approvalPending.value || siteChangeInfo.value) return ''
+  return route.query.request_id || loginIssue.value?.error?.requestId || ''
 })
 
 /** Dịch lỗi gửi yêu cầu chuyển site khi khung báo lỗi được hiển thị. */
@@ -259,6 +265,7 @@ const currentSiteEnterButtonLabel = computed(formatCurrentSiteEnterLabel)
 function applyUntrustedCertificateMessages(messageKey = 'callback.certificateRequired') {
   statusKey.value = messageKey
   loginIssue.value = { key: 'site.certificateInstructions' }
+  void authService.reportClientIncident?.('CERTIFICATE_UNTRUSTED')
 }
 
 /** Kiểm tra kết nối TLS tới tổng đài trước khi gọi phiên Wazo để tránh lỗi giả lệch danh tính. */

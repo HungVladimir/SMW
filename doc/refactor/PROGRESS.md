@@ -1,5 +1,11 @@
 # Nhật ký refactor SmartCall Web
 
+## Tab Sự cố quản trị
+
+- Admin và Super Admin xem cùng danh sách sự cố theo site, thời gian, nhóm chức năng, mã lỗi hoặc mã tra cứu. Mỗi trang tải tối đa 20 dòng. Chi tiết gồm HTTP SmartCall, HTTP dịch vụ, bước xử lý và hướng dẫn theo loại lỗi.
+- Backend trả `X-Request-ID` và giữ hợp đồng response hiện có. Xung đột tổng đài HTTP 400 bọc 409 được phân loại rõ trong tab Sự cố. PostgreSQL tạo `operation_incidents` khi dùng lần đầu và giữ lịch sử 30 ngày. Bảng này độc lập với khởi tạo schema bắt buộc. Nếu việc ghi bảng lỗi, log máy chủ vẫn có bản ghi cùng mã tra cứu.
+- Browser chỉ gửi mã sự cố mic, loa, chứng chỉ và WebRTC được cho phép từ phiên Single ID có CSRF. Redis gộp cảnh báo cùng mã của cùng người dùng trong một phút. Tab hiển thị dữ liệu đã lọc, không lưu payload, token, cookie hoặc IP.
+
 ## Chọn và thử loa trên Web
 
 - Nút Thử loa định tuyến ba nốt thử vào đúng thiết bị đang chọn trong Cài đặt. Luôn có lựa chọn theo loa mặc định của hệ thống. Khi cất hộp cài đặt, dừng thẻ phát và giải phóng tài nguyên âm thử.
@@ -15,10 +21,10 @@
 - Header Web và Admin dùng cùng màu xanh than. Sidebar dùng xanh xám đậm, tăng tương phản cho mục đang mở và thêm viền focus khi điều hướng bằng bàn phím.
 - Bộ chọn ngôn ngữ dùng nút và menu tối trên header Web và Admin, mặc định sáng trên các màn còn lại. Các màu chung nằm trong `frontend/src/assets/shell-theme.css`.
 
-## Việc để sau — Thông báo xung đột khi cấp tài khoản tổng đài
+## Ca vận hành — Xung đột khi cấp tài khoản tổng đài
 
 - Ngày 11/12/2026, Web đã qua xác nhận chứng chỉ và gọi cấp phiên. Tổng đài trả HTTP 400 cho `POST /api/confd/1.1/users`, với `409 Conflict` trong nội dung. Backend trả `WAZO_REQUEST_FAILED` nên Web hiện lỗi chung. Người vận hành xác nhận tạo được tài khoản sau khi xóa Auth Identity còn sót trong **Credentials → Identities**.
-- Khi xử lý, phân biệt xung đột `409` trực tiếp và `400` bọc `409` ở bước tạo user. Đề xuất dùng mã tra cứu chung giữa Web và log backend, ghi site, bước và mã HTTP gốc. Chỉ nêu Identity mồ côi và hướng xử lý khi đã đối chiếu được dữ liệu. Kiểm tra hợp đồng API Android trước khi đổi cách ánh xạ lỗi dùng chung.
+- Tab Sự cố phân biệt `409` trực tiếp và `400` bọc `409`, dùng mã tra cứu chung với log backend. Hướng dẫn đối chiếu bản ghi Auth với Users trước khi dọn dữ liệu. Hợp đồng API Android giữ nguyên.
 
 ## Phân trang lịch sử quản trị
 

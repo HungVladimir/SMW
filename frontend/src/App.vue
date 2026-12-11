@@ -246,6 +246,7 @@ async function handleLogout() {
 async function initializeAppSession() {
   window.addEventListener('app-login-success', handleLoginSuccess)
   window.addEventListener('smartcall-session-kicked', handleSessionKicked)
+  window.addEventListener('smartcall-client-incident', handleClientIncident)
   window.addEventListener('beforeunload', handleBeforeUnload)
 
   try {
@@ -297,12 +298,18 @@ function cleanupAppSession() {
   unmounted = true
   window.removeEventListener('app-login-success', handleLoginSuccess)
   window.removeEventListener('smartcall-session-kicked', handleSessionKicked)
+  window.removeEventListener('smartcall-client-incident', handleClientIncident)
   window.removeEventListener('beforeunload', handleBeforeUnload)
   callService.disconnect()
 }
 
 onMounted(initializeAppSession)
 onUnmounted(cleanupAppSession)
+
+/** Chuyển mã lỗi thiết bị từ UI và service sang lớp xác thực Web để báo về backend. */
+function handleClientIncident(event) {
+  void authService.reportClientIncident?.(event.detail?.code)
+}
 
 /** Cúp cuộc gọi còn hoạt động trước khi tab đóng/reload để hạn chế bỏ lại nhánh thoại. */
 const handleBeforeUnload = () => {

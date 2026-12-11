@@ -12,6 +12,7 @@ import jwt
 from fastapi import HTTPException
 
 from postgres_store import encode_identity
+from incidents import annotate_incident
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -22,12 +23,16 @@ def field_schema(payload):
 
 
 # Trả lỗi có mã ổn định, không trả token/credential hoặc nội dung lỗi upstream.
-def fail(code, message, status=400):
-    raise HTTPException(status, detail={"code": code, "message": message})
+def fail(code, message, status=400, *, incident=None):
+    error = HTTPException(status, detail={"code": code, "message": message})
+    if incident:
+        error.incident_metadata = incident
+    raise error
 
 
 # Ghi lý do dạng mã nội bộ để đối chiếu request, không ghi nội dung lỗi upstream hoặc dữ liệu phiên.
 def log_oidc_failure(request_id, stage, reason):
+    annotate_incident(stage=stage, reason=reason)
     logger.warning(
         "Single ID stage=%s reason=%s request_id=%s utc=%s",
         stage, reason, request_id, datetime.now(timezone.utc).isoformat(timespec="seconds"),

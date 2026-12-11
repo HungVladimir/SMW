@@ -17,6 +17,18 @@ import { logger } from '../common/loggerService.js'
 
 const DEFAULT_WAZO_HOST = '107.126.11.126:9443'
 const SESSION_HEALTH_POLL_INTERVAL_MS = 30000
+const CLIENT_INCIDENT_CODES = new Set([
+  'MICROPHONE_MISSING',
+  'MICROPHONE_PERMISSION',
+  'MICROPHONE_UNAVAILABLE',
+  'MICROPHONE_UNSUPPORTED',
+  'SPEAKER_UNAVAILABLE',
+  'SPEAKER_PERMISSION',
+  'SPEAKER_UNSUPPORTED',
+  'CERTIFICATE_UNTRUSTED',
+  'WEBRTC_CONNECTION_FAILED',
+  'WEBRTC_AUDIO_FAILED',
+])
 
 const SESSION_STORAGE_KEYS = {
   clientId: 'smartcall_client_id',
@@ -482,6 +494,20 @@ export class AuthService {
       this.host = data.site.wazo_url
     }
     return data
+  }
+
+  /** Gửi riêng mã sự cố Web được hỗ trợ bằng cookie Single ID, bất kể lỗi gửi log không chặn thao tác. */
+  async reportClientIncident(code) {
+    if (!CLIENT_INCIDENT_CODES.has(code) || !this.singleIdCsrf) return
+    try {
+      await requestSingleId('incidents', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': this.singleIdCsrf },
+        body: JSON.stringify({ code }),
+      })
+    } catch {
+      /* Phiên có thể vừa hết hạn hoặc mạng lỗi; sự cố cục bộ vẫn được báo cho người dùng. */
+    }
   }
 
   /** Gửi yêu cầu chuyển site lên hàng chờ quản trị với phiên Single ID hiện hành. */

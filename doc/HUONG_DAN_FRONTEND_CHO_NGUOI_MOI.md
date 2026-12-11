@@ -243,6 +243,10 @@ Trong Admin, View phát toast sau khi nhận xác nhận thành công. Cảnh b�
 
 `AdminHistorySearch` chỉ xuất hiện ở **Đã phê duyệt** và **Đã xử lý**. View gửi `history_query` để PostgreSQL tra email, tên hoặc mã nhân viên trong lịch sử trước khi đếm và phân trang. Bộ lọc site vẫn áp dụng và hàng chờ không bị lọc theo từ khóa lịch sử.
 
+Tab **Sự cố** gọi `GET /api/admin/incidents` qua `adminApi.js`. Admin và Super Admin xem cùng dữ liệu đã lọc. `AdminView` sở hữu trạng thái lọc, phân trang và hủy request khi đổi phiên. `AdminIncidentsPanel` hiển thị thời gian UTC+7, mã tra cứu, trạng thái HTTP và hướng xử lý bằng bản dịch tương ứng. Lỗi chuyển site dở có lối sang tab Chuyển site để mở yêu cầu và thử lại.
+
+Backend chuẩn hóa sự cố trong `incidents.py`, sinh `X-Request-ID` ở đầu request và giữ lỗi gốc khi ghi sự cố thất bại. Web đã có phiên Single ID ghi mã mic, loa và kết nối vào `POST /api/auth/incidents`. Các endpoint public Android giữ nguyên định dạng. Log proxy hoặc sự cố xảy ra khi Web mất mạng hoàn toàn vẫn cần kiểm tra tại hạ tầng hoặc nhật ký trình duyệt.
+
 Tab **Phiên bản App** (`#admin-tab-releases`) dùng component `AdminReleasesPanel.vue` hiển thị form phát hành APK (nhập `versionCode`, `versionName`, ghi chú, cờ `forceUpdate`, chọn tệp `.apk` qua `shallowRef`, thanh tiến trình `%`), thẻ `API Check Update` sao chép endpoint + preview JSON thực tế từ `/api/v1/check-update` (`releaseService.js`) và bảng lịch sử 5 cột với nút tải/xác nhận xóa tại chỗ. `AdminView.vue` gọi `fetchAdminReleases()`, `uploadAdminRelease()` (stream nhị phân qua `XMLHttpRequest` kèm `X-CSRF-Token`) và `deleteAdminRelease()` trong `adminApi.js`, đồng thời kiểm tra ACK (`result?.release?.id`, `result?.deleted === true`) và dọn `AbortController`/timer khi rời màn quản trị. Trang công khai `/download` (`DownloadView.vue`) đọc trực tiếp `fetchLatestAppRelease()` từ `releaseService.js` để hiển thị phiên bản mới nhất, kích thước, ngày phát hành, ghi chú cập nhật và nút tải APK mà không cần đăng nhập SSO.
 
 ### Thêm hoặc sửa chữ hiển thị

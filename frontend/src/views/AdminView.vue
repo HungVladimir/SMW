@@ -138,6 +138,19 @@
             <span>{{ t('admin.releases.tab') }}</span>
           </button>
           <button
+            id="admin-tab-incidents"
+            type="button"
+            role="tab"
+            class="admin-main-tab"
+            :class="{ active: activeMainTab === 'incidents' }"
+            :aria-selected="activeMainTab === 'incidents'"
+            aria-controls="admin-incidents-panel"
+            @click="selectMainTab('incidents')"
+          >
+            <UiIcon name="warning-outline" class="admin-tab-icon" />
+            <span>{{ t('admin.incidents.tab') }}</span>
+          </button>
+          <button
             v-if="adminUser.role === 'super_admin'"
             id="admin-tab-accounts"
             type="button"
@@ -909,6 +922,44 @@
         </section>
 
         <section
+          v-if="activeMainTab === 'incidents'"
+          id="admin-incidents-panel"
+          class="admin-section"
+          role="tabpanel"
+          aria-labelledby="admin-tab-incidents"
+        >
+          <div class="admin-section-header admin-section-header-row">
+            <div>
+              <h2>{{ t('admin.incidents.tab') }}</h2>
+              <p>{{ t('admin.incidents.description') }}</p>
+            </div>
+            <button
+              type="button"
+              class="admin-approval-refresh"
+              :title="t('admin.incidents.refresh')"
+              :aria-label="t('admin.incidents.refresh')"
+              :disabled="loadingIncidents"
+              @click="reloadAdminIncidents"
+            >
+              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+            </button>
+          </div>
+          <AdminIncidentsPanel
+            :filters="incidentFilters"
+            :sites="adminSites"
+            :items="incidents"
+            :history="incidentHistory"
+            :loading="loadingIncidents"
+            :error="
+              incidentError ? translateError(incidentError, 'admin.incidents.loadFailed') : ''
+            "
+            @apply="applyIncidentFilters"
+            @change-page="loadAdminIncidents"
+            @open-site-changes="selectMainTab('site-changes')"
+          />
+        </section>
+
+        <section
           v-if="activeMainTab === 'accounts' && adminUser.role === 'super_admin'"
           id="admin-accounts-panel"
           class="admin-section"
@@ -955,6 +1006,7 @@ import '@/assets/shell-theme.css'
 import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import AdminHistorySearch from '@/components/common/AdminHistorySearch.vue'
+import AdminIncidentsPanel from '@/components/common/AdminIncidentsPanel.vue'
 import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
@@ -973,6 +1025,7 @@ import {
   fetchAdminApprovals,
   fetchAdminDirectoryContacts,
   fetchAdminDirectoryDepartments,
+  fetchAdminIncidents,
   fetchAdminReleases,
   fetchAdminSiteChanges,
   fetchAdminSites,
@@ -1046,6 +1099,13 @@ const pendingSiteChangeIds = ref({})
 const confirmingSiteChangeAction = ref(null)
 const siteChangeRejectReason = ref('')
 
+const DEFAULT_INCIDENT_FILTERS = { days: 7, site: '', category: '', q: '' }
+const incidentFilters = ref({ ...DEFAULT_INCIDENT_FILTERS })
+const incidents = ref([])
+const incidentHistory = ref(null)
+const loadingIncidents = ref(false)
+const incidentError = ref(null)
+
 const adminAccounts = ref([])
 const adminAccountsBusy = ref(false)
 const adminAccountsError = ref(null)
@@ -1074,6 +1134,7 @@ let siteChangeRequestToken = 0
 let directorySwitchToken = 0
 let releasesRequestToken = 0
 let releasesAbortController = null
+let incidentsAbortController = null
 let uploadAbortController = null
 let copyResetTimer = null
 let pendingDirectorySiteReload = false
@@ -1120,6 +1181,11 @@ function formatAdminLoginError(error) {
 function resetAdminConsoleState() {
   adminSessionEpoch += 1
   activeMainTab.value = 'search'
+  cancelIncidentRequest()
+  incidentFilters.value = { ...DEFAULT_INCIDENT_FILTERS }
+  incidents.value = []
+  incidentHistory.value = null
+  incidentError.value = null
   adminAccounts.value = []
   adminAccountsBusy.value = false
   adminAccountsError.value = null
@@ -1271,6 +1337,7 @@ async function handleLogout() {
 
 /** Chuyển tab chính và tải đúng dữ liệu của chức năng vừa được mở. */
 function selectMainTab(tab) {
+  if (activeMainTab.value === 'incidents' && tab !== 'incidents') cancelIncidentRequest()
   activeMainTab.value = tab
   consoleError.value = null
   if (tab === 'approvals') {
@@ -1281,6 +1348,8 @@ function selectMainTab(tab) {
     void refreshSiteChanges()
   } else if (tab === 'releases') {
     void loadAdminReleases()
+  } else if (tab === 'incidents') {
+    void reloadAdminIncidents()
   } else if (tab === 'accounts') {
     void loadAdminAccounts()
   }
@@ -1289,11 +1358,59 @@ function selectMainTab(tab) {
 /** Đánh dấu view đã unmount và hủy mọi request, timer đang chạy ở tab quản trị. */
 function cleanupAdminView() {
   active = false
+  cancelIncidentRequest()
   releasesAbortController?.abort()
   releasesAbortController = null
   uploadAbortController?.abort()
   uploadAbortController = null
   clearCopyResetTimer()
+}
+
+/** Hủy request khi bộ lọc, tab hoặc phiên thay đổi để kết quả cũ không ghi đè danh sách. */
+function cancelIncidentRequest() {
+  incidentsAbortController?.abort()
+  incidentsAbortController = null
+  loadingIncidents.value = false
+}
+
+/** Áp dụng bộ lọc nhận từ form và bắt đầu lại từ trang đầu. */
+function applyIncidentFilters(filters) {
+  incidentFilters.value = filters
+  void loadAdminIncidents(1)
+}
+
+/** Làm mới trang đang xem mà vẫn giữ thời gian và bộ lọc đã áp dụng. */
+function reloadAdminIncidents() {
+  return loadAdminIncidents(incidentHistory.value?.page || 1)
+}
+
+/** Nạp danh sách đã phân trang và chỉ áp dụng phản hồi thuộc request và phiên Admin hiện tại. */
+async function loadAdminIncidents(page) {
+  cancelIncidentRequest()
+  const controller = new AbortController()
+  const sessionEpoch = adminSessionEpoch
+  incidentsAbortController = controller
+  loadingIncidents.value = true
+  incidentError.value = null
+  try {
+    const result = await fetchAdminIncidents({ ...incidentFilters.value, page }, controller.signal)
+    // Không áp dụng dữ liệu khi người dùng đã đổi bộ lọc, đóng tab hoặc mất quyền quản trị.
+    if (controller.signal.aborted || !isCurrentAdminSession(sessionEpoch)) return
+    incidents.value = result.items || []
+    incidentHistory.value = {
+      page: result.history_page,
+      pages: result.history_pages,
+      total: result.history_total,
+    }
+  } catch (error) {
+    if (controller.signal.aborted || !isCurrentAdminSession(sessionEpoch)) return
+    if (!handleAdminUnauthorized(error)) incidentError.value = error
+  } finally {
+    if (incidentsAbortController === controller) {
+      incidentsAbortController = null
+      loadingIncidents.value = false
+    }
+  }
 }
 
 // ==================== Cấu hình Site & Helper vòng đời request dùng chung ====================

@@ -11,6 +11,7 @@ function logAdminApiFailure(target, error) {
   const level = error?.status === 401 ? 'warn' : 'error'
   logger[level]('API', `Admin API ${target} thất bại (HTTP ${error?.status || '?'})`, {
     code: error?.code,
+    requestId: error?.requestId,
     message: error?.message,
     serverMessage: error?.serverMessage,
   })
@@ -34,6 +35,12 @@ export function deleteAdminUser(site, uuid) {
 /** Tải tài khoản và trạng thái quyền của danh sách Admin bằng phiên quản trị hiện tại. */
 export function fetchAdminAccounts() {
   return requestAdmin('/accounts')
+}
+
+/** Đọc một trang sự cố đã lọc qua phiên quản trị đang có. */
+export function fetchAdminIncidents({ page, days, site, category, q }, signal) {
+  const params = new URLSearchParams({ page, days, site, category, q })
+  return requestAdmin('/incidents?' + params, { signal })
 }
 
 /** Thêm tài khoản quản trị theo email hoặc local-part. Backend chuẩn hóa và kiểm tra role. */
@@ -110,15 +117,18 @@ async function requestAdmin(
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal,
   })
+  const requestId = response.headers?.get?.('X-Request-ID') || ''
   let data
   try {
     data = await readAdminJson(response)
   } catch (error) {
+    error.requestId = requestId
     logAdminApiFailure(`${method} /api/admin${path}`, error)
     throw error
   }
   if (!response.ok) {
     const error = buildAdminHttpError(response.status, data)
+    error.requestId = requestId
     logAdminApiFailure(`${method} /api/admin${path}`, error)
     throw error
   }

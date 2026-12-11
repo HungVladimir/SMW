@@ -1,4 +1,5 @@
 """Redis giữ phiên ngắn hạn; PostgreSQL lưu liên kết danh tính và dữ liệu bền vững, không lưu mật khẩu."""
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
@@ -124,6 +125,10 @@ class Store:
             socket_connect_timeout=5,
         )
         self.pg = pg_db or PostgresAppDB(settings, pool_factory=pg_pool_factory)
+        self._incident_pruned_at = None
+        self._incident_schema_ready = False
+        self._incident_schema_lock = asyncio.Lock()
+        self._incident_schema_retry_at = 0.0
 
     # Mở pool PostgreSQL và đảm bảo các bảng nghiệp vụ sẵn sàng khi khởi động.
     async def start(self) -> None:
@@ -161,6 +166,92 @@ class Store:
     # Giữ dấu payload đã dùng giữa các worker, trước khi gọi bất kỳ thao tác ghi nào lên tổng đài.
     async def consume_mobile_nonce(self, nonce_hash, ttl):
         return bool(await self.redis.set(self.key("mobile_nonce", nonce_hash), "1", nx=True, ex=ttl))
+
+    # Gộp cảnh báo từ cùng phiên và cùng loại trong một phút để tránh một thiết bị tạo nhiều dòng trùng.
+    async def allow_client_incident(self, identity_hash, code):
+        key = self.key("client_incident", f"{identity_hash}:{code}")
+        return bool(await self.redis.set(key, "1", nx=True, ex=60))
+
+    # Khởi tạo bảng log khi dùng lần đầu, độc lập với giao dịch khởi tạo schema nghiệp vụ bắt buộc.
+    async def _ensure_incident_schema(self):
+        if self._incident_schema_ready:
+            return
+        async with self._incident_schema_lock:
+            if self._incident_schema_ready:
+                return
+            # Nếu DB từ chối tạo bảng, tránh thử DDL liên tục theo mỗi dòng lỗi đang phát sinh.
+            if time.monotonic() < self._incident_schema_retry_at:
+                raise StorageDatabaseUnavailable("Chưa khởi tạo được bảng sự cố SmartCall.")
+            schema = self.pg.schema
+            try:
+                await self.pg.execute(
+                    f"""CREATE TABLE IF NOT EXISTS {schema}.operation_incidents (
+                        request_id TEXT PRIMARY KEY,
+                        occurred_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        code TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        site TEXT NOT NULL,
+                        event JSONB NOT NULL
+                    )""",
+                )
+                await self.pg.execute(
+                    f"""CREATE INDEX IF NOT EXISTS operation_incidents_time
+                    ON {schema}.operation_incidents (occurred_at DESC, request_id DESC)""",
+                )
+            except StorageDatabaseUnavailable:
+                self._incident_schema_retry_at = time.monotonic() + 30
+                raise
+            self._incident_schema_ready = True
+
+    # Lưu một sự cố đã lọc cho mỗi request và định kỳ dọn dữ liệu quá 30 ngày.
+    async def record_incident(self, event):
+        await self._ensure_incident_schema()
+        schema = self.pg.schema
+        await self.pg.execute(
+            f"""INSERT INTO {schema}.operation_incidents (request_id, code, category, site, event)
+            VALUES ($1, $2, $3, $4, $5::jsonb)
+            ON CONFLICT (request_id) DO NOTHING""",
+            event["request_id"], event["code"], event["category"], event["site"], json.dumps(event),
+        )
+        now = time.monotonic()
+        if self._incident_pruned_at is None or now - self._incident_pruned_at >= 3600:
+            self._incident_pruned_at = now
+            await self.pg.execute(
+                f"""DELETE FROM {schema}.operation_incidents
+                WHERE occurred_at < CURRENT_TIMESTAMP - INTERVAL '30 days'""",
+            )
+
+    # Lọc theo khoảng thời gian, site, loại lỗi và mã tra cứu trước khi phân trang trong PostgreSQL.
+    async def list_incidents(self, *, page, days, site, category, query):
+        await self._ensure_incident_schema()
+        schema = self.pg.schema
+        # PostgreSQL không nhận byte NUL trong tham số text, kể cả khi truy vấn đã tham số hóa.
+        filters = (days, clean_pg_text(site).strip(), category, clean_pg_text(query).strip())
+        total_row = await self.pg.fetchrow(
+            f"""SELECT count(*) AS total
+            FROM {schema}.operation_incidents
+            WHERE occurred_at >= CURRENT_TIMESTAMP - make_interval(days => $1::integer)
+              AND ($2::text = '' OR site = $2)
+              AND ($3::text = '' OR category = $3)
+              AND ($4::text = '' OR strpos(lower(request_id), lower($4)) > 0 OR strpos(lower(code), lower($4)) > 0)""",
+            *filters,
+        )
+        history = _admin_history_paging(int(total_row["total"]) if total_row else 0, page)
+        rows = await self.pg.fetch(
+            f"""SELECT occurred_at, event::text AS event
+            FROM {schema}.operation_incidents
+            WHERE occurred_at >= CURRENT_TIMESTAMP - make_interval(days => $1::integer)
+              AND ($2::text = '' OR site = $2)
+              AND ($3::text = '' OR category = $3)
+              AND ($4::text = '' OR strpos(lower(request_id), lower($4)) > 0 OR strpos(lower(code), lower($4)) > 0)
+            ORDER BY occurred_at DESC, request_id DESC
+            LIMIT $5 OFFSET $6""",
+            *filters, ADMIN_HISTORY_PAGE_SIZE, (history["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
+        )
+        return {
+            **history,
+            "items": [{**json.loads(row["event"]), "occurred_at": row["occurred_at"]} for row in rows],
+        }
 
     # Đọc mapping từ cơ sở dữ liệu, khớp chính xác package và không dùng site mặc định khi thiếu.
     async def site_for_package(self, package_name):

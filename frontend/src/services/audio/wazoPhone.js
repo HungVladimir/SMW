@@ -6,8 +6,18 @@ function normalizeSpeakerId(deviceId) {
   return deviceId && deviceId !== 'default' ? deviceId : ''
 }
 
+const SPEAKER_INCIDENT_CODES = {
+  'settingsUi.speakerPermissionDenied': 'SPEAKER_PERMISSION',
+  'settingsUi.speakerSelectionUnsupported': 'SPEAKER_UNSUPPORTED',
+}
+
 /** Hiện lý do chuyển loa ngay trên Web vì lỗi phát âm thanh xảy ra ở trình duyệt. */
 export function notifyDefaultSpeaker(error) {
+  window.dispatchEvent(
+    new CustomEvent('smartcall-client-incident', {
+      detail: { code: SPEAKER_INCIDENT_CODES[error?.messageKey] || 'SPEAKER_UNAVAILABLE' },
+    }),
+  )
   window.dispatchEvent(
     new CustomEvent('app-toast', {
       detail: {
@@ -312,6 +322,13 @@ export class PhoneAdapter {
     try {
       await audioElement.play()
     } catch (error) {
+      if (audioElement.srcObject === stream && error?.name !== 'AbortError') {
+        window.dispatchEvent(
+          new CustomEvent('smartcall-client-incident', {
+            detail: { code: 'WEBRTC_AUDIO_FAILED' },
+          }),
+        )
+      }
       logger.warn('AUDIO', 'Không phát được luồng âm thanh cuộc gọi:', error)
     }
   }

@@ -114,7 +114,7 @@ def affected_rows(command_status) -> int:
         return 0
 
 
-# Tạo danh sách câu DDL cố định theo schema đã xác thực cho 9 bảng nghiệp vụ và chỉ mục liên quan.
+# Tạo danh sách câu DDL cố định theo schema đã xác thực cho các bảng nghiệp vụ bắt buộc.
 def _build_schema_statements(schema: str) -> tuple[str, ...]:
     valid_schema = validate_pg_schema(schema)
     return (

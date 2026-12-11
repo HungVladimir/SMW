@@ -1,5 +1,6 @@
 """API Single ID của SmartCall. Chạy: python main.py hoặc uvicorn main:app --host <SMARTCALL_HOST> --port <SMARTCALL_PORT>."""
 from contextlib import asynccontextmanager
+import hashlib
 import logging
 import re
 import secrets
@@ -12,7 +13,7 @@ import httpx
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -22,6 +23,10 @@ from config import Settings, normalize_admin_email
 from directory import (
     DIRECTORY_SEARCH_LIMIT, Directory, department_name, directory_page_offset, normalize,
     public_contact, search_contacts, search_page,
+)
+from incidents import (
+    CLIENT_INCIDENT_CODES, INCIDENT_CATEGORIES, annotate_incident, build_incident,
+    capture_http_incident, incident_context, incident_validation_fields, safe_upstream_route, save_incident,
 )
 from oidc import OidcClient, fail, log_oidc_failure
 from payload_crypto import EncryptedPayloadRequest, decode_mobile_payload
@@ -87,6 +92,12 @@ class WazoSessionRequest(BaseModel):
     """Chỉ nhận mã client và khóa site tùy chọn; không nhận email/quyền/UUID tin tưởng từ trình duyệt."""
     client_id: str = Field(min_length=3, max_length=100, pattern=r"^[a-zA-Z0-9_-]+$")
     site: str = Field(default="", max_length=64)
+
+
+# Chỉ nhận mã chẩn đoán đã định nghĩa, không nhận log tự do, thông tin thiết bị hay hồ sơ.
+class ClientIncidentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    code: str = Field(min_length=1, max_length=64)
 
 
 class SiteChangeRequestBody(BaseModel):
@@ -207,11 +218,14 @@ def _resolve_requested_site(settings, raw_site: str = "", *, allow_empty_default
     clean_key = str(raw_site or "").strip().lower()
     if not clean_key:
         if allow_empty_default:
-            return settings.default_site_config()
+            matched = settings.default_site_config()
+            annotate_incident(site=matched.key)
+            return matched
         fail("SITE_INVALID", "Cần chọn site hợp lệ.", 400)
     matched = settings.site_by_key(clean_key)
     if matched is None:
         fail("SITE_INVALID", "Site đã chọn không tồn tại trong cấu hình hệ thống.", 400)
+    annotate_incident(site=matched.key)
     return matched
 
 
@@ -220,8 +234,7 @@ def _resolve_requested_site(settings, raw_site: str = "", *, allow_empty_default
 async def callback(request: Request):
     settings = request.app.state.settings
     # Dùng mã đối chiếu do server sinh, tách khỏi code/state để có thể gửi mã này khi báo lỗi.
-    request_id = secrets.token_hex(12)
-    request.state.oidc_request_id = request_id
+    request_id = getattr(request.state, "request_id", None) or secrets.token_hex(12)
     state = request.query_params.get("state", "")
     admin_state = request.cookies.get(ADMIN_OIDC_COOKIE, "")
     web_state = request.cookies.get(WEB_OIDC_COOKIE, "")
@@ -238,6 +251,7 @@ async def callback(request: Request):
     if not transaction:
         log_oidc_failure(request_id, "callback", "state_expired")
         fail("STATE_EXPIRED", "Giao dịch đăng nhập hết hạn hoặc đã sử dụng.", 400)
+    annotate_incident(site=transaction.get("selected_site", ""))
     # Chỉ giao dịch Admin do chính server tạo mới có thể cấp cookie quản trị qua callback dùng chung.
     if is_admin != (transaction.get("purpose") == "admin"):
         fail("STATE_INVALID", "Giao dịch Single ID không khớp với màn hình đăng nhập.", 400)
@@ -318,6 +332,7 @@ async def require_session(request: Request, csrf: bool = False):
     # Từ chối ngay khi thiếu phiên hoặc đã quá hạn, tránh kéo dài hiệu lực cookie cũ; bỏ qua sẽ cho phép dùng cookie hết hạn.
     if not session or session.get("expires_at", 0) <= time.time():
         fail("SESSION_EXPIRED", "Phiên Single ID không tồn tại hoặc đã hết hạn. Vui lòng đăng nhập lại.", 401)
+    annotate_incident(site=session.get("selected_site", ""))
     # Các thao tác ghi bằng cookie phiên bắt buộc đối chiếu CSRF token dạng byte UTF-8 để chặn giả mạo và tránh TypeError khi header chứa ký tự ngoài ASCII.
     if csrf:
         supplied_csrf = request.headers.get("x-csrf-token", "")
@@ -325,6 +340,29 @@ async def require_session(request: Request, csrf: bool = False):
         if not expected_csrf or not secrets.compare_digest(supplied_csrf.encode("utf-8"), expected_csrf.encode("utf-8")):
             fail("CSRF_INVALID", "Yêu cầu không thuộc phiên hiện tại.", 403)
     return session
+
+
+# Báo sự cố thiết bị từ Web sau xác thực phiên và CSRF; không thu thập payload hay định danh thiết bị.
+@auth_router.post("/incidents", status_code=204)
+async def report_client_incident(body: ClientIncidentRequest, request: Request):
+    session = await require_session(request, csrf=True)
+    if body.code not in CLIENT_INCIDENT_CODES:
+        fail("CLIENT_INCIDENT_INVALID", "Loại sự cố Web không hợp lệ.", 422)
+    store = request.app.state.store
+    identity_hash = hashlib.sha256(session["identity"].encode()).hexdigest()
+    if await store.allow_client_incident(identity_hash, body.code):
+        try:
+            assignment = await store.get_site_assignment(session["identity"])
+        except StorageDatabaseUnavailable:
+            # Vẫn ghi log máy chủ theo site của phiên nếu DB không truy cập được.
+            assignment = None
+        site = (assignment or {}).get("site_key") or session.get("selected_site", "")
+        event = build_incident(
+            request, 0, {"code": body.code, "site": site}, browser=True,
+        )
+        if event is not None:
+            await save_incident(request, event)
+    return Response(status_code=204)
 
 
 # Nghiệp vụ tìm hoặc cấp tài khoản nằm trong WazoClient ở wazo.py.
@@ -338,6 +376,7 @@ async def wazo_session(body: WazoSessionRequest, request: Request):
     else:
         selected_key = str(session.get("selected_site") or "").strip().lower()
         target_site = (settings.site_by_key(selected_key) if selected_key else None) or settings.default_site_config()
+    annotate_incident(site=target_site.key)
     result = await request.app.state.wazo.provision(session, body.client_id, site=target_site)
     # Cấp phát có thể mất thời gian; phiên bị logout/hết hạn không được nhận token mới.
     try:
@@ -806,6 +845,24 @@ def _site_admin_summary(site) -> dict:
 # Web Admin — yêu cầu cấp tài khoản và chuyển site
 
 
+# Cả Admin và Super Admin được xem cùng dữ liệu sự cố đã loại thông tin nhạy cảm.
+@admin_router.get("/incidents")
+async def admin_list_incidents(
+    request: Request,
+    page: int = Query(1, ge=1, le=100000),
+    days: int = Query(7, ge=1, le=30),
+    site: str = Query("", max_length=64),
+    category: str = Query("", max_length=24),
+    q: str = Query("", max_length=80),
+):
+    await require_admin_session(request)
+    if category and category not in INCIDENT_CATEGORIES:
+        fail("INCIDENT_FILTER_INVALID", "Nhóm sự cố không hợp lệ.", 422)
+    return await request.app.state.store.list_incidents(
+        page=page, days=days, site=site, category=category, query=q,
+    )
+
+
 # Liệt kê phê duyệt theo site. Console chỉ đọc một trang tài khoản đã phê duyệt mỗi lượt.
 @admin_router.get("/approvals")
 async def admin_list_approvals(
@@ -1170,6 +1227,7 @@ async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
     site = settings.site_by_key(site_key)
     if site is None:
         fail("APP_PACKAGE_FORBIDDEN", "Package chưa được cấp quyền vào site SmartCall.", 403)
+    annotate_incident(site=site.key)
     if not await store.consume_mobile_nonce(nonce_hash, replay_ttl):
         fail("APP_PAYLOAD_REPLAYED", "Payload đã được sử dụng. Vui lòng đăng nhập lại.", 409)
     return await request.app.state.wazo.authenticate_mobile_user(
@@ -1179,7 +1237,9 @@ async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
 
 # Giữ mã lỗi chuẩn của FastAPI ở các route khác, tránh phản hồi lại payload hoặc trường body sai.
 async def hide_mobile_payload_input(request: Request, error: RequestValidationError):
+    annotate_incident(code="VALIDATION_FAILED", fields=incident_validation_fields(error.errors()))
     if request.url.path == "/api/v1/auth":
+        annotate_incident(code="APP_PAYLOAD_INVALID")
         logger.warning(
             "[VALIDATION 422] %s %s -> APP_PAYLOAD_INVALID (%d field error(s))",
             request.method,
@@ -1429,6 +1489,7 @@ async def lifespan(app: FastAPI):
 # Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.
 async def protect_response(request: Request, call_next):
     settings = request.app.state.settings
+    request.state.request_id = secrets.token_hex(12)
     origin = request.headers.get("origin")
     # Client native (Android/Postman) xác thực bằng payload hoặc X-Auth-Token nên không gửi Origin;
     # trình duyệt gửi Origin khác public_origin vẫn phải bị từ chối để ngăn CSRF.
@@ -1452,8 +1513,21 @@ async def protect_response(request: Request, call_next):
         and origin != settings.public_origin
         and not allow_native_without_origin
     ):
-        return JSONResponse({"detail": {"code": "ORIGIN_INVALID", "message": "Origin không hợp lệ."}}, status_code=403)
-    response = await call_next(request)
+        return JSONResponse(
+            {"detail": {"code": "ORIGIN_INVALID", "message": "Origin không hợp lệ."}},
+            status_code=403, headers={"X-Request-ID": request.state.request_id},
+        )
+    metadata = {}
+    context_token = incident_context.set(metadata)
+    try:
+        response = await call_next(request)
+        await capture_http_incident(request, response.status_code, metadata)
+    except Exception as error:
+        metadata.update(code="INTERNAL_ERROR", reason=type(error).__name__, status=500)
+        await capture_http_incident(request, 500, metadata)
+        raise
+    finally:
+        incident_context.reset(context_token)
     is_cached_avatar = (
         request.method == "GET"
         and request.url.path in ("/api/avatar", "/api/v1/avatar")
@@ -1464,9 +1538,7 @@ async def protect_response(request: Request, call_next):
         response.headers.setdefault("Referrer-Policy", "no-referrer")
     else:
         response.headers.update({"Cache-Control": "no-store", "Pragma": "no-cache", "Referrer-Policy": "no-referrer"})
-    request_id = getattr(request.state, "oidc_request_id", None)
-    if request_id:
-        response.headers["X-Request-ID"] = request_id
+    response.headers["X-Request-ID"] = request.state.request_id
     return response
 
 
@@ -1474,6 +1546,8 @@ async def protect_response(request: Request, call_next):
 async def handle_http_failure(request: Request, error: StarletteHTTPException):
     detail = error.detail
     code = detail.get("code") if isinstance(detail, dict) else None
+    annotate_incident(status=error.status_code, code=code)
+    annotate_incident(**getattr(error, "incident_metadata", {}))
     log_code, log_message = _extract_http_error_log_parts(detail)
     log_fn = logger.error if int(error.status_code) >= 500 else logger.warning
     log_fn(
@@ -1499,7 +1573,7 @@ def redirect_browser_sign_in_error(request: Request, code: str):
     settings = request.app.state.settings
     query = urlencode({
         "error": code,
-        "request_id": getattr(request.state, "oidc_request_id", ""),
+        "request_id": getattr(request.state, "request_id", ""),
     })
     admin_sign_in = path == "/api/admin/sso/login" or getattr(request.state, "admin_sign_in", False)
     page = "/admin" if admin_sign_in else "/callback"
@@ -1512,12 +1586,17 @@ def redirect_browser_sign_in_error(request: Request, code: str):
 
 # Không phản chiếu URL/token upstream trong lỗi gửi về trình duyệt.
 async def upstream_failure(request: Request, error: httpx.HTTPError):
+    annotate_incident(status=502, code="UPSTREAM_UNAVAILABLE", reason=type(error).__name__)
     upstream_req = getattr(error, "request", None)
     target = "-"
     if upstream_req is not None and getattr(upstream_req, "url", None) is not None:
         parsed = urlsplit(str(upstream_req.url))
         if parsed.scheme and parsed.netloc:
             target = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+            annotate_incident(
+                upstream_method=upstream_req.method,
+                upstream_route=safe_upstream_route(parsed.path),
+            )
     logger.error(
         "[UPSTREAM 502] %s %s -> target=%s %s: %s",
         request.method,
@@ -1539,6 +1618,7 @@ async def upstream_failure(request: Request, error: httpx.HTTPError):
 
 # Mất Redis thì từ chối phiên, không dùng dữ liệu phiên cũ hoặc bỏ qua xác thực.
 async def redis_failure(request: Request, error: RedisError):
+    annotate_incident(status=503, code="SESSION_STORE_UNAVAILABLE", reason=type(error).__name__)
     logger.error(
         "[REDIS 503] %s %s -> %s: %s",
         request.method,
@@ -1559,6 +1639,7 @@ async def redis_failure(request: Request, error: RedisError):
 
 # Không để hai danh tính chiếm cùng một tài khoản Wazo.
 async def identity_conflict(request: Request, error: StorageConflictError):
+    annotate_incident(status=409, code="IDENTITY_CONFLICT")
     logger.warning(
         "[CONFLICT 409] %s %s -> IDENTITY_CONFLICT: %s",
         request.method,
@@ -1578,6 +1659,7 @@ async def identity_conflict(request: Request, error: StorageConflictError):
 
 # Mất kết nối hoặc lỗi PostgreSQL nghiệp vụ SmartCall thì trả 503, không nuốt lỗi.
 async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable):
+    annotate_incident(status=503, code="STORAGE_DATABASE_UNAVAILABLE", reason=type(error.__cause__ or error).__name__)
     logger.error(
         "[PG-STORAGE 503] %s %s -> %s",
         request.method,
@@ -1596,6 +1678,7 @@ async def storage_db_failure(request: Request, error: StorageDatabaseUnavailable
 
 # Mất kết nối hoặc timeout PostgreSQL danh bạ thì trả 503, không nuốt lỗi hoặc dùng dữ liệu cũ.
 async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavailable):
+    annotate_incident(status=503, code="DIRECTORY_DATABASE_UNAVAILABLE", reason=type(error.__cause__ or error).__name__)
     logger.error(
         "[PG-DIRECTORY 503] %s %s -> %s",
         request.method,
@@ -1605,6 +1688,14 @@ async def directory_db_failure(request: Request, error: DirectoryDatabaseUnavail
     return JSONResponse(
         {"detail": str(error) or "Không kết nối được cơ sở dữ liệu danh bạ Wazo."},
         status_code=503,
+    )
+
+
+# Giữ nội dung 500 mặc định, chỉ thêm mã đối chiếu khi middleware bắt được lỗi ngoài dự kiến.
+async def unexpected_failure(request: Request, _error: Exception):
+    return PlainTextResponse(
+        "Internal Server Error", status_code=500,
+        headers={"X-Request-ID": getattr(request.state, "request_id", "")},
     )
 
 
@@ -1620,6 +1711,7 @@ def create_app(settings=None):
     app.add_exception_handler(StorageConflictError, identity_conflict)
     app.add_exception_handler(StorageDatabaseUnavailable, storage_db_failure)
     app.add_exception_handler(DirectoryDatabaseUnavailable, directory_db_failure)
+    app.add_exception_handler(Exception, unexpected_failure)
     app.get("/api/health")(health)
     app.include_router(sites_router)
     app.include_router(auth_router)

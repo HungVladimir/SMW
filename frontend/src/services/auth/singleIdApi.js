@@ -8,6 +8,7 @@ function logSingleIdFailure(endpoint, error) {
   const level = error?.status === 401 ? 'warn' : 'error'
   logger[level]('AUTH', `${endpoint} thất bại (HTTP ${error?.status || '?'})`, {
     code: error?.code,
+    requestId: error?.requestId,
     message: error?.message,
     details: error?.details,
   })
@@ -61,15 +62,19 @@ export async function requestSingleId(path, options = {}, context = captureSessi
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...options.headers },
   })
+  if (response.status === 204) return null
+  const requestId = response.headers?.get?.('X-Request-ID') || ''
   let data
   try {
     data = await readSingleIdJson(response)
   } catch (error) {
+    error.requestId = requestId
     logSingleIdFailure('/api/auth/' + path, error)
     throw error
   }
   if (!response.ok) {
     const error = buildSingleIdError(data, response.status)
+    error.requestId = requestId
     logSingleIdFailure('/api/auth/' + path, error)
     throw error
   }

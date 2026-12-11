@@ -38,6 +38,13 @@ function resolveMicrophoneIssue(error) {
   }
 }
 
+const MICROPHONE_INCIDENT_CODES = {
+  'logic.calls.microphoneMissing': 'MICROPHONE_MISSING',
+  'logic.calls.microphonePermissionRequired': 'MICROPHONE_PERMISSION',
+  'logic.calls.microphoneUnavailable': 'MICROPHONE_UNAVAILABLE',
+  'logic.calls.microphoneUnsupported': 'MICROPHONE_UNSUPPORTED',
+}
+
 /** Điều phối cuộc gọi Web và sự kiện SDK; giao việc quản lý hội nghị cho GroupCallService. */
 export class CallService {
   /**
@@ -183,6 +190,8 @@ export class CallService {
       if (generation === this.connectionGeneration) {
         callState.isRegistered = false
         this.detachPhoneListeners()
+        if (isSessionContextCurrent(context))
+          void this.authService.reportClientIncident?.('WEBRTC_CONNECTION_FAILED')
       }
       logger.warn('SIP', 'Không thể hoàn tất kết nối thoại:', error.message)
       throw error
@@ -1083,6 +1092,9 @@ export class CallService {
       if (isSessionContextCurrent(context) && callState.incomingCall === incoming) {
         incoming.microphoneIssue =
           resolveMicrophoneIssue(error) || 'logic.calls.microphoneUnavailable'
+        void this.authService.reportClientIncident?.(
+          MICROPHONE_INCIDENT_CODES[incoming.microphoneIssue],
+        )
       }
       return false
     } finally {
@@ -1152,6 +1164,8 @@ export class CallService {
         this.callGeneration === generation + 1 && !callState.activeCall && !callState.incomingCall
       if (!ownsActiveCall && !(microphoneIssue && justCleanedUp)) return false
       if (ownsActiveCall) this.finalizeCallTermination('failed', session, true)
+      if (microphoneIssue)
+        void this.authService.reportClientIncident?.(MICROPHONE_INCIDENT_CODES[microphoneIssue])
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {

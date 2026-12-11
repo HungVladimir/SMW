@@ -10,10 +10,22 @@ import httpx
 from httpx import BasicAuth
 from redis.exceptions import RedisError
 from oidc import fail
+from incidents import annotate_incident, safe_upstream_route
 from postgres_store import encode_identity, normalize_pg_identity, split_identity
 
 logger = logging.getLogger(__name__)
 APP_SITE_IDENTITY_ISSUER = "smartcall:app"
+
+
+# Giữ đường dẫn mẫu, site và mã HTTP gốc của lỗi tổng đài mà không lưu body upstream vào tab Admin.
+def _upstream_incident(method, path, site, status, *, nested_status=None):
+    return {
+        "site": site.key,
+        "upstream_method": method,
+        "upstream_route": safe_upstream_route(path),
+        "upstream_status": status,
+        "nested_status": nested_status,
+    }
 
 
 # Chuẩn hóa bản tóm tắt site công khai phục vụ phiên đăng nhập và phản hồi lỗi chuyển site.
@@ -320,11 +332,23 @@ class WazoClient:
                 "WAZO_CREATE_CONFLICT",
                 "Wazo báo xung đột khi tạo tài khoản. Kiểm tra username lấy từ email, tài khoản xác thực còn sót hoặc máy lẻ bị trùng; không tự liên kết theo username.",
                 409,
+                incident=_upstream_incident(method, path, resolved_site, response.status_code),
             )
         if response.status_code >= 400:
             clean_path = path.split("?", 1)[0]
             # Khi đọc credential, body lỗi upstream có thể chứa chính cấu hình cần bảo vệ.
             wazo_detail = _extract_safe_wazo_error_detail(response) if include_error_detail else ""
+            wrapped_conflict = (
+                response.status_code == 400 and method == "POST" and clean_path == "/api/confd/1.1/users"
+                and re.search(r"\b409\s+(?:Client Error\b.*\bConflict\b|Conflict\b)", wazo_detail, re.IGNORECASE)
+            )
+            incident = _upstream_incident(
+                method, clean_path, resolved_site, response.status_code,
+                nested_status=409 if wrapped_conflict else None,
+            )
+            if wrapped_conflict:
+                # Chỉ chuẩn hóa phân loại vận hành; giữ hợp đồng status/body API hiện có.
+                incident["code"] = "WAZO_CREATE_CONFLICT"
             logger.warning(
                 "Wazo từ chối %s %s trên site %s (HTTP %s): %s",
                 method,
@@ -338,11 +362,13 @@ class WazoClient:
                     "WAZO_REQUEST_FAILED",
                     f"Wazo từ chối {method} {clean_path} (HTTP {response.status_code}): {wazo_detail}",
                     502,
+                    incident=incident,
                 )
             fail(
                 "WAZO_REQUEST_FAILED",
                 f"Wazo từ chối {method} {clean_path} (HTTP {response.status_code}). Kiểm tra quyền và cấu hình trên tổng đài.",
                 502,
+                incident=incident,
             )
         return response.json() if response.content else {}
 
@@ -361,19 +387,22 @@ class WazoClient:
             auth=BasicAuth(username, password),
             json=body,
         )
+        incident = _upstream_incident("POST", "/api/auth/0.1/token", resolved_site, response.status_code)
         if response.status_code == 401 and user:
             fail(
                 "WAZO_CREDENTIALS_REQUIRED",
                 "Tài khoản Wazo đã có nhưng không đăng nhập được bằng mật khẩu cấu hình. Không tự đổi mật khẩu tài khoản cũ.",
                 409,
+                incident=incident,
             )
         if response.status_code == 403 and user:
-            fail("WAZO_AUTH_FORBIDDEN", "Tài khoản Wazo không có quyền đăng nhập hoặc đang bị hạn chế truy cập.", 403)
+            fail("WAZO_AUTH_FORBIDDEN", "Tài khoản Wazo không có quyền đăng nhập hoặc đang bị hạn chế truy cập.", 403, incident=incident)
         if response.status_code >= 400:
             fail(
                 "WAZO_AUTH_FAILED",
                 "Không đăng nhập được Wazo. Kiểm tra credential/quyền quản trị hoặc trạng thái tài khoản.",
                 502,
+                incident=incident,
             )
         data = response.json().get("data", {})
         if not data.get("token"):
@@ -1743,6 +1772,7 @@ class WazoClient:
                 req, identity, email, employee_id, to_site, reviewer_username, provision_lock,
             )
         except Exception as error:
+            annotate_incident(stage="migration_destination", site=to_site.key)
             try:
                 await self.store.update_site_change_status(
                     request_id,
