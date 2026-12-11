@@ -3,21 +3,21 @@
     <ul class="sidebar-menu">
       <li>
         <router-link to="/calls" class="nav-btn" active-class="active">
-          <UiIcon name="phone-text" class="icon" />
+          <UiIcon name="phone" class="icon" />
           <span>{{ t('navigationUi.calls') }}</span>
         </router-link>
       </li>
 
       <li>
         <router-link to="/call-groups" class="nav-btn" active-class="active">
-          <UiIcon name="users-text" class="icon" />
+          <UiIcon name="users" class="icon" />
           <span>{{ t('navigationUi.groups') }}</span>
         </router-link>
       </li>
 
       <li>
         <router-link to="/history" class="nav-btn" active-class="active">
-          <UiIcon name="history" class="icon" />
+          <UiIcon name="history-outline" class="icon" />
           <span>{{ t('navigationUi.history') }}</span>
         </router-link>
       </li>
@@ -90,9 +90,8 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .nav-btn .icon {
-  font-size: 1.15rem;
-  width: 22px;
-  text-align: center;
+  width: 20px;
+  height: 20px;
 }
 
 .sidebar-footer {
@@ -150,8 +149,8 @@ import UiIcon from '@/components/common/UiIcon.vue'
   }
 
   .nav-btn .icon {
-    font-size: 1rem;
-    width: auto;
+    width: 18px;
+    height: 18px;
   }
 
   .sidebar-footer {

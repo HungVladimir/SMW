@@ -458,11 +458,11 @@ Khi bấm Gọi, `CallService` đọc lại máy lẻ từ Dird. Nếu người 
 
 `ON_CALL_INCOMING` đi vào `createCallIncomingHandler`, lấy tên và phòng ban đang có rồi ghi `callState.incomingCall`. Nếu thiếu hồ sơ, handler tra máy lẻ hoặc nạp theo UUID và chỉ bổ sung kết quả cho đúng cuộc gọi. `App.vue` đọc state này và mở `IncomingCallModal` ở mọi trang đang đăng nhập. Popup hiện Part nếu có dữ liệu và dọn `ringTimer` cùng chuông khi đóng hoặc unmount.
 
+Nghe máy và Từ chối nằm trong popup của trang SmartCall. Khi đang ở tab khác, người dùng quay lại tab SmartCall để thao tác.
+
 Bấm Nghe máy phát `accept` từ modal để `App.vue` gọi `acceptIncomingCall`. `PhoneAdapter` thử mở đúng mic đang chọn rồi dừng ngay các track trước khi giao thiết bị cho SDK. Khi kiểm tra thất bại, `CallService` lưu key lỗi vào `incomingCall` để popup hiện hướng xử lý trong thời gian cuộc gọi còn đổ chuông. Kiểm tra thành công và đúng phiên thì `CallService` dựng `activeCall` với `status: 'answering'`, xóa `incomingCall` và chờ SDK accept. Chỉ khi SDK xác nhận kết nối, handler mới chuyển `connected` và chạy thời gian đàm thoại. Lỗi mic đã xác định sau khi SDK đóng popup được báo bằng toast nếu vẫn thuộc lần nghe máy đó.
 
 Bấm Từ chối hoặc hết thời gian đổ chuông đi qua `rejectIncomingCall` / `missIncomingCall` và cleanup (`CallService` xóa `incomingCall`/`currentCallSession` rồi phát `playCallEndedTone()` một lần duy nhất; modal chỉ dừng chuông đến và timer). Nếu đang bận, `rejectBusyIncomingCall()` gọi `callSession.reject()` hoặc trực tiếp `sdk.Phone.reject(callSession)` (không gọi `callService.rejectSdkCall()` để tránh tắt âm chờ hoặc ngắt cuộc gọi đi đang hoạt động) và ghi CDR nhỡ.
-
-`App.vue` đưa phiên SIP đang đổ chuông vào `useIncomingCallNotification`. Khi người dùng đã bật trong Cài đặt và cấp quyền cho trang, composable mở một banner hệ thống nếu tab bị ẩn hoặc cửa sổ mất tiêu điểm. Bấm banner chỉ đưa tab về trước mắt để dùng popup nghe máy. Banner đóng theo vòng đời cuộc gọi và phiên đăng nhập. Đây là thông báo từ tab đang chạy, không cần đăng ký Web Push.
 
 ### Mute DTMF và cúp máy
 

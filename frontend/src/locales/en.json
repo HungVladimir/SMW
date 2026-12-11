@@ -625,8 +625,6 @@
     "subtitle": "Internal call records (CDR) · View and search the past month"
   },
   "incomingUi": {
-    "notificationTitle": "Incoming call",
-    "notificationBody": "Click to return to SmartCall and answer.",
     "answer": "Answer",
     "reject": "Decline",
     "rejectTitle": "Decline call",
@@ -813,15 +811,6 @@
     "singleId": "Single ID sign-in"
   },
   "settingsUi": {
-    "callNotifications": "Desktop call notifications",
-    "enableCallNotifications": "Enable notifications",
-    "disableCallNotifications": "Disable notifications",
-    "callNotificationStatus": {
-      "off": "Off. Enable alerts while using another tab or window.",
-      "on": "On. An alert appears for incoming calls while SmartCall is in the background.",
-      "blocked": "Your browser has blocked notifications. Allow them in this site's permission settings.",
-      "unsupported": "System notifications are unavailable in this browser or on this page."
-    },
     "audio": "Audio & WebRTC",
     "closeDialog": "Close settings",
     "defaultMicrophone": "System default microphone",

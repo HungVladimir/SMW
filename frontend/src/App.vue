@@ -28,13 +28,7 @@
         </main>
       </div>
 
-      <SettingsModal
-        :is-open="showSettings"
-        :notification-status="callNotificationStatus"
-        :notification-requesting="requestingCallNotifications"
-        @toggle-notifications="toggleCallNotifications"
-        @close="showSettings = false"
-      />
+      <SettingsModal :is-open="showSettings" @close="showSettings = false" />
 
       <IncomingCallModal
         :is-open="showIncomingModal"
@@ -90,7 +84,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { authService, callService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
 import { userSessionState } from '@/state/sessionState.js'
-import { useIncomingCallNotification } from '@/composables/useIncomingCallNotification.js'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import AppToast from '@/components/common/AppToast.vue'
@@ -178,19 +171,6 @@ function checkStandalonePage() {
 }
 /** Phân biệt nhóm route công khai/quản trị độc lập với các màn hình nội bộ cần phiên Wazo. */
 const isStandalonePage = computed(checkStandalonePage)
-
-/** Xác định nhánh đang đổ chuông bằng SIP session để cập nhật tên không tạo banner lần hai. */
-function getNotifiableIncomingCall() {
-  if (!isLoggedIn.value || isStandalonePage.value) return null
-  const incoming = callState.incomingCall
-  return incoming?.rawSession || incoming?.session || incoming
-}
-
-const {
-  status: callNotificationStatus,
-  requesting: requestingCallNotifications,
-  toggle: toggleCallNotifications,
-} = useIncomingCallNotification(getNotifiableIncomingCall)
 
 /** Kiểm tra App đang ở trạng thái chưa đăng nhập trên route cần bảo vệ và chưa bị thu hồi. */
 function isUnauthenticatedProtectedView() {

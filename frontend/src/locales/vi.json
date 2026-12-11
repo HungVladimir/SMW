@@ -625,8 +625,6 @@
     "subtitle": "Nhật ký cuộc gọi thoại nội bộ (CDR) · Hỗ trợ xem và tìm kiếm trong 1 tháng gần nhất"
   },
   "incomingUi": {
-    "notificationTitle": "Có cuộc gọi đến",
-    "notificationBody": "Bấm để quay lại SmartCall và nghe máy.",
     "answer": "Nghe máy",
     "reject": "Từ chối",
     "rejectTitle": "Từ chối cuộc gọi",
@@ -813,15 +811,6 @@
     "singleId": "Đăng nhập Single ID"
   },
   "settingsUi": {
-    "callNotifications": "Thông báo cuộc gọi trên Windows",
-    "enableCallNotifications": "Bật thông báo",
-    "disableCallNotifications": "Tắt thông báo",
-    "callNotificationStatus": {
-      "off": "Đang tắt. Bật để nhận thông báo khi bạn ở tab hoặc cửa sổ khác.",
-      "on": "Đang bật. Banner xuất hiện khi SmartCall chạy nền và có cuộc gọi đến.",
-      "blocked": "Trình duyệt đang chặn thông báo. Hãy cho phép trong cài đặt quyền của trang.",
-      "unsupported": "Trình duyệt hoặc trang hiện tại chưa hỗ trợ thông báo hệ thống."
-    },
     "audio": "Âm thanh & WebRTC",
     "closeDialog": "Đóng cài đặt",
     "defaultMicrophone": "Micro mặc định của hệ thống",

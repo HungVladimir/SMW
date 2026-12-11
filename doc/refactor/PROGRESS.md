@@ -1,9 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
-## Thông báo cuộc gọi trên Windows
+## Báo cuộc gọi đến và biểu tượng điều hướng
 
-- Cài đặt có mục bật hoặc tắt thông báo cuộc gọi. Web xin quyền khi người dùng bấm bật và lưu lựa chọn trên trình duyệt.
-- Khi tab SmartCall còn mở, đã đăng nhập và không ở trước mắt, mỗi cuộc gọi đang đổ chuông có tối đa một banner hệ thống. Bấm banner để quay lại popup, không tự nghe máy. Banner tự đóng khi trang về trước mắt, cuộc gọi kết thúc hoặc phiên đóng.
+- Gỡ banner thông báo của Windows và tùy chọn bật banner trong Cài đặt. Cuộc gọi đến vẫn hiện tên người gọi, nút Nghe máy và nút Từ chối trong SmartCall.
+- Ba mục Gọi điện/Danh bạ, Gọi nhóm và Lịch sử dùng chung kiểu icon nét viền. Icon theo màu chữ của mục điều hướng và sáng lên khi mục được chọn.
 
 ## Tab Sự cố quản trị
 
