@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Phân trang lịch sử quản trị
+
+- Phê duyệt, từ chối và chuyển site thành công hiển thị toast chung tự ẩn sau 4 giây. Thông tin lỗi vẫn hiển thị tại tab tương ứng.
+- Console chỉ tải 20 bản ghi lịch sử đã phê duyệt hoặc đã xử lý mỗi trang từ PostgreSQL. Huy hiệu hiển thị tổng bản ghi và bộ lọc site phê duyệt đưa lịch sử về trang đầu.
+
 ## Yêu thích khi mời thêm người vào cuộc gọi
 
 - Hộp thoại Thêm người hiển thị Yêu thích khi ô tìm kiếm trống. Nhập từ khóa sẽ tìm trong danh bạ chung. Giữ danh sách người đã chọn khi chuyển giữa hai nguồn. Người ngoại tuyến và thành viên đang gọi tiếp tục dùng quy tắc mời hiện có.

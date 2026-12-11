@@ -173,16 +173,26 @@ export async function fetchAdminSites() {
   return { items, defaultSite }
 }
 
-/** Tải danh sách tài khoản chờ phê duyệt và đã phê duyệt từ cơ sở dữ liệu backend, hỗ trợ lọc theo site. */
-export async function fetchAdminApprovals(site = '') {
-  const cleanSite = String(site || '').trim()
-  const path = cleanSite
-    ? '/approvals?' + new URLSearchParams({ site: cleanSite }).toString()
-    : '/approvals'
-  const data = await requestAdmin(path)
+/** Chuẩn hóa danh sách và giữ tổng lịch sử do backend trả khi có phân trang. */
+function readAdminHistoryList(data) {
   return {
     items: Array.isArray(data?.items) ? data.items : [],
+    history: {
+      page: data?.history_page || 1,
+      pages: data?.history_pages || 1,
+      total: data?.history_total ?? null,
+    },
   }
+}
+
+/** Đọc hàng chờ và lịch sử phê duyệt, có thể lọc theo site và lấy một trang lịch sử. */
+export async function fetchAdminApprovals(site = '', historyPage) {
+  const cleanSite = String(site || '').trim()
+  const params = new URLSearchParams()
+  if (cleanSite) params.set('site', cleanSite)
+  if (historyPage) params.set('history_page', historyPage)
+  const query = params.toString()
+  return readAdminHistoryList(await requestAdmin(query ? '/approvals?' + query : '/approvals'))
 }
 
 /** Phê duyệt một tài khoản Single ID theo email và site để lần đăng nhập sau được cấp tài khoản Wazo. */
@@ -209,16 +219,16 @@ export async function rejectAdminRegistration(email, csrfToken = '', site = '') 
   })
 }
 
-/** Tải danh sách yêu cầu chuyển site của người dùng, có thể lọc theo trạng thái nếu truyền tham số. */
-export async function fetchAdminSiteChanges(status = '') {
+/** Đọc yêu cầu chuyển site, có thể lọc trạng thái và phân trang phần đã xử lý. */
+export async function fetchAdminSiteChanges(status = '', historyPage) {
   const cleanStatus = String(status || '').trim()
-  const path = cleanStatus
-    ? '/site-changes?' + new URLSearchParams({ status: cleanStatus }).toString()
-    : '/site-changes'
-  const data = await requestAdmin(path)
-  return {
-    items: Array.isArray(data?.items) ? data.items : [],
-  }
+  const params = new URLSearchParams()
+  if (cleanStatus) params.set('status', cleanStatus)
+  if (historyPage) params.set('history_page', historyPage)
+  const query = params.toString()
+  return readAdminHistoryList(
+    await requestAdmin(query ? '/site-changes?' + query : '/site-changes'),
+  )
 }
 
 /** Phê duyệt yêu cầu chuyển site hoặc thử lại bước tạo tài khoản đích khi trạng thái là migration_partial. */

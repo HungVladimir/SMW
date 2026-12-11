@@ -806,18 +806,27 @@ def _site_admin_summary(site) -> dict:
 # Web Admin — yêu cầu cấp tài khoản và chuyển site
 
 
-# Liệt kê danh sách yêu cầu phê duyệt đăng nhập Single ID theo tất cả site hoặc lọc theo site.
+# Liệt kê phê duyệt theo site. Console chỉ đọc một trang tài khoản đã phê duyệt mỗi lượt.
 @admin_router.get("/approvals")
-async def admin_list_approvals(request: Request, site: str = Query("", max_length=64)):
+async def admin_list_approvals(
+    request: Request,
+    site: str = Query("", max_length=64),
+    history_page: int | None = Query(None, ge=1),
+):
     await require_admin_session(request)
     settings = request.app.state.settings
     if site.strip():
         target_site = _resolve_requested_site(settings, site, allow_empty_default=False)
-        raw_items = await request.app.state.store.list_registration_approvals(target_site.tenant_uuid)
+        tenants = [target_site.tenant_uuid]
     else:
         tenants = list(dict.fromkeys(item.tenant_uuid for item in settings.get_sites() if item.tenant_uuid))
-        raw_items = await request.app.state.store.list_registration_approvals(tenants) if tenants else []
-    return {"items": [_enrich_approval_item(settings, item) for item in raw_items]}
+    store = request.app.state.store
+    if history_page is not None:
+        items, paging = await store.list_registration_approval_page(tenants, history_page)
+    else:
+        items = await store.list_registration_approvals(tenants) if tenants else []
+        paging = {}
+    return {"items": [_enrich_approval_item(settings, item) for item in items], **paging}
 
 
 # Bổ sung site_key và site_label theo tenant cho từng bản ghi hàng chờ phê duyệt.
@@ -868,19 +877,28 @@ async def admin_reject_registration(body: AdminApprovalEmailRequest, request: Re
     return {"deleted": True, "email": body.email}
 
 
-# Liệt kê danh sách yêu cầu chuyển site (hỗ trợ lọc một hoặc nhiều trạng thái cách nhau bởi dấu phẩy) kèm nhãn site.
+# Liệt kê yêu cầu chuyển site theo trạng thái, có thể chỉ đọc một trang lịch sử của console.
 @admin_router.get("/site-changes")
-async def admin_list_site_changes(request: Request, status: str = Query("", max_length=64)):
+async def admin_list_site_changes(
+    request: Request,
+    status: str = Query("", max_length=64),
+    history_page: int | None = Query(None, ge=1),
+):
     await require_admin_session(request)
     settings = request.app.state.settings
     allowed_statuses = {"pending", "migration_partial", "approved", "rejected"}
     requested_statuses = [part.strip().lower() for part in status.split(",") if part.strip()]
     if any(item not in allowed_statuses for item in requested_statuses):
         fail("SITE_CHANGE_STATUS_INVALID", "Trạng thái lọc yêu cầu chuyển site không hợp lệ.", 400)
-    items = await request.app.state.store.list_site_change_requests(
-        status=",".join(requested_statuses) if requested_statuses else None,
-    )
-    return {"items": [_enrich_site_change_item(settings, item) for item in items]}
+    store = request.app.state.store
+    if history_page is not None:
+        items, paging = await store.list_site_change_page(requested_statuses, history_page)
+    else:
+        items = await store.list_site_change_requests(
+            status=",".join(requested_statuses) if requested_statuses else None,
+        )
+        paging = {}
+    return {"items": [_enrich_site_change_item(settings, item) for item in items], **paging}
 
 
 # Phê duyệt và thực thi chuyển tài khoản Wazo sang site đích (hoặc thử lại khi migration_partial).

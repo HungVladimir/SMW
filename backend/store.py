@@ -19,6 +19,14 @@ from postgres_store import (
     split_identity,
 )
 
+ADMIN_HISTORY_PAGE_SIZE = 20
+
+
+# Trả số trang và đưa yêu cầu vượt trang cuối về trang còn dữ liệu sau khi số bản ghi thay đổi.
+def _admin_history_paging(total, page):
+    pages = max(1, (total + ADMIN_HISTORY_PAGE_SIZE - 1) // ADMIN_HISTORY_PAGE_SIZE)
+    return {"history_total": total, "history_page": min(page, pages), "history_pages": pages}
+
 
 # Chuẩn hóa email về chữ thường không khoảng trắng để làm khóa tra cứu thống nhất.
 def _normalize_email(email) -> str:
@@ -537,6 +545,37 @@ class Store:
         )
         return [_serialize_approval_row(row) for row in rows]
 
+    # Đọc toàn bộ hàng chờ theo site và đúng một trang tài khoản đã phê duyệt.
+    async def list_registration_approval_page(self, tenants, history_page):
+        if not tenants:
+            return [], _admin_history_paging(0, history_page)
+        schema = self.pg.schema
+        pending = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.sso_registration_requests
+            WHERE tenant = ANY($1::text[]) AND approved = FALSE
+            ORDER BY updated_at DESC, created_at DESC, email ASC, tenant ASC""",
+            tenants,
+        )
+        count = await self.pg.fetchrow(
+            f"""SELECT COUNT(*) AS total
+            FROM {schema}.sso_registration_requests
+            WHERE tenant = ANY($1::text[]) AND approved = TRUE""",
+            tenants,
+        )
+        paging = _admin_history_paging(count["total"], history_page)
+        history = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.sso_registration_requests
+            WHERE tenant = ANY($1::text[]) AND approved = TRUE
+            ORDER BY updated_at DESC, created_at DESC, email ASC, tenant ASC
+            LIMIT $2 OFFSET $3""",
+            tenants,
+            ADMIN_HISTORY_PAGE_SIZE,
+            (paging["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
+        )
+        return [_serialize_approval_row(row) for row in [*pending, *history]], paging
+
     # Đánh dấu phê duyệt (hoặc hoàn tác duyệt) cho yêu cầu đã tồn tại.
     async def set_registration_approved(self, tenant, email, approved_by, approved=True):
         clean_tenant = clean_pg_text(tenant)
@@ -793,6 +832,37 @@ class Store:
             statuses,
         )
         return [_serialize_row_dict(row) for row in rows]
+
+    # Giữ hàng chờ và yêu cầu cần thử lại, chỉ lấy một trang cho trạng thái đã xử lý.
+    async def list_site_change_page(self, statuses, history_page):
+        schema = self.pg.schema
+        pending_statuses = [status for status in ("pending", "migration_partial") if not statuses or status in statuses]
+        history_statuses = [status for status in ("approved", "rejected") if not statuses or status in statuses]
+        pending = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.site_change_requests
+            WHERE status = ANY($1::text[])
+            ORDER BY updated_at DESC, created_at DESC, id ASC""",
+            pending_statuses,
+        )
+        count = await self.pg.fetchrow(
+            f"""SELECT COUNT(*) AS total
+            FROM {schema}.site_change_requests
+            WHERE status = ANY($1::text[])""",
+            history_statuses,
+        )
+        paging = _admin_history_paging(count["total"], history_page)
+        history = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.site_change_requests
+            WHERE status = ANY($1::text[])
+            ORDER BY updated_at DESC, created_at DESC, id ASC
+            LIMIT $2 OFFSET $3""",
+            history_statuses,
+            ADMIN_HISTORY_PAGE_SIZE,
+            (paging["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
+        )
+        return [_serialize_row_dict(row) for row in [*pending, *history]], paging
 
     # Cập nhật trạng thái yêu cầu chuyển site có kiểm tra điều kiện trạng thái nguồn (from_status) để tránh ghi đè đồng thời.
     async def update_site_change_status(

@@ -392,7 +392,9 @@
                 @click="selectApprovalSubTab('approved')"
               >
                 <span>{{ t('admin.approvalApproved') }}</span>
-                <span class="admin-sub-badge is-approved">{{ approvedApprovals.length }}</span>
+                <span class="admin-sub-badge is-approved">
+                  {{ approvalHistory?.total ?? approvedApprovals.length }}
+                </span>
               </button>
             </div>
 
@@ -444,12 +446,11 @@
             <span>{{ renderAdminMessage(approvalError) }}</span>
           </div>
 
-          <div v-if="approvalNotice" class="admin-alert is-success" role="status">
-            <UiIcon name="info-outline" class="admin-alert-icon" />
-            <span>{{ renderAdminMessage(approvalNotice) }}</span>
-          </div>
-
-          <div v-if="loadingApprovals && !approvals.length" class="admin-empty-box" role="status">
+          <div
+            v-if="loadingApprovals && !visibleApprovals.length"
+            class="admin-empty-box"
+            role="status"
+          >
             {{ t('admin.approvalsLoading') }}
           </div>
 
@@ -557,6 +558,12 @@
               </dl>
             </article>
           </div>
+          <AdminHistoryPager
+            v-if="approvalSubTab === 'approved'"
+            :history="approvalHistory"
+            :loading="loadingApprovals"
+            @change-page="loadApprovalHistoryPage"
+          />
         </section>
 
         <!-- Tab 3: Quản lý yêu cầu chuyển site của người dùng -->
@@ -594,7 +601,9 @@
                 @click="selectSiteChangeSubTab('processed')"
               >
                 <span>{{ t('admin.siteChangesProcessedTab') }}</span>
-                <span class="admin-sub-badge is-approved">{{ processedSiteChanges.length }}</span>
+                <span class="admin-sub-badge is-approved">
+                  {{ siteChangeHistory?.total ?? processedSiteChanges.length }}
+                </span>
               </button>
             </div>
 
@@ -617,13 +626,8 @@
             <span>{{ renderAdminMessage(siteChangeError) }}</span>
           </div>
 
-          <div v-if="siteChangeNotice" class="admin-alert is-success" role="status">
-            <UiIcon name="info-outline" class="admin-alert-icon" />
-            <span>{{ renderAdminMessage(siteChangeNotice) }}</span>
-          </div>
-
           <div
-            v-if="loadingSiteChanges && !siteChanges.length"
+            v-if="loadingSiteChanges && !visibleSiteChanges.length"
             class="admin-empty-box"
             role="status"
           >
@@ -834,6 +838,12 @@
               </dl>
             </article>
           </div>
+          <AdminHistoryPager
+            v-if="siteChangeSubTab === 'processed'"
+            :history="siteChangeHistory"
+            :loading="loadingSiteChanges"
+            @change-page="loadSiteChangeHistoryPage"
+          />
         </section>
 
         <!-- Tab 4: Quản lý phiên bản ứng dụng Android và API tự động cập nhật -->
@@ -939,6 +949,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import AdminAccountsPanel from '@/components/common/AdminAccountsPanel.vue'
+import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
@@ -1014,17 +1025,17 @@ const userNotice = ref('')
 const approvalSubTab = ref('pending')
 const selectedApprovalSite = ref('')
 const approvals = ref([])
+const approvalHistory = ref(null)
 const loadingApprovals = ref(false)
 const approvalError = ref(null)
-const approvalNotice = ref(null)
 const pendingApprovalKeys = ref({})
 const confirmingRejectKey = ref('')
 
 const siteChangeSubTab = ref('pending')
 const siteChanges = ref([])
+const siteChangeHistory = ref(null)
 const loadingSiteChanges = ref(false)
 const siteChangeError = ref(null)
-const siteChangeNotice = ref(null)
 const pendingSiteChangeIds = ref({})
 const confirmingSiteChangeAction = ref(null)
 const siteChangeRejectReason = ref('')
@@ -1146,13 +1157,13 @@ function resetAdminConsoleState() {
   selectedDirectorySite.value = ''
   selectedApprovalSite.value = ''
   approvals.value = []
+  approvalHistory.value = null
   approvalError.value = null
-  approvalNotice.value = null
   confirmingRejectKey.value = ''
   pendingApprovalKeys.value = {}
   siteChanges.value = []
+  siteChangeHistory.value = null
   siteChangeError.value = null
-  siteChangeNotice.value = null
   confirmingSiteChangeAction.value = null
   siteChangeRejectReason.value = ''
   pendingSiteChangeIds.value = {}
@@ -1381,7 +1392,6 @@ async function runAdminItemSubmission({
   isSubmitting,
   setSubmitting,
   errorRef,
-  noticeRef,
   errorKey,
   executeSubmit,
   onErrorAfterUnauthorized,
@@ -1390,7 +1400,6 @@ async function runAdminItemSubmission({
   const sessionEpoch = adminSessionEpoch
   setSubmitting(true)
   errorRef.value = null
-  noticeRef.value = null
   try {
     await executeSubmit(sessionEpoch)
   } catch (error) {
@@ -1404,23 +1413,23 @@ async function runAdminItemSubmission({
   }
 }
 
-/** Cập nhật đúng một thẻ trong danh sách theo khóa hoặc nạp lại danh sách nếu API không trả bản ghi mới. */
-async function applyUpdatedAdminItem({
-  itemsRef,
-  targetKey,
-  updatedItem,
-  getItemKey,
-  refreshList,
-}) {
-  if (updatedItem) {
-    /** Thay thế thẻ trùng khóa bằng dữ liệu mới do backend xác nhận. */
-    function replaceMatchedItem(entry) {
-      return getItemKey(entry) === targetKey ? updatedItem : entry
-    }
-    itemsRef.value = itemsRef.value.map(replaceMatchedItem)
-    return
+/** Cập nhật hoặc gỡ thẻ hàng chờ đã được backend xác nhận, kể cả khi lượt tải lại bị lỗi. */
+function updateAdminListItem(itemsRef, targetKey, getItemKey, updatedItem = null) {
+  /** Xác định thẻ cần cập nhật trong danh sách hiện tại, kể cả khi đã đổi bộ lọc. */
+  function matchesUpdatedItem(entry) {
+    return getItemKey(entry) === targetKey
   }
-  await refreshList()
+  const index = itemsRef.value.findIndex(matchesUpdatedItem)
+  if (index < 0) return
+  if (updatedItem) itemsRef.value[index] = updatedItem
+  else itemsRef.value.splice(index, 1)
+}
+
+/** Dùng toast chung để thông báo thành công tự ẩn mà không đẩy vị trí các thẻ. */
+function showAdminSuccess(key, params) {
+  window.dispatchEvent(
+    new CustomEvent('app-toast', { detail: { type: 'success', message: t(key, params) } }),
+  )
 }
 
 // ==================== Tab Tìm kiếm danh bạ & Tạo/Xóa User ====================
@@ -1675,11 +1684,18 @@ function selectApprovalSite(siteKey) {
   if (normalized === selectedApprovalSite.value) return
   selectedApprovalSite.value = normalized
   confirmingRejectKey.value = ''
-  void refreshApprovals(true)
+  approvals.value = []
+  approvalHistory.value = null
+  void refreshApprovals(true, 1)
 }
 
-/** Tải danh sách yêu cầu phê duyệt từ backend quản trị theo bộ lọc site đang chọn. */
-async function refreshApprovals(force = false) {
+/** Đổi trang Đã phê duyệt, giữ bộ lọc site đang chọn. */
+function loadApprovalHistoryPage(page) {
+  void refreshApprovals(true, page)
+}
+
+/** Tải hàng chờ và trang lịch sử hiện tại theo bộ lọc site đang chọn. */
+async function refreshApprovals(force = false, page = approvalHistory.value?.page || 1) {
   const requestedSite = selectedApprovalSite.value
   /** Tăng token lượt tải phê duyệt để loại phản hồi cũ đến muộn. */
   function bumpApprovalToken() {
@@ -1691,11 +1707,13 @@ async function refreshApprovals(force = false) {
   }
   /** Gọi API đọc danh sách yêu cầu phê duyệt theo site đã chọn lúc gửi request. */
   function executeFetchApprovals() {
-    return fetchAdminApprovals(requestedSite)
+    return fetchAdminApprovals(requestedSite, page)
   }
   /** Chỉ cập nhật danh sách khi bộ lọc site chưa đổi trong lúc chờ mạng. */
   function applyApprovalsData(data) {
-    if (requestedSite === selectedApprovalSite.value) approvals.value = data.items
+    if (requestedSite !== selectedApprovalSite.value) return
+    approvals.value = data.items
+    approvalHistory.value = data.history
   }
   await runAdminListFetch({
     loadingRef: loadingApprovals,
@@ -1724,25 +1742,17 @@ async function handleApprove(item) {
   /** Gửi lệnh phê duyệt lên backend và cập nhật bản ghi trong danh sách khi đúng phiên. */
   async function executeApprove(sessionEpoch) {
     if (confirmingRejectKey.value === targetKey) confirmingRejectKey.value = ''
-    const result = await approveAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
+    await approveAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
     if (!isCurrentAdminSession(sessionEpoch)) return
-    await applyUpdatedAdminItem({
-      itemsRef: approvals,
-      targetKey,
-      updatedItem: result?.item,
-      getItemKey: getApprovalKey,
-      refreshList: refreshApprovals,
-    })
-    // Lần làm mới có thể kết thúc sau khi phiên đã đổi; không hiện thông báo của phiên cũ.
-    if (!isCurrentAdminSession(sessionEpoch)) return
-    approvalNotice.value = { key: 'admin.approveSuccess', params: { email } }
+    updateAdminListItem(approvals, targetKey, getApprovalKey)
+    showAdminSuccess('admin.approveSuccess', { email })
+    await refreshApprovals(true)
   }
   await runAdminItemSubmission({
     itemKey: targetKey,
     isSubmitting: checkApprovalBusy,
     setSubmitting: toggleApprovalBusy,
     errorRef: approvalError,
-    noticeRef: approvalNotice,
     errorKey: 'admin.approveFailed',
     executeSubmit: executeApprove,
   })
@@ -1776,19 +1786,15 @@ async function handleReject(item) {
     await rejectAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
     if (!isCurrentAdminSession(sessionEpoch)) return
     confirmingRejectKey.value = ''
-    /** Loại bỏ bản ghi đã xóa khỏi danh sách hiển thị sau khi backend xác nhận thành công. */
-    function keepOtherApprovals(entry) {
-      return getApprovalKey(entry) !== targetKey
-    }
-    approvals.value = approvals.value.filter(keepOtherApprovals)
-    approvalNotice.value = { key: 'admin.rejectSuccess', params: { email } }
+    updateAdminListItem(approvals, targetKey, getApprovalKey)
+    showAdminSuccess('admin.rejectSuccess', { email })
+    await refreshApprovals(true)
   }
   await runAdminItemSubmission({
     itemKey: targetKey,
     isSubmitting: checkApprovalBusy,
     setSubmitting: toggleApprovalBusy,
     errorRef: approvalError,
-    noticeRef: approvalNotice,
     errorKey: 'admin.rejectFailed',
     executeSubmit: executeReject,
   })
@@ -1879,8 +1885,13 @@ function selectSiteChangeSubTab(subTab) {
   siteChangeRejectReason.value = ''
 }
 
-/** Tải danh sách yêu cầu chuyển site từ backend quản trị. */
-async function refreshSiteChanges(force = false) {
+/** Đổi trang Đã xử lý mà vẫn giữ số yêu cầu chờ chuyển trên thanh tab. */
+function loadSiteChangeHistoryPage(page) {
+  void refreshSiteChanges(true, page)
+}
+
+/** Tải hàng chờ và một trang lịch sử chuyển site. */
+async function refreshSiteChanges(force = false, page = siteChangeHistory.value?.page || 1) {
   /** Tăng token lượt tải chuyển site để loại phản hồi cũ đến muộn. */
   function bumpSiteChangeToken() {
     return ++siteChangeRequestToken
@@ -1889,9 +1900,14 @@ async function refreshSiteChanges(force = false) {
   function isCurrentSiteChangeToken(token) {
     return token === siteChangeRequestToken
   }
+  /** Gọi API với số trang tại thời điểm gửi để lượt phản hồi khớp đúng yêu cầu. */
+  function executeFetchSiteChanges() {
+    return fetchAdminSiteChanges('', page)
+  }
   /** Cập nhật danh sách yêu cầu chuyển site sau khi phản hồi hợp lệ. */
   function applySiteChangesData(data) {
     siteChanges.value = data.items
+    siteChangeHistory.value = data.history
   }
   await runAdminListFetch({
     loadingRef: loadingSiteChanges,
@@ -1900,7 +1916,7 @@ async function refreshSiteChanges(force = false) {
     force,
     bumpToken: bumpSiteChangeToken,
     isCurrentToken: isCurrentSiteChangeToken,
-    executeFetch: fetchAdminSiteChanges,
+    executeFetch: executeFetchSiteChanges,
     onSuccess: applySiteChangesData,
   })
 }
@@ -1939,19 +1955,16 @@ async function handleApproveSiteChange(item) {
     const result = await approveAdminSiteChange(requestId, getAdminCsrfToken())
     if (!isCurrentAdminSession(sessionEpoch)) return
     confirmingSiteChangeAction.value = null
-    await applyUpdatedAdminItem({
-      itemsRef: siteChanges,
-      targetKey: requestId,
-      updatedItem: result?.item,
-      getItemKey: getSiteChangeItemKey,
-      refreshList: refreshSiteChanges,
-    })
-    // Không gắn xác nhận thao tác này vào phiên quản trị khác sau khi làm mới danh sách.
-    if (!isCurrentAdminSession(sessionEpoch)) return
-    siteChangeNotice.value = {
-      key: 'admin.siteChangeSuccess',
-      params: { email: item.email, route: formatSiteRoute(item) },
-    }
+    const updated = result?.item
+    if (updated)
+      updateAdminListItem(
+        siteChanges,
+        requestId,
+        getSiteChangeItemKey,
+        isPendingSiteChange(updated) ? updated : null,
+      )
+    showAdminSuccess('admin.siteChangeSuccess', { email: item.email, route: formatSiteRoute(item) })
+    await refreshSiteChanges(true)
   }
   /** Đóng hộp xác nhận và nạp lại danh sách để hiển thị trạng thái migration_partial kèm nút thử lại. */
   async function recoverPartialMigrationView() {
@@ -1963,7 +1976,6 @@ async function handleApproveSiteChange(item) {
     isSubmitting: checkSiteChangeBusy,
     setSubmitting: toggleSiteChangeBusy,
     errorRef: siteChangeError,
-    noticeRef: siteChangeNotice,
     errorKey: 'admin.siteChangeFailed',
     executeSubmit: executeApproveSiteChange,
     onErrorAfterUnauthorized: recoverPartialMigrationView,
@@ -1984,27 +1996,19 @@ async function handleRejectSiteChange(item) {
   }
   /** Gửi lệnh từ chối chuyển site kèm lý do và cập nhật thẻ sang Đã xử lý. */
   async function executeRejectSiteChange(sessionEpoch) {
-    const result = await rejectAdminSiteChange(requestId, getAdminCsrfToken(), reason)
+    await rejectAdminSiteChange(requestId, getAdminCsrfToken(), reason)
     if (!isCurrentAdminSession(sessionEpoch)) return
     confirmingSiteChangeAction.value = null
     siteChangeRejectReason.value = ''
-    await applyUpdatedAdminItem({
-      itemsRef: siteChanges,
-      targetKey: requestId,
-      updatedItem: result?.item,
-      getItemKey: getSiteChangeItemKey,
-      refreshList: refreshSiteChanges,
-    })
-    // Lần làm mới có thể kết thúc sau khi phiên hết hạn; lúc đó màn hình đã trở về đăng nhập.
-    if (!isCurrentAdminSession(sessionEpoch)) return
-    siteChangeNotice.value = { key: 'admin.siteChangeRejectSuccess', params: { email: item.email } }
+    updateAdminListItem(siteChanges, requestId, getSiteChangeItemKey)
+    showAdminSuccess('admin.siteChangeRejectSuccess', { email: item.email })
+    await refreshSiteChanges(true)
   }
   await runAdminItemSubmission({
     itemKey: requestId,
     isSubmitting: checkSiteChangeBusy,
     setSubmitting: toggleSiteChangeBusy,
     errorRef: siteChangeError,
-    noticeRef: siteChangeNotice,
     errorKey: 'admin.siteChangeRejectFailed',
     executeSubmit: executeRejectSiteChange,
   })

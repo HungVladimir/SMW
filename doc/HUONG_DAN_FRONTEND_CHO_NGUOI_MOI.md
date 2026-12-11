@@ -239,6 +239,8 @@ Thanh quản trị lấy `name`, `department` và `email` từ `/api/admin/me` q
 
 Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên từng kết quả. `AdminView.vue` quản lý form và giữ UUID kèm site khi mở xác nhận. `adminApi.js` gửi `POST /api/admin/users` hoặc `DELETE /api/admin/sites/{site}/users/{uuid}` với cookie phiên quản trị và CSRF. Khi server báo thành công, View làm mới danh bạ và danh sách phê duyệt. Nếu lỗi giữa chừng, giữ thông tin xác nhận để Admin có thể thử lại.
 
+Trong tab Phê duyệt và Chuyển site, View hiển thị toast sau khi thao tác thành công. Console gửi `history_page` khi đọc danh sách để nhận toàn bộ hàng chờ, tối đa 20 bản ghi lịch sử của trang đang xem và tổng số bản ghi lịch sử. `AdminHistoryPager` chỉ phát yêu cầu đổi trang sang View.
+
 Tab **Phiên bản App** (`#admin-tab-releases`) dùng component `AdminReleasesPanel.vue` hiển thị form phát hành APK (nhập `versionCode`, `versionName`, ghi chú, cờ `forceUpdate`, chọn tệp `.apk` qua `shallowRef`, thanh tiến trình `%`), thẻ `API Check Update` sao chép endpoint + preview JSON thực tế từ `/api/v1/check-update` (`releaseService.js`) và bảng lịch sử 5 cột với nút tải/xác nhận xóa tại chỗ. `AdminView.vue` gọi `fetchAdminReleases()`, `uploadAdminRelease()` (stream nhị phân qua `XMLHttpRequest` kèm `X-CSRF-Token`) và `deleteAdminRelease()` trong `adminApi.js`, đồng thời kiểm tra ACK (`result?.release?.id`, `result?.deleted === true`) và dọn `AbortController`/timer khi rời màn quản trị. Trang công khai `/download` (`DownloadView.vue`) đọc trực tiếp `fetchLatestAppRelease()` từ `releaseService.js` để hiển thị phiên bản mới nhất, kích thước, ngày phát hành, ghi chú cập nhật và nút tải APK mà không cần đăng nhập SSO.
 
 ### Thêm hoặc sửa chữ hiển thị
