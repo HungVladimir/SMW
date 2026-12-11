@@ -239,7 +239,7 @@ Thanh quản trị lấy `name`, `department` và `email` từ `/api/admin/me` q
 
 Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên từng kết quả. `AdminView.vue` quản lý form và giữ UUID kèm site khi mở xác nhận. `adminApi.js` gửi `POST /api/admin/users` hoặc `DELETE /api/admin/sites/{site}/users/{uuid}` với cookie phiên quản trị và CSRF. Khi server báo thành công, View làm mới danh bạ và danh sách phê duyệt. Nếu lỗi giữa chừng, giữ thông tin xác nhận để Admin có thể thử lại.
 
-Trong tab Phê duyệt và Chuyển site, View hiển thị toast sau khi thao tác thành công. Console gửi `history_page` khi đọc danh sách để nhận toàn bộ hàng chờ, tối đa 20 bản ghi lịch sử của trang đang xem và tổng số bản ghi lịch sử. `AdminHistoryPager` chỉ phát yêu cầu đổi trang sang View.
+Trong Admin, View phát toast sau khi nhận xác nhận thành công. Cảnh báo lỗi vẫn nằm trong biểu mẫu hoặc tab để hỗ trợ thử lại. Console gửi `history_page` khi đọc danh sách Phê duyệt và Chuyển site để nhận toàn bộ hàng chờ, tối đa 20 bản ghi lịch sử của trang đang xem và tổng số bản ghi lịch sử. `AdminHistoryPager` chỉ phát yêu cầu đổi trang sang View.
 
 `AdminHistorySearch` chỉ xuất hiện ở **Đã phê duyệt** và **Đã xử lý**. View gửi `history_query` để PostgreSQL tra email, tên hoặc mã nhân viên trong lịch sử trước khi đếm và phân trang. Bộ lọc site vẫn áp dụng và hàng chờ không bị lọc theo từ khóa lịch sử.
 

@@ -206,9 +206,6 @@
           <div v-if="userError && !userDraft" class="admin-alert is-error" role="alert">
             {{ translateError(userError, 'admin.users.failed') }}
           </div>
-          <div v-if="userNotice" class="admin-alert is-success" role="status">
-            {{ t(userNotice) }}
-          </div>
           <dialog
             ref="userDialog"
             class="admin-user-dialog"
@@ -890,11 +887,6 @@
             <span>{{ renderReleaseMessage(releasesError) }}</span>
           </div>
 
-          <div v-if="releasesNotice" class="admin-alert is-success" role="status">
-            <UiIcon name="info-outline" class="admin-alert-icon" />
-            <span>{{ renderReleaseMessage(releasesNotice) }}</span>
-          </div>
-
           <AdminReleasesPanel
             :api-endpoint="releasesApiEndpoint"
             :latest="latestRelease"
@@ -904,10 +896,10 @@
             :loading="loadingReleases"
             :uploading="uploadingRelease"
             :upload-progress="uploadProgress"
-            :upload-status="renderedUploadStatus"
+            :upload-error="renderReleaseMessage(uploadError)"
             :deleting-id="deletingReleaseId"
             :copied="copiedApiUrl"
-            :copy-status="renderedCopyStatus"
+            :copy-error="renderReleaseMessage(copyError)"
             :reset-key="releaseFormResetKey"
             :format-timestamp="formatTimestamp"
             @upload="handleUploadRelease"
@@ -941,9 +933,6 @@
           </div>
           <div v-if="adminAccountsError" class="admin-alert is-error" role="alert">
             {{ renderAdminMessage(adminAccountsError) }}
-          </div>
-          <div v-if="adminAccountsNotice" class="admin-alert is-success" role="status">
-            {{ renderAdminMessage(adminAccountsNotice) }}
           </div>
           <AdminAccountsPanel
             v-model:email="adminAccountEmail"
@@ -1035,7 +1024,6 @@ const userDraft = ref(null)
 const userToDelete = ref(null)
 const userSaving = ref(false)
 const userError = ref(null)
-const userNotice = ref('')
 
 const approvalSubTab = ref('pending')
 const selectedApprovalSite = ref('')
@@ -1060,7 +1048,6 @@ const siteChangeRejectReason = ref('')
 const adminAccounts = ref([])
 const adminAccountsBusy = ref(false)
 const adminAccountsError = ref(null)
-const adminAccountsNotice = ref(null)
 const adminAccountEmail = ref('')
 const adminAccountRole = ref('admin')
 
@@ -1071,13 +1058,12 @@ const checkUpdatePayload = ref(null)
 const releasesPreviewError = ref(null)
 const loadingReleases = ref(false)
 const releasesError = ref(null)
-const releasesNotice = ref(null)
 const uploadingRelease = ref(false)
 const uploadProgress = ref(0)
-const uploadStatus = ref(null)
+const uploadError = ref(null)
 const deletingReleaseId = ref('')
 const copiedApiUrl = ref(false)
-const copyStatus = ref(null)
+const copyError = ref(null)
 const releaseFormResetKey = ref(0)
 
 let active = true
@@ -1136,7 +1122,6 @@ function resetAdminConsoleState() {
   adminAccounts.value = []
   adminAccountsBusy.value = false
   adminAccountsError.value = null
-  adminAccountsNotice.value = null
   adminAccountEmail.value = ''
   adminAccountRole.value = 'admin'
   releasesRequestToken += 1
@@ -1152,13 +1137,12 @@ function resetAdminConsoleState() {
   releasesPreviewError.value = null
   loadingReleases.value = false
   releasesError.value = null
-  releasesNotice.value = null
   uploadingRelease.value = false
   uploadProgress.value = 0
-  uploadStatus.value = null
+  uploadError.value = null
   deletingReleaseId.value = ''
   copiedApiUrl.value = false
-  copyStatus.value = null
+  copyError.value = null
   cancelUserAction()
   userSaving.value = false
   approvalRequestToken += 1
@@ -1579,7 +1563,7 @@ function restoreUserFormFocus() {
   }
 }
 
-/** Đóng form hoặc xác nhận và xóa thông báo của thao tác trước. */
+/** Đóng form hoặc xác nhận, trả focus và xóa lỗi của thao tác trước. */
 function cancelUserAction() {
   if (userDialog.value?.open) {
     userDialog.value.close()
@@ -1588,7 +1572,6 @@ function cancelUserAction() {
   userDraft.value = null
   userToDelete.value = null
   userError.value = null
-  userNotice.value = ''
 }
 
 /** Gửi form Admin, giữ dữ liệu đã nhập nếu thao tác cấp tài khoản thất bại. */
@@ -1614,7 +1597,7 @@ async function runAdminUserAction(request, site, successKey) {
     await request
     if (!isCurrentAdminSession(sessionEpoch)) return
     cancelUserAction()
-    userNotice.value = successKey
+    showAdminSuccess(successKey)
     if (site === selectedDirectorySite.value) adminDirectory.value?.refresh()
     void refreshApprovals(true)
     void refreshSiteChanges(true)
@@ -2073,13 +2056,12 @@ function compareAdminAccounts(first, second) {
   return first.email.localeCompare(second.email)
 }
 
-/** Khóa nút thao tác trong tab tài khoản Admin, dọn thông báo cũ và kiểm tra phiên trước khi áp dụng kết quả. */
+/** Khóa nút thao tác trong tab tài khoản Admin, dọn lỗi cũ và kiểm tra phiên trước khi áp dụng kết quả. */
 async function runAdminAccountsRequest(sessionEpoch, executeRequest) {
   // Chỉ cho phép một request tài khoản Admin chạy tại một thời điểm trong đúng phiên super_admin.
   if (adminAccountsBusy.value || !isCurrentAdminAccountsSession(sessionEpoch)) return
   adminAccountsBusy.value = true
   adminAccountsError.value = null
-  adminAccountsNotice.value = null
   try {
     await executeRequest()
   } catch (error) {
@@ -2123,7 +2105,7 @@ async function handleCreateAdminAccount() {
     adminAccounts.value = [...adminAccounts.value.filter(isDifferentAccount), saved].sort(
       compareAdminAccounts,
     )
-    adminAccountsNotice.value = { key: 'admin.accounts.created', params: { email: saved.email } }
+    showAdminSuccess('admin.accounts.created', { email: saved.email })
     adminAccountEmail.value = ''
     adminAccountRole.value = 'admin'
   }
@@ -2153,7 +2135,7 @@ async function handleDeleteAdminAccount(email) {
       return account.email.toLowerCase() !== removedEmail
     }
     adminAccounts.value = adminAccounts.value.filter(keepRemainingAccounts)
-    adminAccountsNotice.value = { key: 'admin.accounts.deleted', params: { email: removedEmail } }
+    showAdminSuccess('admin.accounts.deleted', { email: removedEmail })
   }
   await runAdminAccountsRequest(sessionEpoch, executeDeleteAdminAccount)
 }
@@ -2182,22 +2164,6 @@ function renderReleaseMessage(descriptor) {
   if (error.serverMessage) return error.serverMessage
   return t(key, params)
 }
-
-/** Chuyển trạng thái tải lên APK sang object đã dịch để phản ứng khi đổi ngôn ngữ. */
-function formatUploadStatus() {
-  if (!uploadStatus.value) return null
-  return { ok: uploadStatus.value.ok, message: renderReleaseMessage(uploadStatus.value) }
-}
-/** Thông báo kết quả upload đã dịch truyền xuống AdminReleasesPanel. */
-const renderedUploadStatus = computed(formatUploadStatus)
-
-/** Chuyển trạng thái sao chép link API sang object đã dịch để phản ứng khi đổi ngôn ngữ. */
-function formatCopyStatus() {
-  if (!copyStatus.value) return null
-  return { ok: copyStatus.value.ok, message: renderReleaseMessage(copyStatus.value) }
-}
-/** Thông báo kết quả sao chép API endpoint truyền xuống AdminReleasesPanel. */
-const renderedCopyStatus = computed(formatCopyStatus)
 
 /** Chuyển lỗi tải JSON preview sang chuỗi đã dịch cho card API Check Update. */
 function formatPreviewError() {
@@ -2265,9 +2231,8 @@ async function handleUploadRelease(payload) {
   uploadAbortController = controller
   uploadingRelease.value = true
   uploadProgress.value = 0
-  uploadStatus.value = null
+  uploadError.value = null
   releasesError.value = null
-  releasesNotice.value = null
 
   /** Cập nhật phần trăm tiến trình chỉ khi phiên quản trị khởi tạo upload vẫn còn hiệu lực. */
   function handleUploadProgress(percent) {
@@ -2286,12 +2251,12 @@ async function handleUploadRelease(payload) {
     if (!isCurrentAdminSession(sessionEpoch)) return
     // Bảo vệ nguyên tắc chỉ báo thành công và reset biểu mẫu khi backend xác nhận bản ghi đã lưu.
     if (!result?.release?.id) {
-      uploadStatus.value = { ok: false, key: 'admin.releases.uploadFailed' }
+      uploadError.value = { key: 'admin.releases.uploadFailed' }
       return
     }
     uploadProgress.value = 100
     releaseFormResetKey.value += 1
-    uploadStatus.value = { ok: true, key: 'admin.releases.uploadSuccess' }
+    showAdminSuccess('admin.releases.uploadSuccess')
     await loadAdminReleases(true)
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch)) return
@@ -2300,7 +2265,7 @@ async function handleUploadRelease(payload) {
     }
     if (handleAdminUnauthorized(error)) return
     logger.error('API', 'Tải lên file APK phát hành thất bại:', error)
-    uploadStatus.value = { ok: false, error, key: 'admin.releases.uploadFailed' }
+    uploadError.value = { error, key: 'admin.releases.uploadFailed' }
   } finally {
     if (uploadAbortController === controller) {
       uploadAbortController = null
@@ -2318,7 +2283,6 @@ async function handleDeleteRelease(releaseId) {
   const sessionEpoch = adminSessionEpoch
   deletingReleaseId.value = releaseId
   releasesError.value = null
-  releasesNotice.value = null
   try {
     const result = await deleteAdminRelease(releaseId, getAdminCsrfToken())
     if (!isCurrentAdminSession(sessionEpoch)) return
@@ -2336,7 +2300,7 @@ async function handleDeleteRelease(releaseId) {
     latestRelease.value = releaseHistory.value[0] || null
     await loadAdminReleases(true)
     if (!isCurrentAdminSession(sessionEpoch)) return
-    releasesNotice.value = { key: 'admin.releases.deleteSuccess' }
+    showAdminSuccess('admin.releases.deleteSuccess')
   } catch (error) {
     if (!isCurrentAdminSession(sessionEpoch)) return
     if (handleAdminUnauthorized(error)) return
@@ -2359,20 +2323,23 @@ function resetCopiedIndicator() {
 async function handleCopyReleaseEndpoint(endpointUrl) {
   const targetUrl = String(endpointUrl || '').trim()
   if (!targetUrl) return
+  const sessionEpoch = adminSessionEpoch
   clearCopyResetTimer()
   try {
     if (!globalThis.navigator?.clipboard?.writeText) {
       throw new Error('Clipboard unavailable')
     }
     await globalThis.navigator.clipboard.writeText(targetUrl)
-    if (!active) return
+    // Clipboard có thể trả kết quả sau khi phiên Admin đã đóng.
+    if (!isCurrentAdminSession(sessionEpoch)) return
     copiedApiUrl.value = true
-    copyStatus.value = { ok: true, key: 'admin.releases.copySuccess', params: { url: targetUrl } }
+    copyError.value = null
+    showAdminSuccess('admin.releases.copySuccess', { url: targetUrl })
     copyResetTimer = setTimeout(resetCopiedIndicator, 2500)
   } catch {
-    if (!active) return
+    if (!isCurrentAdminSession(sessionEpoch)) return
     copiedApiUrl.value = false
-    copyStatus.value = { ok: false, key: 'admin.releases.copyFailed' }
+    copyError.value = { key: 'admin.releases.copyFailed' }
   }
 }
 
@@ -3067,12 +3034,6 @@ onUnmounted(cleanupAdminView)
   background: #fef2f2;
   border: 1px solid #fecaca;
   color: #991b1b;
-}
-
-.admin-alert.is-success {
-  background: #f0fdf4;
-  border: 1px solid #bbf7d0;
-  color: #166534;
 }
 
 .admin-alert-icon {

@@ -82,13 +82,8 @@
             </span>
           </div>
 
-          <div
-            v-if="displayedUploadStatus"
-            class="releases-status"
-            :class="displayedUploadStatus.ok ? 'is-ok' : 'is-err'"
-            :role="displayedUploadStatus.ok ? 'status' : 'alert'"
-          >
-            {{ displayedUploadStatus.message }}
+          <div v-if="displayedUploadError" class="releases-status" role="alert">
+            {{ displayedUploadError }}
           </div>
         </form>
       </div>
@@ -109,13 +104,8 @@
           </button>
         </div>
 
-        <div
-          v-if="copyStatus"
-          class="releases-status"
-          :class="copyStatus.ok ? 'is-ok' : 'is-err'"
-          :role="copyStatus.ok ? 'status' : 'alert'"
-        >
-          {{ copyStatus.message }}
+        <div v-if="copyError" class="releases-status" role="alert">
+          {{ copyError }}
         </div>
 
         <p class="releases-preview-label">{{ t('admin.releases.jsonPreviewLabel') }}</p>
@@ -245,10 +235,10 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
   uploading: { type: Boolean, default: false },
   uploadProgress: { type: Number, default: 0 },
-  uploadStatus: { type: Object, default: null },
+  uploadError: { type: String, default: '' },
   deletingId: { type: String, default: '' },
   copied: { type: Boolean, default: false },
-  copyStatus: { type: Object, default: null },
+  copyError: { type: String, default: '' },
   resetKey: { type: Number, default: 0 },
   formatTimestamp: { type: Function, required: true },
 })
@@ -312,15 +302,8 @@ function syncConfirmDeleteState() {
 }
 watch(readHistoryItems, syncConfirmDeleteState)
 
-/** Chọn trạng thái hiển thị dưới form upload, ưu tiên cảnh báo kiểm tra đầu vào tại chỗ. */
-function resolveDisplayedUploadStatus() {
-  if (localValidationError.value) {
-    return { ok: false, message: localValidationError.value }
-  }
-  return props.uploadStatus
-}
-/** Thông báo thành công hoặc lỗi hiển thị ngay dưới biểu mẫu phát hành APK. */
-const displayedUploadStatus = computed(resolveDisplayedUploadStatus)
+/** Ưu tiên lỗi kiểm tra tệp tại chỗ, sau đó hiện lỗi từ backend dưới form tải lên. */
+const displayedUploadError = computed(() => localValidationError.value || props.uploadError)
 
 /** Chuyển dữ liệu JSON thực tế từ /api/v1/check-update sang chuỗi định dạng dễ đọc. */
 function buildJsonPreviewText() {
@@ -577,14 +560,6 @@ function confirmDeleteRelease(releaseId) {
   font-size: 0.84rem;
   padding: 10px 12px;
   border-radius: 8px;
-}
-
-.releases-status.is-ok {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.releases-status.is-err {
   background: #fee2e2;
   color: #991b1b;
 }
