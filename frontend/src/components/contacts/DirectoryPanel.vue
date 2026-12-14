@@ -190,6 +190,7 @@ const props = defineProps({
   busy: Boolean,
   picker: Boolean,
   adminMode: Boolean,
+  openGroups: Boolean,
   selectedIds: { type: Array, default: () => [] },
   myExtension: { type: String, default: '' },
   extensionDigits: { type: Number, default: DEFAULT_DIRECTORY_EXTENSION_DIGITS },
@@ -296,6 +297,12 @@ function syncSearchQuery(value) {
   activeTab.value = 'all'
 }
 watch(() => props.searchQuery, syncSearchQuery, { immediate: true })
+
+/** Mở tab Gọi nhóm khi màn gọi nhận một đường dẫn đến danh sách nhóm đã lưu. */
+function openRequestedGroupsTab(requested) {
+  if (requested && !props.adminMode && !props.picker) activeTab.value = 'group'
+}
+watch(() => props.openGroups, openRequestedGroupsTab, { immediate: true })
 
 /** Hiện lịch sử ở Tất cả khi chưa gõ, tắt hoàn toàn ở chế độ quản trị hoặc chọn thành viên. */
 const showRecent = computed(

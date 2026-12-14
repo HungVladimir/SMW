@@ -476,7 +476,7 @@ Hiện accepted handler còn thiếu đối chiếu danh tính cuộc gọi tron
 
 ## 8 Gọi nhóm và vì sao có service riêng
 
-Màn Gọi nhóm hiển thị danh sách nhóm đã lưu cùng các thao tác Gọi, Sửa và Xóa. Khi tạo hoặc sửa, giao diện chuyển sang phần đặt tên và chọn thành viên. Danh sách người đã chọn vẫn được giữ khi đổi từ khóa. Từ tab Gọi nhóm trong Danh bạ, nút Nhóm đã lưu mở màn này.
+Tab **Gọi nhóm** trong **Gọi điện & Danh bạ** hiển thị nhóm đã lưu và các thao tác Gọi, Sửa, Xóa. Tạo và sửa mở popup với ô tên và bộ chọn thành viên. Danh sách người đã chọn giữ nguyên khi đổi từ khóa. Xóa mở popup xác nhận đúng tên nhóm. Backend xác nhận thành công thì popup đóng, danh sách cập nhật ngay trong tab và toast hiện kết quả. Lỗi thao tác hiển thị trong popup để thử lại. URL cũ `/call-groups` chuyển về tab này.
 
 Tên lớp hiện tại là GroupCallService, nằm trong services/calls/groupCallService.js. Gọi nhóm không tạo thêm một ứng dụng hoặc một SDK thứ hai. Service này phối hợp với CallService và CallControlApi để quản lý các nhánh thoại/hội nghị. Event conference_deleted chỉ ngắt khi khớp ID hội nghị đang quản lý; participant_joined chỉ gắn ID khi call_id khớp nhánh server hiện tại.
 
@@ -791,7 +791,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [components/contacts/ContactPresenceDot.vue](../frontend/src/components/contacts/ContactPresenceDot.vue) | Chấm trạng thái xanh/xám (xanh cho `online`/`busy`/`ringing`/`away`, đã bỏ `dnd`) | Sửa quy tắc hiển thị chấm trạng thái |
 | [components/contacts/DirectoryPanel.vue](../frontend/src/components/contacts/DirectoryPanel.vue) | Các tab danh bạ (Tất cả, Yêu thích, Bộ phận, Gọi nhóm), tìm kiếm, lọc (chỉ giữ `online`/`offline`) và danh sách kết quả | Sửa giao diện hoặc luồng thao tác danh bạ |
 | [components/layout/AppHeader.vue](../frontend/src/components/layout/AppHeader.vue) | Tên người dùng, badge site, trạng thái SIP, đổi presence (`available`/`away`, đã bỏ `dnd`) và nút cài đặt/logout | Sửa Header hoặc điều khiển presence |
-| [components/layout/AppSidebar.vue](../frontend/src/components/layout/AppSidebar.vue) | Thanh điều hướng Gọi điện & Danh bạ, Gọi nhóm và Lịch sử cuộc gọi | Sửa menu điều hướng bên trái |
+| [components/layout/AppSidebar.vue](../frontend/src/components/layout/AppSidebar.vue) | Thanh điều hướng Gọi điện & Danh bạ và Lịch sử cuộc gọi | Sửa menu điều hướng bên trái |
 | [composables/useCertificateTrust.js](../frontend/src/composables/useCertificateTrust.js) | Kiểm tra chứng chỉ HTTPS/TLS tổng đài, mở popup tin cậy và theo dõi kết nối lại | Sửa quy trình tin cậy chứng chỉ đa site |
 | [composables/useDirectoryResults.js](../frontend/src/composables/useDirectoryResults.js) | Debounce tìm kiếm, hủy request cũ, giữ trạng thái tải/lỗi cho `DirectoryPanel` và modal mời | Sửa cơ chế tải/lọc danh bạ phản hồi theo phiên |
 | [composables/useMicrophoneMeter.js](../frontend/src/composables/useMicrophoneMeter.js) | Preview mic/VU meter và thu hồi stream đến muộn | Sửa mic preview/lifecycle |

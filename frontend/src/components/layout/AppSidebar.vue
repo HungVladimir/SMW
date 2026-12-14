@@ -9,13 +9,6 @@
       </li>
 
       <li>
-        <router-link to="/call-groups" class="nav-btn" active-class="active">
-          <UiIcon name="users" class="icon" />
-          <span>{{ t('navigationUi.groups') }}</span>
-        </router-link>
-      </li>
-
-      <li>
         <router-link to="/history" class="nav-btn" active-class="active">
           <UiIcon name="history-outline" class="icon" />
           <span>{{ t('navigationUi.history') }}</span>

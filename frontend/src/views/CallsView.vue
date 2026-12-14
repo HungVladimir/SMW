@@ -86,6 +86,7 @@
       <!-- CỘT 3: DANH BẠ NHÂN VIÊN (CONTACTS PANEL) -->
       <DirectoryPanel
         :active="directoryActive"
+        :open-groups="openGroupsFromLink"
         :busy="isCalling || isDialing || preparingGroup"
         :my-extension="userSessionState.extension"
         :extension-digits="userSessionState.extensionDigits"
@@ -104,7 +105,7 @@
         @clear-search="clearSearch"
         @clear-recent="clearRecentContacts"
       >
-        <template #groups><CallGroupsView embedded @called="mobileTab = 'dialer'" /></template>
+        <template #groups><CallGroupsView @called="mobileTab = 'dialer'" /></template>
       </DirectoryPanel>
     </div>
 
@@ -591,6 +592,16 @@ function syncSearchTermFromRoute(newQuery) {
   }
 }
 
+/** Nhận đường dẫn danh sách nhóm cũ sau khi router chuyển về màn Gọi điện và Danh bạ. */
+const openGroupsFromLink = computed(function isGroupsLink() {
+  return route.path === '/calls' && route.query.tab === 'groups'
+})
+
+/** Mở Danh bạ trên màn hẹp để tab Gọi nhóm từ đường dẫn có thể được nhìn thấy. */
+function showGroupsFromLink(requested) {
+  if (requested) mobileTab.value = 'contacts'
+}
+
 /** Nhận yêu cầu quay số từ URL; chỉ tự động gọi khi không có cuộc gọi đang hoạt động. */
 function handleRouteNumberChange(newNum) {
   clearTimeout(autoDialTimer)
@@ -650,6 +661,7 @@ function resetCallsViewOnCallEnd(newCall, oldCall) {
 }
 
 watch(() => route.query.q, syncSearchTermFromRoute, { immediate: true })
+watch(openGroupsFromLink, showGroupsFromLink, { immediate: true })
 watch(
   [() => route.query.number, () => route.query.autocall, () => route.query.callbackAt],
   handleRouteDialQueryChange,

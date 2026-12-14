@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Quản lý nhóm trong Danh bạ
+
+- Gọi nhóm nằm trong Danh bạ. Đường dẫn `/call-groups` cũ chuyển đến đúng tab trong màn Gọi điện và Danh bạ.
+- Tạo và sửa dùng cùng popup có form tên nhóm và bộ chọn thành viên. Xóa dùng popup xác nhận. Lưu hoặc xóa thành công đóng popup, cập nhật danh sách và phát toast. Nếu có cuộc gọi đến, popup tạm ẩn để người dùng nghe hoặc từ chối rồi có thể tiếp tục thao tác.
+
 ## Báo cuộc gọi đến và biểu tượng điều hướng
 
 - Gỡ banner thông báo của Windows và tùy chọn bật banner trong Cài đặt. Cuộc gọi đến vẫn hiện tên người gọi, nút Nghe máy và nút Từ chối trong SmartCall.

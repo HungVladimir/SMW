@@ -20,9 +20,7 @@ const router = createRouter({
     },
     {
       path: '/call-groups',
-      name: 'CallGroups',
-      component: () => import('../views/CallGroupsView.vue'),
-      meta: { titleKey: 'route.groups' },
+      redirect: { name: 'Calls', query: { tab: 'groups' } },
     },
     {
       path: '/history',

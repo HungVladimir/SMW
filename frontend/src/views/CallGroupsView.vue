@@ -1,31 +1,7 @@
 <template>
-  <section class="groups-view calls-view" :class="{ 'groups-embedded': embedded }">
-    <button
-      v-if="editor"
-      class="group-button group-back"
-      type="button"
-      :disabled="busy"
-      @click="closeEditor"
-    >
-      <UiIcon name="back" /> {{ t('groupsUi.savedGroups') }}
-    </button>
-    <header class="groups-header">
-      <div v-if="!embedded">
-        <h1>
-          {{
-            editor
-              ? editor.id
-                ? t('groupsUi.editTitle')
-                : t('groupsUi.create')
-              : t('navigationUi.groups')
-          }}
-        </h1>
-        <p>
-          {{ editor ? t('groupsUi.editorIntro') : t('groupsUi.listIntro') }}
-        </p>
-      </div>
+  <section ref="groupList" class="groups-view" tabindex="-1">
+    <header v-if="groups.length" class="groups-header">
       <button
-        v-if="!editor && (groups.length || loading)"
         class="group-button group-primary"
         type="button"
         :disabled="busy"
@@ -37,148 +13,188 @@
     <p v-if="noticeText" class="group-message" role="status">
       <UiIcon name="info" /> {{ noticeText }}
     </p>
-    <p v-if="error" class="group-message group-message-error" role="alert">
-      <UiIcon name="info" /> {{ translateError(error.cause, error.key) }}
+    <p v-if="errorMessage && !hasDialog" class="group-message group-message-error" role="alert">
+      <UiIcon name="info" /> {{ errorMessage }}
     </p>
 
-    <template v-if="!editor">
-      <p v-if="openingDraft" class="group-message" role="status">{{ t('groupsUi.opening') }}</p>
-      <p v-else-if="loading && !groups.length" class="group-message" role="status">
-        {{ t('groupsUi.loading') }}
-      </p>
-      <div v-else-if="!groups.length" class="group-empty">
-        <div class="group-emblem"><UiIcon name="users" /></div>
-        <h2>{{ t('groupsUi.noGroups') }}</h2>
-        <p>{{ t('groupsUi.noGroupsHint') }}</p>
-        <button
-          class="group-button group-primary"
-          type="button"
-          :disabled="busy"
-          @click="createGroup"
-        >
-          <UiIcon name="plus" /> {{ t('groupsUi.create') }}
-        </button>
-      </div>
-      <div v-else class="group-grid" :aria-busy="loading">
-        <article v-for="group in groups" :key="group.id" class="group-card">
-          <div class="group-card-main">
-            <div class="group-emblem"><UiIcon name="users" /></div>
-            <div class="group-card-copy">
-              <h2>{{ group.name }}</h2>
-              <p>{{ t('groupsUi.count', { count: group.members.length }) }}</p>
-            </div>
+    <p v-if="loading && !groups.length" class="group-message" role="status">
+      {{ t('groupsUi.loading') }}
+    </p>
+    <div v-else-if="!groups.length" class="group-empty">
+      <div class="group-emblem"><UiIcon name="users" /></div>
+      <h2>{{ t('groupsUi.noGroups') }}</h2>
+      <p>{{ t('groupsUi.noGroupsHint') }}</p>
+      <button
+        class="group-button group-primary"
+        type="button"
+        :disabled="busy"
+        @click="createGroup"
+      >
+        <UiIcon name="plus" /> {{ t('groupsUi.create') }}
+      </button>
+    </div>
+    <div v-else class="group-grid" :aria-busy="loading">
+      <article v-for="group in groups" :key="group.id" class="group-card">
+        <div class="group-card-main">
+          <div class="group-emblem"><UiIcon name="users" /></div>
+          <div class="group-card-copy">
+            <h2>{{ group.name }}</h2>
+            <p>{{ t('groupsUi.count', { count: group.members.length }) }}</p>
           </div>
-          <div class="group-actions">
-            <button
-              class="group-button group-call"
-              type="button"
-              :disabled="busy || callState.activeCall"
-              @click="callGroup(group)"
-            >
-              <UiIcon name="phone" /> {{ t('groupsUi.call') }}
-            </button>
-            <button
-              class="group-button group-quiet"
-              type="button"
-              :disabled="busy"
-              @click="editGroup(group)"
-            >
-              <UiIcon name="edit" /> {{ t('groupsUi.edit') }}
-            </button>
-            <button
-              class="group-button group-quiet group-delete"
-              type="button"
-              :disabled="busy"
-              @click="removeGroup(group)"
-            >
-              <UiIcon name="trash" /> {{ t('groupsUi.delete') }}
-            </button>
-          </div>
-        </article>
-      </div>
-    </template>
-
-    <section v-else class="group-editor">
-      <form class="group-form" @submit.prevent="submitGroup">
-        <div class="group-form-body">
-          <label class="group-name-field">
-            {{ t('groupsUi.name') }}
-            <input
-              ref="groupNameInput"
-              v-model="editor.name"
-              required
-              maxlength="100"
-              :disabled="busy"
-              :placeholder="t('groupsUi.nameExample')"
-            />
-          </label>
-          <div class="group-roster-heading">
-            <h2>
-              {{ t('groupsUi.selected') }} <span>{{ editor.members.length }}</span>
-            </h2>
-            <span v-if="editor.members.length < 2">{{ t('groupsUi.minimum') }}</span>
-          </div>
-          <p v-if="!editor.members.length" class="group-roster-empty">
-            {{ t('groupsUi.chooseFromDirectory') }}
-          </p>
-          <ul v-else class="group-roster">
-            <li v-for="member in editor.members" :key="member.uuid">
-              <UserAvatar
-                class="group-member-avatar"
-                :name="groupMemberName(member)"
-                :email="member.email"
-                size="org"
-              />
-              <span class="group-member-details">
-                <strong>{{ groupMemberName(member) }}</strong>
-                <small v-if="member.number">{{
-                  t('callUi.extension', { extension: member.number })
-                }}</small>
-              </span>
-              <button
-                class="group-button group-remove"
-                type="button"
-                :disabled="busy"
-                :aria-label="t('groupsUi.removeMember', { name: groupMemberName(member) })"
-                :title="t('groupsUi.remove')"
-                @click="toggleMember(member)"
-              >
-                <UiIcon name="close" />
-              </button>
-            </li>
-          </ul>
         </div>
-        <div class="group-actions group-form-actions">
+        <div class="group-actions">
+          <button
+            class="group-button group-call"
+            type="button"
+            :disabled="busy || callState.activeCall"
+            @click="callGroup(group)"
+          >
+            <UiIcon name="phone" /> {{ t('groupsUi.call') }}
+          </button>
           <button
             class="group-button group-quiet"
             type="button"
             :disabled="busy"
-            @click="closeEditor"
+            @click="editGroup(group)"
+          >
+            <UiIcon name="edit" /> {{ t('groupsUi.edit') }}
+          </button>
+          <button
+            class="group-button group-quiet group-delete"
+            type="button"
+            :disabled="busy"
+            @click="requestGroupDeletion(group)"
+          >
+            <UiIcon name="trash" /> {{ t('groupsUi.delete') }}
+          </button>
+        </div>
+      </article>
+    </div>
+    <dialog
+      ref="groupDialog"
+      class="group-dialog"
+      :class="{ 'group-dialog--delete': groupToDelete }"
+      aria-labelledby="group-dialog-title"
+      @cancel.prevent="closeGroupDialog"
+      @close="restoreGroupFocus"
+    >
+      <template v-if="hasDialog">
+        <header class="group-dialog-header">
+          <h2 id="group-dialog-title">{{ dialogTitle }}</h2>
+          <button
+            class="group-button group-quiet group-dialog-close"
+            type="button"
+            :disabled="busy"
+            :aria-label="t('common.close')"
+            @click="closeGroupDialog"
+          >
+            <UiIcon name="close" />
+          </button>
+        </header>
+        <div class="group-dialog-body" :aria-busy="busy">
+          <p v-if="errorMessage" class="group-message group-message-error" role="alert">
+            <UiIcon name="info" /> {{ errorMessage }}
+          </p>
+          <section v-if="editor" class="group-editor">
+            <form id="saved-group-form" class="group-form" @submit.prevent="submitGroup">
+              <div class="group-form-body">
+                <label class="group-name-field">
+                  {{ t('groupsUi.name') }}
+                  <input
+                    ref="groupNameInput"
+                    v-model="editor.name"
+                    required
+                    maxlength="100"
+                    :disabled="busy"
+                    :placeholder="t('groupsUi.nameExample')"
+                  />
+                </label>
+                <div class="group-roster-heading">
+                  <h2>
+                    {{ t('groupsUi.selected') }} <span>{{ editor.members.length }}</span>
+                  </h2>
+                  <span v-if="editor.members.length < 2">{{ t('groupsUi.minimum') }}</span>
+                </div>
+                <p v-if="!editor.members.length" class="group-roster-empty">
+                  {{ t('groupsUi.chooseFromDirectory') }}
+                </p>
+                <ul v-else class="group-roster">
+                  <li v-for="member in editor.members" :key="member.uuid">
+                    <UserAvatar
+                      class="group-member-avatar"
+                      :name="groupMemberName(member)"
+                      :email="member.email"
+                      size="org"
+                    />
+                    <span class="group-member-details">
+                      <strong>{{ groupMemberName(member) }}</strong>
+                      <small v-if="member.number">{{
+                        t('callUi.extension', { extension: member.number })
+                      }}</small>
+                    </span>
+                    <button
+                      class="group-button group-remove"
+                      type="button"
+                      :disabled="busy"
+                      :aria-label="t('groupsUi.removeMember', { name: groupMemberName(member) })"
+                      :title="t('groupsUi.remove')"
+                      @click="toggleMember(member)"
+                    >
+                      <UiIcon name="close" />
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            </form>
+            <div class="group-directory">
+              <h2>{{ t('groupsUi.chooseColleagues') }}</h2>
+              <DirectoryPanel
+                :active="showGroupDialog"
+                picker
+                :busy="busy"
+                :my-extension="myExtension"
+                :selected-ids="selectedIds"
+                :load-contacts="loadContacts"
+                :refresh-presence="refreshPresence"
+                @toggle-member="toggleMember"
+              />
+            </div>
+          </section>
+          <p v-else-if="groupToDelete" class="group-delete-text">
+            {{ t('groupsUi.confirmDelete', { name: groupToDelete.name }) }}
+          </p>
+        </div>
+        <footer class="group-actions group-form-actions">
+          <button
+            ref="cancelGroupButton"
+            class="group-button group-quiet"
+            type="button"
+            :disabled="busy"
+            @click="closeGroupDialog"
           >
             {{ t('common.cancel') }}
           </button>
           <button
+            v-if="editor"
             class="group-button group-primary"
+            type="submit"
+            form="saved-group-form"
             :disabled="busy || !editor.name.trim() || editor.members.length < 2"
           >
             <UiIcon name="check" /> {{ t('groupsUi.save') }}
           </button>
-        </div>
-      </form>
-      <div class="group-directory">
-        <h2>{{ t('groupsUi.chooseColleagues') }}</h2>
-        <DirectoryPanel
-          :active="active"
-          picker
-          :busy="busy"
-          :my-extension="myExtension"
-          :selected-ids="selectedIds"
-          :load-contacts="loadContacts"
-          :refresh-presence="refreshPresence"
-          @toggle-member="toggleMember"
-        />
-      </div>
-    </section>
+          <button
+            v-else
+            class="group-button group-danger"
+            type="button"
+            :disabled="busy"
+            @click="confirmGroupDeletion"
+          >
+            <UiIcon name="trash" /> {{ t('groupsUi.delete') }}
+          </button>
+        </footer>
+      </template>
+    </dialog>
   </section>
 </template>
 <script setup>
@@ -193,7 +209,6 @@ import {
   ref,
   watch,
 } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
@@ -208,17 +223,17 @@ import { callState } from '@/state/callState.js'
 import { directoryContactName } from '@/utils/contactMapper.js'
 import { logger } from '@/services/common/loggerService.js'
 
-const router = useRouter()
-const route = useRoute()
-const props = defineProps({ embedded: Boolean })
 const emit = defineEmits(['called'])
 const groups = ref([])
+const groupList = ref(null)
+const groupDialog = ref(null)
 const editor = ref(null)
+const groupToDelete = ref(null)
 const groupNameInput = ref(null)
+const cancelGroupButton = ref(null)
 const active = ref(false)
 const busy = ref(false)
 const loading = ref(false)
-const openingDraft = ref(false)
 const notice = ref(null)
 const error = ref(null)
 
@@ -229,11 +244,28 @@ const noticeText = computed(function buildNoticeText() {
   return t(key, { reasons: result ? groupRejectionDetails(result, missing) : '' })
 })
 let version = 0
-let draftRevision = 0
 let groupsLoadVersion = 0
-let listLoadedForVisit = false
-let deactivatedOnce = false
-let activeUrlDraft = ''
+
+/** Dùng cùng một popup cho bản nháp thêm/sửa hoặc yêu cầu xác nhận xóa. */
+const hasDialog = computed(function hasGroupDraft() {
+  return Boolean(editor.value || groupToDelete.value)
+})
+
+/** Tạm cất popup khỏi lớp nổi khi có cuộc gọi đến để vẫn nghe hoặc từ chối được. */
+const showGroupDialog = computed(function canShowGroupDialog() {
+  return active.value && hasDialog.value && !callState.incomingCall
+})
+
+/** Chọn tiêu đề theo thao tác hiện tại, dùng luôn làm tên truy cập của popup. */
+const dialogTitle = computed(function getGroupDialogTitle() {
+  if (groupToDelete.value) return t('groupsUi.deleteTitle')
+  return t(editor.value?.id ? 'groupsUi.editTitle' : 'groupsUi.create')
+})
+
+/** Dịch thông báo lỗi cho danh sách hoặc popup đang mở. */
+const errorMessage = computed(function getGroupErrorMessage() {
+  return error.value ? translateError(error.value.cause, error.value.key) : ''
+})
 
 /** Lấy danh sách UUID đã chọn để các lượt tìm kế tiếp đánh dấu đúng. */
 const selectedIds = computed(() => editor.value?.members.map(memberId) || [])
@@ -255,13 +287,12 @@ function stillActive(context, viewVersion) {
   return active.value && version === viewVersion && isSessionContextCurrent(context)
 }
 
-/** Mở ngay trình tạo nhóm trống ở chế độ toàn màn hình. */
-function openNewGroupEditor() {
-  openingDraft.value = false
+/** Mở form tạo nhóm tại tab hiện tại, giữ danh sách nhóm phía sau. */
+function createGroup() {
+  if (busy.value) return
   error.value = null
   notice.value = null
   editor.value = { id: '', name: '', members: [] }
-  void focusGroupName()
 }
 
 /** Dựng nhanh state sửa nhóm từ danh bạ đã có trong RAM trước khi bổ sung các thành viên còn thiếu. */
@@ -282,68 +313,21 @@ function buildImmediateGroupEditor(group) {
   }
 }
 
-/** Mở thẳng màn hình tạo hoặc sửa nhóm từ draft đã có sẵn trong danh sách hiện tại. */
-function applyImmediateDraft(draft) {
-  if (props.embedded || !draft) {
-    activeUrlDraft = ''
-    openingDraft.value = false
-    return false
-  }
-  activeUrlDraft = draft
-  if (draft === 'new') {
-    if (!editor.value || editor.value.id !== '') openNewGroupEditor()
-    return true
-  }
-  const existing = groups.value.find((item) => item.id === draft)
-  if (existing) {
-    openingDraft.value = false
-    if (!editor.value || editor.value.id !== draft) {
-      void editGroup(existing)
-    }
-    return true
-  }
-  openingDraft.value = true
-  return false
-}
-
-/** Đọc lại nhóm khi mở danh sách hoặc kích hoạt lại tab nhúng; mở form Tạo nhóm ngay không gọi GET. */
-async function loadGroups({ applyDraft = true } = {}) {
-  active.value = true
+/** Tải danh sách khi mở tab lần đầu hoặc quay lại màn gọi sau khi rời trang. */
+async function loadGroups() {
   const viewVersion = version
   const context = captureSessionContext()
-  const draft = props.embedded || !applyDraft ? '' : String(route.query.draft || '')
-  if (draft === 'new') {
-    groupsLoadVersion += 1
-    applyImmediateDraft('new')
-    loading.value = false
-    return
-  }
   const startLoadVersion = ++groupsLoadVersion
-  if (draft) applyImmediateDraft(draft)
-  const startDraftRevision = draftRevision
-  loading.value = !groups.value.length && !openingDraft.value && !editor.value
+  loading.value = !groups.value.length
   error.value = null
   try {
     const items = await listCallGroups(authService.getToken())
     if (!stillActive(context, viewVersion) || groupsLoadVersion !== startLoadVersion) return
     groups.value = items
-    listLoadedForVisit = true
-    if (
-      draft &&
-      draftRevision === startDraftRevision &&
-      String(route.query.draft || '') === draft
-    ) {
-      if (!editor.value || editor.value.id !== draft) {
-        const group = items.find((item) => item.id === draft)
-        if (group) await editGroup(group)
-      }
-    }
-    if (draftRevision === startDraftRevision) openingDraft.value = false
   } catch (failure) {
     if (stillActive(context, viewVersion) && groupsLoadVersion === startLoadVersion) {
       logger.error('API', 'Tải danh sách nhóm gọi thất bại:', failure)
       if (failure?.status === 401 || failure?.status === 403) groups.value = []
-      if (draftRevision === startDraftRevision) openingDraft.value = false
       error.value = { cause: failure, key: 'groupsUi.loadFailed' }
     }
   } finally {
@@ -353,83 +337,60 @@ async function loadGroups({ applyDraft = true } = {}) {
   }
 }
 
-/** Chặn cập nhật từ request cũ sau khi rời màn và bỏ bản sửa chưa lưu. */
+/** Dọn popup sau khi hủy, hoàn tất ghi dữ liệu hoặc rời màn gọi. */
+function clearGroupDraft() {
+  editor.value = null
+  groupToDelete.value = null
+  error.value = null
+}
+
+/** Chặn hủy popup khi backend đang xử lý để người dùng thấy đúng kết quả ghi. */
+function closeGroupDialog() {
+  if (!busy.value) clearGroupDraft()
+}
+
+/** Đồng bộ lớp dialog native và ưu tiên nút Hủy khi xác nhận xóa. */
+function syncGroupDialog(visible) {
+  const dialog = groupDialog.value
+  if (!dialog?.isConnected) return
+  if (!visible) {
+    if (dialog.open) dialog.close()
+    return
+  }
+  if (!dialog.open) dialog.showModal()
+  if (editor.value) groupNameInput.value?.focus()
+  else cancelGroupButton.value?.focus()
+}
+
+/** Trả focus về vùng danh sách nếu nút đã biến mất sau khi thêm hoặc xóa nhóm. */
+function restoreGroupFocus() {
+  if (active.value && !hasDialog.value && document.activeElement === document.body) {
+    groupList.value?.focus()
+  }
+}
+
+/** Tránh gọi GET hai lần khi cả onMounted và onActivated chạy lúc gắn KeepAlive. */
+function activateGroups() {
+  if (active.value) return
+  active.value = true
+  void loadGroups()
+}
+
+/** Vô hiệu hóa kết quả đang chờ và tắt lớp modal khi màn gọi được cất vào KeepAlive. */
 function hideGroups() {
   active.value = false
-  editor.value = null
-  openingDraft.value = false
-  busy.value = false
-  listLoadedForVisit = false
-  activeUrlDraft = ''
-  draftRevision += 1
-  groupsLoadVersion += 1
   version += 1
-}
-/** Nạp danh sách ở màn riêng hoặc đồng bộ lại danh sách nhúng khi KeepAlive quay về màn gọi. */
-function activateGroupsPage() {
-  if (!props.embedded || deactivatedOnce) void loadGroups()
-}
-
-/** Ghi dấu đã từng rời màn để lần quay lại KeepAlive đồng bộ lại danh sách nhúng. */
-function deactivateGroupsPage() {
-  deactivatedOnce = true
-  hideGroups()
+  loading.value = false
+  busy.value = false
+  clearGroupDraft()
+  if (groupDialog.value?.open) groupDialog.value.close()
 }
 
-/** Xử lý khi query draft đổi trong lúc trang Gọi nhóm đang mở sẵn. */
-function syncDraftQuery(nextDraft) {
-  if (props.embedded || !active.value) return
-  draftRevision += 1
-  if (nextDraft) {
-    if (!applyImmediateDraft(String(nextDraft))) void loadGroups()
-    return
-  }
-  if (activeUrlDraft) {
-    activeUrlDraft = ''
-    editor.value = null
-    openingDraft.value = false
-    error.value = null
-    if (!listLoadedForVisit) void loadGroups({ applyDraft: false })
-  }
-}
-watch(() => route.query.draft, syncDraftQuery)
-
-/** Nạp danh sách khi tab Gọi nhóm trong danh bạ vừa xuất hiện. */
-function mountEmbeddedGroups() {
-  if (props.embedded) void loadGroups()
-}
-onMounted(mountEmbeddedGroups)
-onActivated(activateGroupsPage)
-onDeactivated(deactivateGroupsPage)
+watch(showGroupDialog, syncGroupDialog, { flush: 'post' })
+onMounted(activateGroups)
+onActivated(activateGroups)
+onDeactivated(hideGroups)
 onUnmounted(hideGroups)
-
-/** Mở trình tạo riêng từ tab nhúng hoặc tạo biểu mẫu tại màn nhóm. */
-function createGroup() {
-  if (props.embedded) {
-    void router.push({ path: '/call-groups', query: { draft: 'new' } })
-    return
-  }
-  draftRevision += 1
-  activeUrlDraft = ''
-  openNewGroupEditor()
-}
-
-/** Đưa con trỏ đến trường đầu tiên sau khi mở trình sửa. */
-async function focusGroupName() {
-  await nextTick()
-  if (active.value && editor.value) groupNameInput.value?.focus()
-}
-
-/** Quay về danh sách đã lưu, bỏ thay đổi chưa gửi và tải danh sách nếu mở thẳng từ draft=new. */
-function closeEditor() {
-  draftRevision += 1
-  activeUrlDraft = ''
-  editor.value = null
-  openingDraft.value = false
-  error.value = null
-  if (route.query.draft) void router.replace({ path: '/call-groups' })
-  if (!props.embedded && !listLoadedForVisit) void loadGroups({ applyDraft: false })
-}
 
 /** Chuyển phần tử liên hệ sang cặp [uuid, contact] để tra cứu nhanh khi mở trình sửa nhóm. */
 function toContactMapEntry(contact) {
@@ -454,24 +415,15 @@ async function loadGroupForEditing(group, context, viewVersion) {
 
 /** Tra lại thành viên qua UUID và giữ mục đã rời danh bạ để người dùng có thể bỏ. */
 async function editGroup(group) {
-  if (props.embedded) {
-    await router.push({ path: '/call-groups', query: { draft: group.id } })
-    return
-  }
-  if (activeUrlDraft !== group.id) {
-    draftRevision += 1
-    activeUrlDraft = ''
-  }
-  if (!editor.value || editor.value.id !== group.id) {
-    editor.value = buildImmediateGroupEditor(group)
-    void focusGroupName()
-  }
+  if (busy.value) return
+  editor.value = buildImmediateGroupEditor(group)
   /** Bọc tác vụ nạp dữ liệu sửa nhóm cho hàng đợi khóa thao tác. */
   function runLoadGroupForEditing(context, viewVersion) {
     return loadGroupForEditing(group, context, viewVersion)
   }
   await perform(runLoadGroupForEditing)
-  if (editor.value?.id === group.id) void focusGroupName()
+  await nextTick()
+  if (showGroupDialog.value && editor.value?.id === group.id) groupNameInput.value?.focus()
 }
 
 /** Chọn hoặc bỏ một UUID độc lập với từ khóa đang tìm. */
@@ -517,16 +469,19 @@ function notifyGroupSavedOrDeleted(key) {
 async function saveDraftGroup(draft, context, viewVersion) {
   const saved = await saveCallGroup(authService.getToken(), draft.id, draft.name, selectedIds.value)
   if (!stillActive(context, viewVersion)) return
+  if (!saved?.id || !Array.isArray(saved.members)) throw new Error('Thiếu thông tin nhóm đã lưu.')
   groupsLoadVersion += 1
-  groups.value = [...groups.value.filter((group) => group.id !== saved.id), saved]
-  closeEditor()
+  const savedIndex = groups.value.findIndex((group) => group.id === saved.id)
+  if (savedIndex < 0) groups.value.push(saved)
+  else groups.value.splice(savedIndex, 1, saved)
+  clearGroupDraft()
   notifyGroupSavedOrDeleted('groupsUi.saved')
 }
 
 /** Thêm hoặc cập nhật danh sách sau ACK từ backend. */
 async function submitGroup() {
   const draft = editor.value
-  if (!draft) return
+  if (!draft?.name.trim() || selectedIds.value.length < 2) return
   /** Bọc tác vụ lưu bản nháp nhóm cho hàng đợi khóa thao tác. */
   function runSaveDraftGroup(context, viewVersion) {
     return saveDraftGroup(draft, context, viewVersion)
@@ -536,17 +491,27 @@ async function submitGroup() {
 
 /** Gửi lệnh xóa nhóm lên backend rồi cập nhật lại danh sách nhóm đang mở. */
 async function deleteSelectedGroup(group, context, viewVersion) {
-  await deleteCallGroup(authService.getToken(), group.id)
+  const result = await deleteCallGroup(authService.getToken(), group.id)
   if (!stillActive(context, viewVersion)) return
+  if (result?.deleted !== true) throw new Error('Thiếu xác nhận đã xóa nhóm.')
   groupsLoadVersion += 1
   groups.value = groups.value.filter((item) => item.id !== group.id)
-  if (editor.value?.id === group.id) editor.value = null
+  clearGroupDraft()
   notifyGroupSavedOrDeleted('groupsUi.deleted')
 }
 
-/** Xóa sau khi người dùng xác nhận đúng nhóm. */
-async function removeGroup(group) {
-  if (!confirm(t('groupsUi.confirmDelete', { name: group.name }))) return
+/** Đưa đúng tên nhóm vào popup để người dùng xác nhận trước khi gửi DELETE. */
+function requestGroupDeletion(group) {
+  if (busy.value) return
+  error.value = null
+  notice.value = null
+  groupToDelete.value = group
+}
+
+/** Chỉ gửi lệnh xóa sau khi bấm nút Xóa trong popup. */
+async function confirmGroupDeletion() {
+  const group = groupToDelete.value
+  if (!group) return
   /** Bọc tác vụ xóa nhóm được chọn cho hàng đợi khóa thao tác. */
   function runDeleteSelectedGroup(context, viewVersion) {
     return deleteSelectedGroup(group, context, viewVersion)
@@ -600,8 +565,7 @@ async function executeGroupCall(group, context, viewVersion) {
     error.value = { key: 'groupsUi.callFailed' }
     return
   }
-  if (props.embedded) emit('called')
-  await router.push({ path: '/calls', query: { active: 'true' } })
+  emit('called')
 }
 
 /** Lấy máy lẻ mới nhất, kiểm tra presence và gọi nhóm qua luồng host hiện có. */
@@ -633,40 +597,16 @@ function refreshPresence(contacts, force) {
   --group-blue: #1765c5;
   --group-blue-soft: #eaf3fe;
   --group-danger: #ac343d;
-  max-width: 1096px;
-  margin: 0 auto;
-  padding: clamp(12px, 2.4vw, 32px) clamp(4px, 2vw, 24px);
   color: var(--group-ink);
   font-family: Inter, 'Segoe UI', system-ui, sans-serif;
 }
 .groups-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px 24px;
-  flex-wrap: wrap;
-  padding-bottom: 21px;
-  margin-bottom: 22px;
-  border-bottom: 1px solid var(--group-line);
-}
-.groups-embedded {
-  padding: 0;
-}
-.groups-embedded .groups-header {
   justify-content: flex-end;
   padding-bottom: 8px;
   margin-bottom: 10px;
+  border-bottom: 1px solid var(--group-line);
 }
-.groups-embedded .groups-header:empty {
-  display: none;
-}
-.groups-header h1 {
-  margin: 0 0 6px;
-  font-size: clamp(1.75rem, 3vw, 2.15rem);
-  line-height: 1.12;
-  letter-spacing: -0.035em;
-}
-.groups-header p,
 .group-card-copy p {
   margin: 0;
   color: var(--group-muted);
@@ -778,8 +718,7 @@ function refreshPresence(contacts, force) {
 }
 .group-call:hover:not(:disabled),
 .group-quiet:hover:not(:disabled),
-.group-remove:hover:not(:disabled),
-.group-back:hover:not(:disabled) {
+.group-remove:hover:not(:disabled) {
   background: #eaf2fb;
   color: #1256a8;
 }
@@ -787,10 +726,12 @@ function refreshPresence(contacts, force) {
   background: #fcecef;
   color: var(--group-danger);
 }
-.group-back {
-  margin: -4px 0 10px -8px;
-  padding-inline: 8px;
-  color: var(--group-blue);
+.group-danger {
+  background: var(--group-danger);
+  color: #fff;
+}
+.group-danger:hover:not(:disabled) {
+  background: #8c2631;
 }
 .group-empty {
   display: grid;
@@ -819,6 +760,58 @@ function refreshPresence(contacts, force) {
   border-color: #efcdd1;
   background: #fdf1f2;
   color: #8c2631;
+}
+.group-dialog {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: min(940px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--group-line);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--group-ink);
+  box-shadow: 0 20px 65px #12294340;
+}
+.group-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.group-dialog::backdrop {
+  background: #0f203b80;
+}
+.group-dialog--delete {
+  width: min(460px, calc(100% - 32px));
+}
+.group-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px 10px 20px;
+  border-bottom: 1px solid var(--group-line);
+}
+.group-dialog-header h2 {
+  margin: 0;
+  font-size: 1.13rem;
+}
+.group-dialog-close {
+  padding: 8px;
+  font-size: 1.1rem;
+}
+.group-dialog-body {
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.group-delete-text {
+  margin: 4px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 .group-editor {
   display: grid;
@@ -923,6 +916,7 @@ function refreshPresence(contacts, force) {
 }
 .group-form-actions {
   justify-content: flex-end;
+  padding-inline: 16px;
 }
 .group-directory {
   padding: 15px 13px 13px;
@@ -937,15 +931,18 @@ function refreshPresence(contacts, force) {
   height: clamp(275px, 53dvh, 470px);
   box-shadow: none;
 }
-@media (max-width: 940px) {
+@media (max-width: 690px) {
   .group-editor {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 520px) {
-  .groups-header {
-    margin-bottom: 16px;
-    padding-bottom: 15px;
+  .group-dialog {
+    width: calc(100% - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .group-dialog-body {
+    padding: 10px;
   }
   .group-grid {
     gap: 11px;
