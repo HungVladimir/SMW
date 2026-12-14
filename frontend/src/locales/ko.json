@@ -368,7 +368,7 @@
     "subtitle": "WebRTC로 통화하고 사내 내선 번호를 검색하세요"
   },
   "callUi": {
-    "connectingMembers": "{members} 연결 중…",
+    "invitingMembers": "{members} 초대 중…",
     "dtmf": "키패드: {digits}",
     "extension": "내선 {extension}",
     "groupCall": "그룹 통화",
@@ -625,6 +625,8 @@
   },
   "incomingUi": {
     "answer": "받기",
+    "groupPreview": "그룹 통화에 초대된 다른 사람",
+    "groupTitle": "그룹 통화 수신",
     "reject": "거절",
     "rejectTitle": "통화 거절",
     "title": "수신 전화",

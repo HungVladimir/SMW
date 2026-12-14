@@ -368,7 +368,7 @@
     "subtitle": "Quản trị đàm thoại WebRTC và tra cứu danh bạ máy lẻ nội bộ"
   },
   "callUi": {
-    "connectingMembers": "Đang kết nối {members}…",
+    "invitingMembers": "Đang mời {members}…",
     "dtmf": "Phím số: {digits}",
     "extension": "Máy lẻ {extension}",
     "groupCall": "Cuộc gọi nhóm",
@@ -625,6 +625,8 @@
   },
   "incomingUi": {
     "answer": "Nghe máy",
+    "groupPreview": "Những người khác trong lời mời nhóm",
+    "groupTitle": "CUỘC GỌI NHÓM ĐẾN",
     "reject": "Từ chối",
     "rejectTitle": "Từ chối cuộc gọi",
     "title": "CUỘC GỌI ĐẾN",

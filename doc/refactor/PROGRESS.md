@@ -1,5 +1,26 @@
 # Nhật ký refactor SmartCall Web
 
+## Duy trì phiên Web sau khi access token đầu tiên hết hạn
+
+- Giữ refresh token do backend cấp nếu SDK xác minh access token thành công nhưng không trả lại refresh token. Khi phục hồi phiên và tổng đài trả cặp token mới, Web đưa đúng refresh token mới cho SDK.
+- Access token ban đầu vẫn có hạn được yêu cầu là 3.600 giây. Web định kỳ kiểm tra và làm mới bằng refresh token, đồng thời vẫn kết thúc phiên theo kết quả xác thực của tổng đài.
+
+## Avatar xem trước trên màn nhận cuộc gọi nhóm
+
+- Màn Web giữ avatar chủ phòng và đọc các avatar còn lại từ `RINGING_GROUP` của cuộc gọi đang đến. Danh sách cập nhật trong lúc đổ chuông khi host mời thêm hoặc hủy lời mời. Máy nhận loại chính mình khỏi danh sách xem trước.
+- Cùng một cách hiển thị áp dụng cho lời mời từ nhóm đã lưu và cuộc gọi 1–1 được nâng thành nhóm. Dữ liệu xem trước chỉ dùng cho màn nhận cuộc gọi.
+
+## Danh sách avatar khi gọi nhóm đã lưu
+
+- Người bấm Gọi từ nhóm đã lưu thấy avatar các liên hệ được mời ngay lúc quay số. Viền vàng đánh dấu người đang chờ, tiêu đề chỉ đếm người đã kết nối. Avatar biến mất theo kết quả từ chối, hết giờ hoặc rời phòng.
+- Avatar chờ chỉ thuộc danh sách hiển thị. Dữ liệu trao đổi với Mobile vẫn tách `GROUP` và `RINGING_GROUP`; luồng đang gọi 1–1 chỉ đổi màn sau khi Calld xác nhận ghép.
+
+## Đồng bộ thành viên gọi nhóm giữa Web và Mobile
+
+- `GROUP` công bố những người đang kết nối, `RINGING_GROUP` gồm cả người được mời. Khi A/B mời C/D, hai máy đang gọi vẫn hiển thị 1–1 kèm nhãn “Đang mời”. Người nhận lời mời thấy “Cuộc gọi nhóm đến”.
+- Ghép thành công qua Calld mới thêm người được mời vào `GROUP`. Khi lời mời hết hạn hoặc bị từ chối, bản tin kế tiếp xóa người đó khỏi danh sách chờ. Web đọc cùng quy ước khi Mobile là host.
+- Web giữ revision và cơ chế `GROUP_SYNC`, thử gửi lại một lần nếu chưa nhận ACK. Nếu Presence đến sát trước SIP, chỉ dùng bản tin đó để nhận diện lời mời của đúng người gọi.
+
 ## Tên trong thông báo gọi nhóm
 
 - Toast rời nhóm, mời không thành công, không trả lời và báo chủ phòng ưu tiên tên từ danh bạ hoặc phiên gọi đang giữ. Khi thiếu tên, hiện máy lẻ. Thông báo đến qua Presence tra tên trên máy nhận và vẫn dùng định dạng trao đổi cũ.

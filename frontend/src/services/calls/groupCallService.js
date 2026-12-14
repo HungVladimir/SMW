@@ -66,6 +66,7 @@ export class GroupCallService {
     this._groupSnapshotRevision = 0
     this._groupSyncRequestIds = new Set()
     this._groupSyncRequestKeys = new Set()
+    this._groupSyncRetryTimers = new Set()
     this._processedGroupSyncIds = new Set()
   }
 
@@ -290,13 +291,12 @@ export class GroupCallService {
   }
 
   /** Gắn thông tin nhóm và người chủ phòng lên activeCall ngay khi nhánh chính bắt đầu đổ chuông. */
-  _applyHostGroupMetadataToActiveCall(myExt, groupTitle) {
+  _applyHostGroupMetadataToActiveCall(myExt) {
     if (!callState.activeCall) return
     callState.activeCall.isGroupCall = true
     callState.activeCall.isGroupHost = true
     callState.activeCall.groupHostExtension = myExt
     callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
-    callState.activeCall.savedGroupName = groupTitle || ''
   }
 
   /** Lên lịch mời các thành viên còn lại sau nhánh đầu và phát lại lỗi nhánh đầu nếu xảy ra sớm. */
@@ -414,7 +414,7 @@ export class GroupCallService {
 
     // Đặt bộ đếm Timeout 30 giây cho nhánh chính đầu tiên
     this.startPrimaryInviteTimeout(primaryOutcome.firstTarget)
-    this._applyHostGroupMetadataToActiveCall(myExt, meta.groupTitle)
+    this._applyHostGroupMetadataToActiveCall(myExt)
     this._scheduleRemainingGroupInvites(availableTargets, attempt, sessionContext, callEpoch)
 
     // Phát trạng thái nhóm lên Presence
@@ -658,6 +658,8 @@ export class GroupCallService {
       this.state.secondaryCallSessions.set(ext, session)
       this.startParticipantInviteTimeout(ext, session)
       this.callService.replayPendingCallEvents(session)
+      // Phát lại sau khi có nhánh SIP để máy nhận vẫn thấy lời mời nếu bỏ lỡ bản tin trước INVITE.
+      if (isStillCurrentCall()) this.broadcastGroupStateViaPresence()
     } catch (err) {
       if (!isStillCurrentCall()) return false
       logger.warn('CALL', `Không thể gọi nhánh ${ext}:`, err.message || err)
@@ -1010,7 +1012,8 @@ export class GroupCallService {
     const noticeId = Date.now()
     const myExt = this.authService.getCurrentExtension()
     const noticeTag = `[NOTICE:${noticeId}:${myExt}:${message}]`
-    this.authService.updatePresence('unavailable', `Đang gọi nhóm ${noticeTag}`)
+    // Presence chỉ giữ status cuối. Gửi cùng danh sách để NOTICE không làm mất lời mời lúc SIP tới.
+    this.broadcastGroupStateViaPresence('', noticeTag)
   }
 
   /** Gộp các yêu cầu đồng bộ hội nghị để tránh thực hiện song song. */
@@ -1145,6 +1148,7 @@ export class GroupCallService {
           )
           if (!isSyncStillCurrent()) return
           if (added) {
+            this.state.conferenceConfirmed = true
             this.state.mergedCallIds.add(pId)
             this.markMergedParticipantConnected(pId)
           } else this.scheduleConferenceRetry(callEpoch)
@@ -1165,6 +1169,7 @@ export class GroupCallService {
       }
       if (confId) {
         this.state.activeAdhocConferenceId = confId
+        this.state.conferenceConfirmed = true
         this.selectGroupAudio(primarySession)
         for (const id of toMerge) {
           this.state.mergedCallIds.add(id)
@@ -1352,7 +1357,7 @@ export class GroupCallService {
   }
 
   /** Máy nhận yêu cầu snapshot khi incoming/accepted, tránh mất GROUP phát trước khi SIP tạo nhánh. */
-  async _requestGroupStateSync(phase) {
+  async _requestGroupStateSync(phase, retry = false) {
     const call = callState.activeCall || callState.incomingCall
     if (
       !call ||
@@ -1392,6 +1397,32 @@ export class GroupCallService {
       this._groupSyncRequestKeys.delete(key)
       this._groupSyncRequestIds.delete(requestId)
     }
+    if (
+      !retry &&
+      (phase === 'incoming' || phase === 'accepted') &&
+      epoch === this.callService.callGeneration &&
+      (!sent || this._groupSyncRequestIds.has(requestId))
+    ) {
+      const group = this
+      /** Gửi thêm một lần nếu host chưa ACK, giới hạn theo đúng phiên và giai đoạn SIP. */
+      function retryGroupSync() {
+        group._groupSyncRetryTimers.delete(timer)
+        if (
+          !isSessionContextCurrent(context) ||
+          epoch !== group.callService.callGeneration ||
+          !group.callService.isManagedCallSession(session) ||
+          (sent && !group._groupSyncRequestIds.has(requestId)) ||
+          group.state.isGroupCall ||
+          (phase === 'incoming' && !callState.incomingCall)
+        )
+          return
+        // Giữ ID cũ để phản hồi đến muộn vẫn được nhận, nhưng host cần ID mới để khỏi lọc trùng.
+        group._groupSyncRequestKeys.delete(key)
+        void group._requestGroupStateSync(phase, true).catch(ignoreLateInviteHangupError)
+      }
+      const timer = setTimeout(retryGroupSync, 1000)
+      this._groupSyncRetryTimers.add(timer)
+    }
     return sent
   }
 
@@ -1427,21 +1458,28 @@ export class GroupCallService {
     }
   }
 
-  /** Host phát snapshot có phiên bản; GROUP giữ danh sách mời để client cũ vẫn đọc được. */
-  broadcastGroupStateViaPresence(acknowledgement = '') {
+  /** Phát người đã ghép và danh sách lời mời trong một bản tin, giữ revision cho đồng bộ Web. */
+  broadcastGroupStateViaPresence(acknowledgement = '', noticeTag = '') {
     if (!this.state.isGroupCall || !this.state.isGroupHost) return
     this._syncGroupDisplayState()
     if (!this._groupSnapshotId) this._groupSnapshotId = this._createGroupSignalId()
     const revision = ++this._groupSnapshotRevision
     const myExt = this.authService.getCurrentExtension()
     const hostExt = this.state.groupHostExtension || myExt
-    const exts =
-      this.state.groupParticipantExtensions.length > 0
-        ? this.state.groupParticipantExtensions
-        : [myExt]
-    const groupTag = `[GROUP:${hostExt}:${exts.join(',')}]`
-    const stateTag = `[GROUP_STATE:${this._groupSnapshotId}:${revision}:${this.state.groupConnectedExtensions.join(',')}${acknowledgement ? ':' + acknowledgement : ''}]`
-    return this.authService.updatePresence('unavailable', `Đang gọi nhóm ${groupTag}${stateTag}`)
+    const connectedExtensions = this.state.groupConnectedExtensions
+    const connected = connectedExtensions.join(',')
+    // Công bố cặp A/B đã nối khi mời thêm người; chỉ đưa người thứ ba vào GROUP sau ACK ghép phòng.
+    const groupTag =
+      this.state.conferenceConfirmed || connectedExtensions.length >= 2
+        ? `[GROUP:${hostExt}:${connected}]`
+        : ''
+    const ringing = this.state.groupParticipantExtensions.join(',') || hostExt
+    const ringingTag = `[RINGING_GROUP:${hostExt}:${ringing}]`
+    const stateTag = `[GROUP_STATE:${this._groupSnapshotId}:${revision}:${connected}${acknowledgement ? ':' + acknowledgement : ''}]`
+    return this.authService.updatePresence(
+      'unavailable',
+      `Đang gọi nhóm ${groupTag}${ringingTag}${stateTag}${noticeTag}`,
+    )
   }
 
   /** Tăng thế hệ cuộc gọi và dọn state, timer, Map của hội nghị. */
@@ -1456,6 +1494,8 @@ export class GroupCallService {
     this._groupSnapshotRevision = 0
     this._groupSyncRequestIds.clear()
     this._groupSyncRequestKeys.clear()
+    for (const timer of this._groupSyncRetryTimers) clearTimeout(timer)
+    this._groupSyncRetryTimers.clear()
     this._processedGroupSyncIds.clear()
     this._pendingConferenceTerminations.clear()
     this.callService.pendingCallEvents.clear()
@@ -1475,6 +1515,7 @@ export class GroupCallService {
     this._terminatingSecondarySipIds.clear()
     this._isSyncingAdhoc = false
     this.state.activeAdhocConferenceId = ''
+    this.state.conferenceConfirmed = false
     this.state.isGroupCall = false
     this.state.isGroupHost = false
     this.state.groupHostExtension = ''

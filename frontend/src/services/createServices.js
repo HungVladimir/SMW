@@ -1,4 +1,4 @@
-import { handleWazoEvent } from './realtime/wazoEventHandler.js'
+import { handleWazoEvent, restoreIncomingGroupInvitation } from './realtime/wazoEventHandler.js'
 import { AuthService } from './auth/authService.js'
 import { ContactService } from './data/contactService.js'
 import { HistoryService } from './data/historyService.js'
@@ -35,13 +35,17 @@ export function createServices(sdk) {
     phoneAdapter,
     callToneService,
   })
-  callService.attachGroupCoordinator(groupCallService)
   const eventContext = {
     authService,
     callService,
     groupCallService,
     contactService,
   }
+  /** Nhận lại tín hiệu Presence của đúng người gọi khi SIP đến sau WebSocket. */
+  function restoreEarlyGroupInvitation() {
+    restoreIncomingGroupInvitation(eventContext)
+  }
+  callService.attachGroupCoordinator(groupCallService, restoreEarlyGroupInvitation)
   const eventConnection = new EventConnection({
     authService,
     onEnvelope: (envelope) => handleWazoEvent(eventContext, envelope),

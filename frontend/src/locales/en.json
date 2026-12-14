@@ -368,7 +368,7 @@
     "subtitle": "Make WebRTC calls and look up internal extensions"
   },
   "callUi": {
-    "connectingMembers": "Connecting {members}…",
+    "invitingMembers": "Inviting {members}…",
     "dtmf": "Keypad: {digits}",
     "extension": "Ext. {extension}",
     "groupCall": "Group call",
@@ -625,6 +625,8 @@
   },
   "incomingUi": {
     "answer": "Answer",
+    "groupPreview": "Other people in the group invitation",
+    "groupTitle": "INCOMING GROUP CALL",
     "reject": "Decline",
     "rejectTitle": "Decline call",
     "title": "INCOMING CALL",

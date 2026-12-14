@@ -1,4 +1,11 @@
 import { t } from '@/i18n/index.js'
+
+/** Mở màn nhóm đã lưu ngay lúc gọi; cuộc gọi 1–1 chỉ đổi màn khi Calld xác nhận ghép. */
+export function isGroupCallDisplayed(call, group) {
+  if (group.isGroupHost) return Boolean(call?.savedGroupName || group.conferenceConfirmed)
+  return Boolean(call?.isGroupCall || group.isGroupCall)
+}
+
 /** Chuẩn hóa máy lẻ trước khi so sánh hoặc gửi sang SDK. */
 export function normalizeExtension(value) {
   return String(value || '')

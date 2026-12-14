@@ -1,5 +1,25 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng làm mới phiên Web tại mốc một giờ
+
+- Tái hiện SDK trả phiên hợp lệ nhưng thiếu refresh token, sau đó tổng đài giả trả 404 cho access token ở mốc một giờ. Ca này bị đăng xuất trước bản sửa và giữ được phiên sau bản sửa. Ca khôi phục SDK cũng kiểm tra trường hợp tổng đài trả refresh token mới.
+- `npm --prefix frontend run check` đạt 311 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt. Chưa đo thời hạn phiên trên tổng đài công ty.
+
+## Kiểm chứng avatar trên màn nhận lời mời nhóm
+
+- Đã kiểm tra Presence đến trước SIP, trường hợp host thêm người khi máy nhận còn đổ chuông và cập nhật avatar khi một người bị gỡ khỏi lời mời. Các ca gọi từ nhóm đã lưu và nâng 1–1 thành nhóm đều qua bộ test frontend.
+- `npm --prefix frontend run check` đạt 309 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt. Chưa thử trên tổng đài công ty.
+
+## Kiểm chứng gọi nhóm đã lưu với bốn liên hệ
+
+- Kiểm thử bấm Gọi từ danh sách nhóm, vòng đời nhánh SIP/Calld giả và khung avatar Vue, gồm bốn avatar ban đầu và cập nhật sau khi từ chối, hết giờ hoặc rời phòng. Luồng 1–1 mời thêm người vẫn qua ca hồi quy.
+- `npm --prefix frontend run check` đạt 308 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt. Chưa thử cuộc gọi trên tổng đài công ty.
+
+## Kiểm chứng danh sách cuộc gọi nhóm giữa Web và Mobile
+
+- `npm --prefix frontend run check` đạt lint, kiến trúc, i18n, 306 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` đạt.
+- Kiểm thử dùng SDK và Presence giả. Các ca trọng tâm bao gồm A/B giữ màn 1–1 trong lúc C/D đang chờ, Web nhận lời mời Mobile, chỉ công bố người đã ghép sau ACK Calld và xin lại snapshot một lần. Chưa gọi trực tiếp thiết bị Android với tổng đài công ty.
+
 ## Kiểm chứng gom tên hiển thị thương hiệu về `APP_BRAND` (`SmartCall 2.0`) (Đợt 11)
 
 - **Backend**: `.\backend\.venv\Scripts\python.exe -X utf8 -m unittest discover -s backend\tests -p "test_*.py" -v` đạt **177/177 ca** (0 skipped); `.\backend\.venv\Scripts\python.exe -m pip check` đạt (`No broken requirements found.`).

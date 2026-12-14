@@ -6,7 +6,13 @@
         <div class="card-header">
           <div class="incoming-badge">
             <UiIcon name="phone-outline" class="incoming-badge-icon" />
-            <span>{{ t('incomingUi.title') }}</span>
+            <span>{{
+              t(
+                callData?.isGroupInvitation || callData?.isGroupCall
+                  ? 'incomingUi.groupTitle'
+                  : 'incomingUi.title',
+              )
+            }}</span>
           </div>
         </div>
 
@@ -34,6 +40,22 @@
             <span v-if="callerDept" class="pill-dept">{{ callerDept }}</span>
           </div>
         </div>
+
+        <ul
+          v-if="groupPreview.length"
+          class="incoming-group-preview"
+          :aria-label="t('incomingUi.groupPreview')"
+        >
+          <li v-for="member in groupPreview" :key="member.extension" class="incoming-group-member">
+            <UserAvatar
+              class="incoming-member-avatar"
+              :name="member.name"
+              :email="member.email"
+              size="org"
+            />
+            <span :title="member.name">{{ member.name }}</span>
+          </li>
+        </ul>
 
         <p v-if="callData?.microphoneIssue" class="incoming-microphone-error" role="alert">
           {{ t(callData.microphoneIssue) }}
@@ -90,6 +112,7 @@ const props = defineProps({
     type: Object,
     default: () => ({}),
   },
+  groupPreview: { type: Array, default: () => [] },
 })
 
 const emit = defineEmits(['accept', 'reject', 'timeout'])
@@ -320,6 +343,38 @@ onUnmounted(cleanupIncomingModalOnUnmount)
   text-align: center;
   width: 100%;
   margin-bottom: 28px;
+}
+
+.incoming-group-preview {
+  display: flex;
+  justify-content: safe center;
+  gap: 12px;
+  margin: -12px 0 24px;
+  padding: 2px 2px 8px;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.incoming-group-member {
+  display: grid;
+  flex: 0 0 68px;
+  justify-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.75rem;
+}
+
+.incoming-member-avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.incoming-group-member > span {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
 }
 
 .caller-name {

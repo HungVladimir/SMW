@@ -1,5 +1,9 @@
 import { localizedError, t, translateError } from '@/i18n/index.js'
-import { normalizeExtension, getContactCallRestriction } from '../../utils/callPolicy.js'
+import {
+  getContactCallRestriction,
+  isGroupCallDisplayed,
+  normalizeExtension,
+} from '../../utils/callPolicy.js'
 import { createPhoneEventHandlers } from './phoneEvents.js'
 import {
   captureSessionContext,
@@ -94,9 +98,10 @@ export class CallService {
     this._onCallCanceledHandler = null
   }
 
-  /** Gắn bộ điều phối hội nghị sau khi tạo instance để không tạo import ngược. */
-  attachGroupCoordinator(groupCallService) {
+  /** Gắn bộ điều phối và đường nhận lại lời mời sớm mà không import ngược realtime. */
+  attachGroupCoordinator(groupCallService, restoreIncomingGroupInvitation) {
     this.groupCallService = groupCallService
+    this.restoreIncomingGroupInvitation = restoreIncomingGroupInvitation
   }
 
   /** Đọc khóa chống quay số trùng trong state cuộc gọi. */
@@ -325,8 +330,7 @@ export class CallService {
     if (
       call !== callState.activeCall ||
       call?.status !== 'connected' ||
-      call.isGroupCall ||
-      this.groupCallService.state.isGroupCall ||
+      isGroupCallDisplayed(call, this.groupCallService.state) ||
       !this._matchesManagedSession(call.session, session)
     )
       return null
@@ -336,7 +340,8 @@ export class CallService {
     if (
       !isSessionContextCurrent(context) ||
       session !== this.currentCallSession ||
-      call !== callState.activeCall
+      call !== callState.activeCall ||
+      isGroupCallDisplayed(call, this.groupCallService.state)
     )
       return null
     return report
@@ -1345,6 +1350,7 @@ export class CallService {
         isMuted: false,
         isGroupCall: Boolean(meta.isGroupCall || this.groupCallService.state.isGroupCall),
         isGroupHost: Boolean(meta.isGroupHost || this.groupCallService.state.isGroupHost),
+        savedGroupName: meta.isGroupHost ? meta.groupTitle || '' : '',
         groupHostExtension:
           meta.groupHostExtension || this.groupCallService.state.groupHostExtension,
         groupParticipantExtensions:

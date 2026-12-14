@@ -4,14 +4,7 @@
       <!-- Giao diện Đầy đủ khi Đang Gọi -->
       <div class="status-full-content">
         <div class="caller-details">
-          <h2 v-if="isCalling && isGroupCall" class="caller-title">
-            {{
-              t('callUi.groupTitle', {
-                name: call.savedGroupName || t('callUi.groupCall'),
-                count: callMembers.length,
-              })
-            }}
-          </h2>
+          <h2 v-if="isCalling && isGroupCall" class="caller-title">{{ groupTitle }}</h2>
           <p class="duration-text" :class="{ ringingText: callStatus === 'ringing' }">
             {{ durationText }}
           </p>
@@ -30,6 +23,7 @@
               :class="{
                 'is-ringing-peer': !isGroupCall && callStatus === 'ringing' && !member.self,
                 'is-audio-active': showsAudioActivity(member),
+                'is-pending-invite': member.pending,
               }"
             >
               <UserAvatar
@@ -52,12 +46,9 @@
               </button>
             </li>
           </TransitionGroup>
-          <div
-            v-if="isGroupCall && pendingRingingMembers.length > 0"
-            class="group-pending-summary-text"
-          >
+          <div v-if="pendingRingingMembers.length > 0" class="group-pending-summary-text">
             <UiIcon name="hourglass" class="connecting-pulse-dot" />
-            {{ t('callUi.connectingMembers', { members: pendingRingingMembers.join(', ') }) }}
+            {{ t('callUi.invitingMembers', { members: pendingRingingMembers.join(', ') }) }}
           </div>
           <p v-if="dtmfLog" class="dtmf-display">{{ t('callUi.dtmf', { digits: dtmfLog }) }}</p>
         </div>
@@ -130,7 +121,7 @@ import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, onDeactivated, ref, watch } from 'vue'
-import { normalizeExtension } from '@/utils/callPolicy.js'
+import { isGroupCallDisplayed, normalizeExtension } from '@/utils/callPolicy.js'
 import { resolveCallParticipantName } from '@/utils/contactMapper.js'
 
 const MAX_VISIBLE_MEMBERS = 4
@@ -193,8 +184,49 @@ function findContact(extension, expectedUuid) {
   return props.contacts.find(matchesCallMember)
 }
 
-/** Xác định cuộc gọi hiện tại là gọi nhóm từ state cuộc gọi và state hội nghị. */
-const isGroupCall = computed(() => Boolean(props.call?.isGroupCall || props.group.isGroupCall))
+/** Chọn giao diện theo cách bắt đầu cuộc gọi và kết quả ghép hội nghị. */
+const isGroupCall = computed(function readGroupMode() {
+  return isGroupCallDisplayed(props.call, props.group)
+})
+
+/** Chỉ hiện avatar người được mời trên màn của người bấm gọi nhóm đã lưu. */
+const showsSavedGroupRoster = computed(function readSavedGroupMode() {
+  return Boolean(props.call?.savedGroupName && props.group.isGroupHost)
+})
+
+/** Dùng danh sách đã xác nhận để phân biệt avatar đang chờ và số người đã vào. */
+const connectedExtensions = computed(function readConnectedExtensions() {
+  const connected =
+    props.call?.groupConnectedExtensions || props.group.groupConnectedExtensions || []
+  return new Set(connected.map(normalizeExtension))
+})
+
+/** Đọc danh sách mời còn hiệu lực, theo thứ tự ban đầu để ảnh không đổi chỗ khi nghe máy. */
+const savedGroupInvitees = computed(function readSavedGroupInvitees() {
+  if (!showsSavedGroupRoster.value) return []
+  const participants =
+    props.call.groupParticipantExtensions || props.group.groupParticipantExtensions || []
+  const myExtension = normalizeExtension(props.myExtension)
+  /** Bỏ chính mình vì khung nhóm đã lưu hiển thị các liên hệ mà chủ phòng gọi tới. */
+  function isInvitee(extension) {
+    return Boolean(extension) && extension !== myExtension
+  }
+  return [...new Set(participants.map(normalizeExtension))].filter(isInvitee)
+})
+
+/** Tiêu đề chỉ đếm người đã kết nối, kể cả khi avatar của người đang chờ vẫn có trên màn. */
+const groupTitle = computed(function readGroupTitle() {
+  const name = props.call?.savedGroupName || t('callUi.groupCall')
+  let count = connectedExtensions.value.size
+  if (showsSavedGroupRoster.value) {
+    /** Đếm các liên hệ trong nhóm đã trả lời và được xác nhận. */
+    function hasConnected(extension) {
+      return connectedExtensions.value.has(extension)
+    }
+    count = savedGroupInvitees.value.filter(hasConnected).length
+  }
+  return count ? t('callUi.groupTitle', { name, count }) : name
+})
 
 /** Chỉ bật viền của đúng phía trong cuộc gọi 1–1, tắt ngay viền mic khi người dùng mute. */
 function showsAudioActivity(member) {
@@ -219,12 +251,14 @@ function buildGroupMember(extension) {
     name,
     email: contact?.email,
     label: name || formatMemberExtension(extension),
+    pending: showsSavedGroupRoster.value && !connectedExtensions.value.has(extension),
   }
 }
 
-/** Luôn đặt mình trước trong cuộc gọi 1–1. Với cuộc gọi nhóm, chỉ hiện máy lẻ đã kết nối. */
+/** Hiện người được gọi trong nhóm đã lưu; các cuộc gọi khác dùng danh sách đã kết nối. */
 const callMembers = computed(function buildCallMembers() {
   if (!props.call) return []
+  if (showsSavedGroupRoster.value) return savedGroupInvitees.value.map(buildGroupMember)
   const myExtension = normalizeExtension(props.myExtension)
   const self = {
     key: 'self',
@@ -234,8 +268,6 @@ const callMembers = computed(function buildCallMembers() {
     label: t('callUi.you'),
   }
   if (isGroupCall.value) {
-    const connected =
-      props.call.groupConnectedExtensions || props.group.groupConnectedExtensions || []
     /** Nhận ra máy lẻ của mình để đặt avatar đầu hàng theo góc nhìn của từng người. */
     function isCurrentUser(extension) {
       return extension === myExtension
@@ -244,7 +276,7 @@ const callMembers = computed(function buildCallMembers() {
     function isOtherMember(extension) {
       return Boolean(extension) && !isCurrentUser(extension)
     }
-    const extensions = [...new Set(connected.map(normalizeExtension))]
+    const extensions = [...connectedExtensions.value]
     const others = extensions.filter(isOtherMember).map(buildGroupMember)
     return extensions.some(isCurrentUser) ? [self, ...others] : others
   }
@@ -277,8 +309,15 @@ function formatPendingMember(extension) {
   return resolveCallParticipantName(findContact(extension)) || formatMemberExtension(extension)
 }
 
-/** Liệt kê các nhánh phụ chưa nghe máy; bỏ nhánh answered để không báo đang kết nối sai. */
+/** Liệt kê lời mời chưa được xác nhận, kể cả lúc SDK chưa trả kết quả quay nhánh đầu. */
 function buildPendingRingingMembers() {
+  if (showsSavedGroupRoster.value) {
+    /** Chỉ giữ lại avatar được mời mà chưa nằm trong danh sách đã kết nối. */
+    function isPending(extension) {
+      return !connectedExtensions.value.has(extension)
+    }
+    return savedGroupInvitees.value.filter(isPending).map(formatPendingMember)
+  }
   const pending = props.call?.groupPendingExtensions || props.group.groupPendingExtensions || []
   return pending.map(formatPendingMember)
 }
@@ -437,6 +476,10 @@ onDeactivated(closeMemberList)
   border-color: #fbbf24;
   box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.25);
   animation: calls-view-pulse-ring-amber 1.5s infinite;
+}
+
+.calls-view .call-member.is-pending-invite .call-member-avatar {
+  border-color: #fbbf24;
 }
 
 .calls-view .call-member.is-audio-active .call-member-avatar {

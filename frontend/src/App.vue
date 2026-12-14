@@ -33,6 +33,7 @@
       <IncomingCallModal
         :is-open="showIncomingModal"
         :call-data="incomingCallData"
+        :group-preview="incomingGroupPreview"
         @accept="onAcceptIncomingCall"
         @reject="onRejectIncomingCall"
         @timeout="onMissedIncomingCall"
@@ -81,7 +82,7 @@
 import UiIcon from '@/components/common/UiIcon.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { authService, callService } from '@/services/index.js'
+import { authService, callService, contactService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
 import { userSessionState } from '@/state/sessionState.js'
 import AppHeader from '@/components/layout/AppHeader.vue'
@@ -92,6 +93,7 @@ import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { t } from '@/i18n/index.js'
+import { resolveCallParticipantName } from '@/utils/contactMapper.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -143,6 +145,40 @@ function handleReturnToSiteSelection() {
 const showIncomingModal = computed(() => Boolean(callState.incomingCall))
 /** Đọc dữ liệu cuộc gọi đến từ state chung để truyền cho modal, không giữ một bản session riêng. */
 const incomingCallData = computed(() => callState.incomingCall)
+
+/** Giữ cùng danh sách với phiên đang đổ chuông để theo dõi người mới được mời. */
+function readIncomingGroupExtensions() {
+  return callState.incomingCall?.incomingGroupExtensions
+}
+
+/** Tạo dữ liệu hiển thị theo cache danh bạ; máy lẻ vẫn dùng được khi lookup chưa trả về. */
+function describeIncomingGroupMember(extension) {
+  const contact = contactService.findContactByExtension(extension)
+  return {
+    extension,
+    name: resolveCallParticipantName(contact) || t('callUi.extension', { extension }),
+    email: contact?.email || '',
+  }
+}
+
+/** Lấy avatar và tên mới nhất cho từng người trong danh sách lời mời. */
+const incomingGroupPreview = computed(function readIncomingGroupPreview() {
+  return (readIncomingGroupExtensions() || []).map(describeIncomingGroupMember)
+})
+
+/** Tra các máy lẻ mới chưa có trong cache, không chờ request trước khi hiện màn nghe máy. */
+function hydrateIncomingGroupContacts(extensions, previous) {
+  for (const extension of extensions || []) {
+    if (previous?.includes(extension) || contactService.findContactByExtension(extension)) continue
+    // ContactService tự chặn kết quả của phiên đăng nhập đã đổi; modal đọc cache theo cuộc gọi hiện tại.
+    void contactService.getOrLookupContact(extension).catch(ignoreIncomingContactLookupError)
+  }
+}
+
+/** Giữ nhãn máy lẻ khi chưa tra được hồ sơ, để thao tác nghe hoặc từ chối vẫn hoạt động. */
+function ignoreIncomingContactLookupError() {}
+
+watch(readIncomingGroupExtensions, hydrateIncomingGroupContacts)
 
 /** Kiểm tra route hiện tại có phải trang callback Single ID công khai hay không. */
 function checkPublicAuthPage() {

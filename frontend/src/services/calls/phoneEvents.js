@@ -180,6 +180,7 @@ function createCallIncomingHandler(callService) {
       dept,
     }
 
+    callService.restoreIncomingGroupInvitation?.()
     callService.groupCallService._requestGroupStateSync('incoming').catch(ignoreGroupStateSyncError)
     // Tra thêm khi thiếu liên hệ hoặc chưa có phòng ban; hồ sơ đã xác nhận trống không cần tra lại.
     if (!ext || (contact && (dept || contact.departmentState === 'empty'))) return

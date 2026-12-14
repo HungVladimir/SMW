@@ -490,6 +490,18 @@ Người dùng chọn nhiều liên hệ trong Calls hoặc gọi các thành vi
 
 GroupCallService quản lý host, danh sách máy lẻ, session nhánh phụ, timer lời mời và conference ID. CallService vẫn quản lý cuộc gọi chính, media và vòng đời dùng chung. Tách riêng giúp người sửa thao tác gọi một người không phải tìm trong toàn bộ logic hội nghị.
 
+### Quy ước Presence giữa Web và Mobile
+
+Khi A và B đang gọi 1–1 và mời C, D, host có thể phát `[GROUP:A:A,B][RINGING_GROUP:A:A,B,C,D]`. Các chữ A–D đại diện cho máy lẻ. `GROUP` chứa cặp đang đàm thoại hoặc thành viên đã vào hội nghị. `RINGING_GROUP` chứa danh sách đó cộng với người được mời. Web tính người đang chờ bằng phép hiệu hai danh sách trong cùng bản tin.
+
+A và B giữ màn 1–1 kèm “Đang mời C, D”. Máy nhận lời mời chỉ dùng `RINGING_GROUP` từ đúng người gọi để hiện tiêu đề cuộc gọi nhóm. Khi C bắt máy và Calld xác nhận ghép, host phát `[GROUP:A:A,B,C][RINGING_GROUP:A:A,B,C,D]`. Nếu D từ chối hoặc hết giờ, host phát hai danh sách cùng chứa A, B, C để xóa D khỏi hàng chờ.
+
+Màn gọi đến dùng avatar lớn cho host và avatar nhỏ cho những người khác trong `RINGING_GROUP`, bỏ máy của người đang nhận. Khi C còn đổ chuông và host mời D, màn C hiện thêm D. Khi D nhận lời mời, màn D thấy A, B, C. Danh sách này là phần xem trước, còn màn đàm thoại dùng danh sách thành viên đã xác nhận từ `GROUP`.
+
+Khi bấm Gọi từ một nhóm đã lưu, màn của người gọi hiển thị avatar các liên hệ được mời ngay, tối đa bốn avatar trước nút xem thêm. Viền vàng chỉ người đang chờ. Bộ đếm ở tên nhóm chỉ tính liên hệ đã kết nối. Từ chối, hết giờ hoặc rời phòng sẽ gỡ đúng avatar của người đó. Các avatar đang chờ chỉ được thêm ở phần hiển thị, nên nội dung `GROUP` gửi sang Mobile vẫn chính xác.
+
+`GROUP_STATE` giữ mã phiên nhóm, revision và ACK đồng bộ giữa các máy Web. Web dùng `GROUP_SYNC` khi nhận cuộc gọi, khi nghe máy và khi socket kết nối lại. Host gốc mới được quay số và ghép nhánh, kể cả khi B là người bấm mời.
+
 ### Các nhánh được tạo và ghép ra sao
 
 1. Chuẩn hóa danh sách, loại bản thân/trùng lặp và các liên hệ không khả dụng.

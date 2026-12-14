@@ -147,6 +147,7 @@ import CallGroupsView from './CallGroupsView.vue'
 import { useCallAudioActivity } from '@/composables/useCallAudioActivity.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
+import { isGroupCallDisplayed } from '@/utils/callPolicy.js'
 
 // View chỉ nối router/state với service và chuyển dữ liệu cho các cụm giao diện.
 const searchTerm = ref('')
@@ -158,8 +159,7 @@ const audioActivityCall = computed(function getAudioActivityCall() {
   if (
     !directoryActive.value ||
     call?.status !== 'connected' ||
-    call.isGroupCall ||
-    groupCallService.state.isGroupCall
+    isGroupCallDisplayed(call, groupCallService.state)
   )
     return null
   return call

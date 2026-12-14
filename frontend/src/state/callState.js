@@ -12,6 +12,7 @@ export const callState = reactive({
 export function createGroupCallState() {
   return shallowReactive({
     activeAdhocConferenceId: '',
+    conferenceConfirmed: false,
     isGroupCall: false,
     isGroupHost: false,
     groupHostExtension: '',
