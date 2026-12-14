@@ -619,12 +619,18 @@ export class AuthService {
     assertSessionContext(restoreContext)
     if (!refreshed) return null
     const newToken = this.getToken()
-    const refreshedSession = await this.validateSdkSession(newToken, refreshToken, restoreContext)
+    // Tổng đài có thể trả refresh token mới; phiên SDK phải dùng cặp token vừa được lưu.
+    const newRefreshToken = localStorage.getItem(SESSION_STORAGE_KEYS.refreshToken) || refreshToken
+    const refreshedSession = await this.validateSdkSession(
+      newToken,
+      newRefreshToken,
+      restoreContext,
+    )
     assertSessionContext(restoreContext)
     if (refreshedSession) return refreshedSession
     return {
       token: newToken,
-      refreshToken: localStorage.getItem(SESSION_STORAGE_KEYS.refreshToken) || refreshToken,
+      refreshToken: newRefreshToken,
       sessionUuid: localStorage.getItem(SESSION_STORAGE_KEYS.sessionUuid) || '',
       uuid: localStorage.getItem(SESSION_STORAGE_KEYS.userUuid) || '',
     }
@@ -1310,11 +1316,19 @@ export class AuthService {
     const initializeSdk = () => this.initializeAuthentication()
     /** Gửi token và refresh token cho Wazo Auth SDK kiểm tra tính hợp lệ. */
     const requestSdkValidation = () => this.sdk.Auth.validateToken(token, refreshToken)
-    return this.sdkAuthentication.authenticate({
-      context,
-      initialize: initializeSdk,
-      request: requestSdkValidation,
-    })
+    /** Giữ refresh token đã cấp nếu phản hồi xác minh của SDK chỉ trả access token. */
+    function keepIssuedRefreshToken(session) {
+      assertSessionContext(context)
+      if (session && !session.refreshToken && refreshToken) session.refreshToken = refreshToken
+      return session
+    }
+    return this.sdkAuthentication
+      .authenticate({
+        context,
+        initialize: initializeSdk,
+        request: requestSdkValidation,
+      })
+      .then(keepIssuedRefreshToken)
   }
 
   /** Đọc JSON hồ sơ an toàn theo từng URL; chỉ giữ lỗi hủy/đổi phiên để tránh dùng dữ liệu cũ. */
