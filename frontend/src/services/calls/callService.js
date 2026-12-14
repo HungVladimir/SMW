@@ -318,6 +318,30 @@ export class CallService {
     return Boolean(firstSipId && secondSipId && firstSipId === secondSipId)
   }
 
+  /** Đọc thống kê của phiên 1–1 đang đàm thoại để UI hiển thị mức tín hiệu. */
+  async readCallAudioStats(call) {
+    const session = this.currentCallSession
+    // Chỉ đọc nhánh đang quản lý. Kết quả của nhánh cũ hoặc hội nghị không dùng để đánh dấu avatar.
+    if (
+      call !== callState.activeCall ||
+      call?.status !== 'connected' ||
+      call.isGroupCall ||
+      this.groupCallService.state.isGroupCall ||
+      !this._matchesManagedSession(call.session, session)
+    )
+      return null
+
+    const context = captureSessionContext()
+    const report = await this.sdk.Phone.getStats?.(session)
+    if (
+      !isSessionContextCurrent(context) ||
+      session !== this.currentCallSession ||
+      call !== callState.activeCall
+    )
+      return null
+    return report
+  }
+
   /** Xóa bỏ nhánh phụ mất kết nối khỏi danh sách nhóm, giải phóng audio và thông báo cho các máy. */
   _removeDisconnectedSecondaryParticipant(endedSecExt, session, reason) {
     logger.warn(

@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Tín hiệu âm thanh trong cuộc gọi 1–1
+
+- Màn gọi dùng thống kê âm thanh của phiên WebRTC để làm sáng viền avatar mic đang gửi và tiếng đang nhận. Chỉ đo khi cuộc gọi 1–1 đã kết nối và người dùng đang xem màn gọi. Dừng khi tab chạy nền, rời màn, cúp máy hoặc chuyển sang hội nghị. Mic tắt thì viền của mình tắt ngay.
+
 ## Quản lý nhóm trong Danh bạ
 
 - Gọi nhóm nằm trong Danh bạ. Đường dẫn `/call-groups` cũ chuyển đến đúng tab trong màn Gọi điện và Danh bạ.

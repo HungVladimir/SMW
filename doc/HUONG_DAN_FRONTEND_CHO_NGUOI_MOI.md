@@ -468,6 +468,8 @@ Bấm Từ chối hoặc hết thời gian đổ chuông đi qua `rejectIncoming
 
 ### Mute DTMF và cúp máy
 
+Trong cuộc gọi 1–1 đã kết nối, `useCallAudioActivity` đọc thống kê âm thanh của phiên SIP qua `CallService`. Viền avatar mình báo có mức tiếng từ mic gắn với luồng gửi. Viền avatar bên kia báo có mức tiếng ở luồng nhận. Hai dấu hiệu phản ánh tín hiệu trên máy đang xem, việc đầu bên kia nghe được còn cần kiểm chứng trên máy của họ. Khi chuyển sang hội nghị, tab chạy nền hoặc rời màn gọi, Web dừng lấy mẫu.
+
 toggleMute đổi trạng thái microphone và gọi SDK mute/unmute. DTMF là các phím tín hiệu gửi vào cuộc gọi đang diễn ra, chẳng hạn chọn menu tổng đài; sendDtmfDigits chuyển tone tới SDK. Nó không gửi chat message.
 
 hangupCurrentCall ra lệnh cúp và finalizeCallTermination điều phối kết thúc nhánh, ghi CDR tạm, dừng đồng hồ/âm thanh, xử lý hội nghị và xóa state cần thiết. Hàm finalize hiện còn lớn nên khi sửa phải đọc đủ nhánh host/member/secondary leg, không chỉ đoạn cuối xóa activeCall.

@@ -70,6 +70,8 @@
       <!-- CỘT 2: TRẠNG THÁI CUỘC GỌI (CALL STATUS - CENTER EXPANDING ACCORDION) -->
       <ActiveCallPanel
         :call="callState.activeCall"
+        :own-audio-active="ownAudioActive"
+        :peer-audio-active="peerAudioActive"
         :group="groupCallService.state"
         :contacts="contacts"
         :my-extension="userSessionState.extension"
@@ -142,12 +144,36 @@ import ActiveCallPanel from '@/components/call/ActiveCallPanel.vue'
 import AddParticipantModal from '@/components/call/AddParticipantModal.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
 import CallGroupsView from './CallGroupsView.vue'
+import { useCallAudioActivity } from '@/composables/useCallAudioActivity.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
 
 // View chỉ nối router/state với service và chuyển dữ liệu cho các cụm giao diện.
 const searchTerm = ref('')
 const directoryActive = ref(false)
+
+/** Chỉ yêu cầu đo khi đang ở màn gọi và có một cuộc gọi 1–1 đã kết nối. */
+const audioActivityCall = computed(function getAudioActivityCall() {
+  const call = callState.activeCall
+  if (
+    !directoryActive.value ||
+    call?.status !== 'connected' ||
+    call.isGroupCall ||
+    groupCallService.state.isGroupCall
+  )
+    return null
+  return call
+})
+
+/** Chuyển yêu cầu đo sang CallService, nơi đang sở hữu phiên SIP thay vì tìm audio trong DOM. */
+function readCallAudioStats(call) {
+  return callService.readCallAudioStats?.(call)
+}
+
+const { ownAudioActive, peerAudioActive } = useCallAudioActivity(
+  audioActivityCall,
+  readCallAudioStats,
+)
 const preparingGroup = ref(false)
 const submittingInvite = ref(false)
 let inviteDialogVersion = 0

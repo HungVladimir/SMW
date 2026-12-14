@@ -29,6 +29,7 @@
               class="call-member"
               :class="{
                 'is-ringing-peer': !isGroupCall && callStatus === 'ringing' && !member.self,
+                'is-audio-active': showsAudioActivity(member),
               }"
             >
               <UserAvatar
@@ -144,6 +145,8 @@ const props = defineProps({
   durationText: { type: String, default: '00:00' },
   dtmfLog: { type: String, default: '' },
   canAddParticipant: { type: Boolean, default: false },
+  ownAudioActive: Boolean,
+  peerAudioActive: Boolean,
 })
 defineEmits(['mute', 'hangup', 'add-participant'])
 
@@ -191,6 +194,12 @@ function findContact(extension, expectedUuid) {
 
 /** Xác định cuộc gọi hiện tại là gọi nhóm từ state cuộc gọi và state hội nghị. */
 const isGroupCall = computed(() => Boolean(props.call?.isGroupCall || props.group.isGroupCall))
+
+/** Chỉ bật viền của đúng phía trong cuộc gọi 1–1, tắt ngay viền mic khi người dùng mute. */
+function showsAudioActivity(member) {
+  if (isGroupCall.value || callStatus.value !== 'connected') return false
+  return member.self ? !isMuted.value && props.ownAudioActive : props.peerAudioActive
+}
 
 /** Dùng số làm nhãn dự phòng, chỉ lấy phần máy lẻ nếu SDK cung cấp cả địa chỉ kết nối. */
 function formatMemberExtension(value) {
@@ -413,7 +422,9 @@ onDeactivated(closeMemberList)
 .calls-view .call-member-row .call-member-avatar {
   transition:
     width 180ms ease-out,
-    height 180ms ease-out;
+    height 180ms ease-out,
+    border-color 120ms ease-out,
+    box-shadow 150ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -432,6 +443,11 @@ onDeactivated(closeMemberList)
   border-color: #fbbf24;
   box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.25);
   animation: calls-view-pulse-ring-amber 1.5s infinite;
+}
+
+.calls-view .call-member.is-audio-active .call-member-avatar {
+  border-color: #67e8f9;
+  box-shadow: 0 0 0 4px #22d3ee42;
 }
 
 .calls-view .call-member-name {
