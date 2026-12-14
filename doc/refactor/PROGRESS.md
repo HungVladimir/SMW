@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Thứ tự cập nhật lời mời khi B mời D và C còn đổ chuông
+
+- Host chờ Chatd phản hồi bản tin có đầy đủ người đang mời trước khi quay nhánh SIP phụ, rồi kiểm tra lại thế hệ cuộc gọi. Khi Chatd từ chối hoặc hết thời gian chờ, luồng SIP vẫn có thể tiếp tục.
+- Bản tin Presence đến trước SIP được áp dụng qua cùng bộ kiểm tra revision như WebSocket. Bản tin cũ đến sau không thể làm mất người vừa được thêm vào màn đổ chuông.
+
 ## Duy trì phiên Web sau khi access token đầu tiên hết hạn
 
 - Giữ refresh token do backend cấp nếu SDK xác minh access token thành công nhưng không trả lại refresh token. Khi phục hồi phiên và tổng đài trả cặp token mới, Web đưa đúng refresh token mới cho SDK.

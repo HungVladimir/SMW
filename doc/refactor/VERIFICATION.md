@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng Presence đi trước SIP khi B mời D
+
+- Tái hiện host quay D trước ACK Presence và máy đang đổ chuông mất D khi nhận revision cũ sau SIP. Hai ca đều thất bại trước bản sửa và đạt sau bản sửa. Ca hồi quy cũng xác nhận cúp trong lúc đợi Chatd sẽ không quay SIP sau đó.
+- `npm --prefix frontend run check` đạt 314 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt. Chưa thử lại trên tổng đài công ty.
+
 ## Kiểm chứng làm mới phiên Web tại mốc một giờ
 
 - Tái hiện SDK trả phiên hợp lệ nhưng thiếu refresh token, sau đó tổng đài giả trả 404 cho access token ở mốc một giờ. Ca này bị đăng xuất trước bản sửa và giữ được phiên sau bản sửa. Ca khôi phục SDK cũng kiểm tra trường hợp tổng đài trả refresh token mới.

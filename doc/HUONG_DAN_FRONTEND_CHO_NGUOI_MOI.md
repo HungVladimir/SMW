@@ -498,6 +498,8 @@ A và B giữ màn 1–1 kèm “Đang mời C, D”. Máy nhận lời mời ch
 
 Màn gọi đến dùng avatar lớn cho host và avatar nhỏ cho những người khác trong `RINGING_GROUP`, bỏ máy của người đang nhận. Khi C còn đổ chuông và host mời D, màn C hiện thêm D. Khi D nhận lời mời, màn D thấy A, B, C. Danh sách này là phần xem trước, còn màn đàm thoại dùng danh sách thành viên đã xác nhận từ `GROUP`.
 
+Host đợi phản hồi cập nhật Presence trước khi quay thêm nhánh SIP. Web vẫn nhận bản tin đến sau SIP. Nếu dùng bản tin đã lưu từ trước lúc SIP tới, Web kiểm tra và lưu revision theo cùng quy tắc với sự kiện WebSocket để tránh gói cũ ghi đè danh sách mới.
+
 Khi bấm Gọi từ một nhóm đã lưu, màn của người gọi hiển thị avatar các liên hệ được mời ngay, tối đa bốn avatar trước nút xem thêm. Viền vàng chỉ người đang chờ. Bộ đếm ở tên nhóm chỉ tính liên hệ đã kết nối. Từ chối, hết giờ hoặc rời phòng sẽ gỡ đúng avatar của người đó. Các avatar đang chờ chỉ được thêm ở phần hiển thị, nên nội dung `GROUP` gửi sang Mobile vẫn chính xác.
 
 `GROUP_STATE` giữ mã phiên nhóm, revision và ACK đồng bộ giữa các máy Web. Web dùng `GROUP_SYNC` khi nhận cuộc gọi, khi nghe máy và khi socket kết nối lại. Host gốc mới được quay số và ghép nhánh, kể cả khi B là người bấm mời.

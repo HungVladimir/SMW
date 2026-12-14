@@ -707,7 +707,10 @@ export class GroupCallService {
       callState.activeCall.isGroupCall = true
       callState.activeCall.groupParticipantExtensions = [...this.state.groupParticipantExtensions]
     }
-    this.broadcastGroupStateViaPresence()
+    // Ghi cả danh sách đang mời trước khi quay SIP để máy nhận không đọc phải danh sách cũ.
+    // Nếu Chatd lỗi hoặc quá hạn, vẫn mời qua SIP; bộ nhận còn có thể xin lại trạng thái.
+    await this.broadcastGroupStateViaPresence()
+    if (!isStillCurrentCall()) return
 
     // Khởi tạo từng nhánh gọi thành viên mà không hold các nhánh trước đó.
     for (const ext of toInvite) {

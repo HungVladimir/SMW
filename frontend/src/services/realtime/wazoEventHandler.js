@@ -207,8 +207,9 @@ export function restoreIncomingGroupInvitation(context) {
   const tags = [...data.status.matchAll(/\[(GROUP|RINGING_GROUP):([^\]]+)\]/g)]
   const roster = readGroupRoster(tags, sender.extension)
   const me = context.authService.getCurrentExtension()
+  // Dùng cùng bộ kiểm tra revision với WebSocket để bản tin cũ đến sau SIP không làm mất avatar.
   if (roster?.RINGING_GROUP?.includes(me) && !roster.GROUP?.includes(me))
-    setIncomingGroupPreview(call, roster.RINGING_GROUP, me)
+    applyGroupRoster(context, data.status, tags, sender, call)
 }
 
 /** Áp dụng xác nhận nhóm hoặc chỉ gắn nhãn lời mời, tùy thành viên đã ghép vào hội nghị hay chưa. */
