@@ -320,9 +320,16 @@ function handleGroupPresenceSignal(context, data, lookupAttempted = false) {
     const key = sender.uuid + ':' + noticeId
     if (group._processedNoticeIds.has(key)) return
     group._processedNoticeIds.add(key)
+    /** Tra tên theo cache của người nhận sau khi đã xác nhận NOTICE đến từ chủ phòng. */
+    function getParticipantLabel(extension) {
+      return group.getParticipantLabel(extension)
+    }
     window.dispatchEvent(
       new CustomEvent('app-toast', {
-        detail: { message: '🔔 ' + localizeGroupNotice(message.join(':')), type: 'warning' },
+        detail: {
+          message: '🔔 ' + localizeGroupNotice(message.join(':'), getParticipantLabel),
+          type: 'warning',
+        },
       }),
     )
   }

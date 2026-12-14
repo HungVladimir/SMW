@@ -482,6 +482,8 @@ Tab **Gọi nhóm** trong **Gọi điện & Danh bạ** hiển thị nhóm đã 
 
 Tên lớp hiện tại là GroupCallService, nằm trong services/calls/groupCallService.js. Gọi nhóm không tạo thêm một ứng dụng hoặc một SDK thứ hai. Service này phối hợp với CallService và CallControlApi để quản lý các nhánh thoại/hội nghị. Event conference_deleted chỉ ngắt khi khớp ID hội nghị đang quản lý; participant_joined chỉ gắn ID khi call_id khớp nhánh server hiện tại.
 
+Toast rời nhóm, mời không thành công, không trả lời và báo chủ phòng dùng `GroupCallService.getParticipantLabel()`. Hàm ưu tiên tên danh bạ hoặc tên đã giữ trong phiên gọi, rồi dùng máy lẻ khi chưa có tên. Các thông báo Presence vẫn gửi máy lẻ theo định dạng cũ để máy nhận tự tra tên và dịch.
+
 ### Cách người dùng khởi tạo
 
 Người dùng chọn nhiều liên hệ trong Calls hoặc gọi các thành viên của phòng chat. View thu máy lẻ rồi gọi groupCallService.startGroupCall. Nếu chỉ còn một người hợp lệ, service có thể chuyển thành cuộc gọi một một.

@@ -131,6 +131,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, onDeactivated, ref, watch } from 'vue'
 import { normalizeExtension } from '@/utils/callPolicy.js'
+import { resolveCallParticipantName } from '@/utils/contactMapper.js'
 
 const MAX_VISIBLE_MEMBERS = 4
 
@@ -209,17 +210,10 @@ function formatMemberExtension(value) {
     : t('logic.calls.recipient')
 }
 
-/** Đọc tên danh bạ, hoặc tên do cuộc gọi cung cấp khi SDK trả tên hiển thị hợp lệ. */
-function resolveMemberName(contact, callerName) {
-  if (contact?.name && !contact.nameIsFallback) return contact.name
-  const name = String(callerName || '').trim()
-  return /@|\bsips?:|:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\b/i.test(name) ? '' : name
-}
-
 /** Tạo dữ liệu hiển thị cho thành viên nhóm từ máy lẻ. Thiếu hồ sơ thì dùng nhãn máy lẻ. */
 function buildGroupMember(extension) {
   const contact = findContact(extension)
-  const name = resolveMemberName(contact)
+  const name = resolveCallParticipantName(contact)
   return {
     key: extension,
     name,
@@ -257,7 +251,7 @@ const callMembers = computed(function buildCallMembers() {
 
   const extension = normalizeExtension(props.call.number).replace(/^sips?:/i, '')
   const peer = findContact(extension, props.call.peerUuid)
-  const name = resolveMemberName(peer, props.call.name)
+  const name = resolveCallParticipantName(peer, props.call.name)
   return [
     self,
     {
@@ -280,7 +274,7 @@ const hiddenMemberCount = computed(() =>
 
 /** Tìm tên của người đang được mời, dùng máy lẻ khi danh bạ chưa có tên. */
 function formatPendingMember(extension) {
-  return resolveMemberName(findContact(extension)) || formatMemberExtension(extension)
+  return resolveCallParticipantName(findContact(extension)) || formatMemberExtension(extension)
 }
 
 /** Liệt kê các nhánh phụ chưa nghe máy; bỏ nhánh answered để không báo đang kết nối sai. */

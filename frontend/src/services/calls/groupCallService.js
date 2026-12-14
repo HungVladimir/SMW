@@ -2,6 +2,7 @@ import { localizedError, t } from '@/i18n/index.js'
 import { captureSessionContext, isSessionContextCurrent } from '../auth/sessionScope.js'
 import { callState, createGroupCallState } from '../../state/callState.js'
 import { normalizeExtension } from '../../utils/callPolicy.js'
+import { resolveCallParticipantName } from '../../utils/contactMapper.js'
 import { logger } from '../common/loggerService.js'
 
 const SKIPPABLE_PRIMARY_FAILURES = new Set([
@@ -66,6 +67,22 @@ export class GroupCallService {
     this._groupSyncRequestIds = new Set()
     this._groupSyncRequestKeys = new Set()
     this._processedGroupSyncIds = new Set()
+  }
+
+  /** Chọn tên cho toast nhóm từ danh bạ hoặc người đang gọi; máy lẻ chỉ dùng khi chưa có tên. */
+  getParticipantLabel(extension) {
+    const number = normalizeExtension(extension)
+    if (!/^[0-9*#+]+$/.test(number)) return t('logic.common.colleague')
+    const active = callState.activeCall
+    const isCurrentPeer = normalizeExtension(active?.number) === number
+    const contact = this.contactService.findContactByExtension(number)
+    // Nếu cuộc gọi giữ UUID, không mượn tên của tài khoản mới được cấp lại cùng máy lẻ.
+    const sameOwner = !isCurrentPeer || !active.peerUuid || active.peerUuid === contact?.uuid
+    const name = resolveCallParticipantName(
+      sameOwner ? contact : null,
+      isCurrentPeer ? active.name : '',
+    )
+    return name || t('logic.common.extension', { extension: number })
   }
 
   /** Chỉ cho người dùng mời thêm khi đã có người đối thoại trong cuộc gọi hiện tại. */
@@ -190,12 +207,7 @@ export class GroupCallService {
       ) {
         availableTargets.push(ext)
       } else {
-        const contact = this.contactService.findContactByExtension(ext)
-        busyTargets.push(
-          contact?.name
-            ? `${contact.name} (${ext})`
-            : t('logic.common.extension', { extension: ext }),
-        )
+        busyTargets.push(this.getParticipantLabel(ext))
       }
     }
 
@@ -557,11 +569,7 @@ export class GroupCallService {
       if (!ext || ext === myExt) continue
 
       if (!this.contactService.isContactAvailableForCall(ext)) {
-        const contact = this.contactService.findContactByExtension(ext)
-        const label = contact?.name
-          ? `${contact.name} (${ext})`
-          : t('logic.common.extension', { extension: ext })
-        busyOrUnavailable.push({ ext, label })
+        busyOrUnavailable.push({ ext, label: this.getParticipantLabel(ext) })
         continue
       }
 
@@ -777,7 +785,9 @@ export class GroupCallService {
       window.dispatchEvent(
         new CustomEvent('app-toast', {
           detail: {
-            message: t('logic.groups.extensionTimedOut', { extension: targetExt }),
+            message: t('logic.groups.extensionTimedOut', {
+              name: this.getParticipantLabel(targetExt),
+            }),
             type: 'warning',
           },
         }),
@@ -794,8 +804,8 @@ export class GroupCallService {
         this.state.secondaryCallSessions.delete(nextExt)
         this.callService.currentCallSession = nextSession
         if (callState.activeCall) {
-          callState.activeCall.number = nextExt
           callState.activeCall.session = nextSession
+          this.callService.syncActiveCallIdentity(nextExt)
         }
         this.broadcastGroupStateViaPresence()
       } else if (!this.isAnyParticipantConnected()) {
@@ -897,7 +907,9 @@ export class GroupCallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: t('logic.groups.extensionTimedOut', { extension: targetExt }),
+          message: t('logic.groups.extensionTimedOut', {
+            name: this.getParticipantLabel(targetExt),
+          }),
           type: 'warning',
         },
       }),
@@ -950,12 +962,7 @@ export class GroupCallService {
       if (this.contactService.isContactAvailableForCall(ext)) {
         toInviteNow.push(ext)
       } else {
-        const contact = this.contactService.findContactByExtension(ext)
-        dropped.push(
-          contact?.name
-            ? `${contact.name} (${ext})`
-            : t('logic.common.extension', { extension: ext }),
-        )
+        dropped.push(this.getParticipantLabel(ext))
       }
     }
 
@@ -987,7 +994,9 @@ export class GroupCallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: t('logic.groups.hostInviteRequestSent', { extension: hostExt }),
+          message: t('logic.groups.hostInviteRequestSent', {
+            name: this.getParticipantLabel(hostExt),
+          }),
           type: 'info',
         },
       }),
@@ -1199,6 +1208,7 @@ export class GroupCallService {
     const myExt = this.authService.getCurrentExtension()
     // Tuyệt đối không tự xóa chính mình khỏi nhóm
     if (leftExt === myExt) return
+    const name = this.getParticipantLabel(leftExt)
 
     // Hủy timer timeout nếu còn
     this.clearParticipantInviteTimeout(leftExt)
@@ -1228,11 +1238,7 @@ export class GroupCallService {
       if (callState.activeCall.number === leftExt) {
         const remainingOthers = this.state.groupParticipantExtensions.filter(isOtherParticipant)
         if (remainingOthers.length > 0) {
-          callState.activeCall.number = remainingOthers[0]
-          const contact = this.contactService.findContactByExtension(remainingOthers[0])
-          if (contact?.name) {
-            callState.activeCall.name = contact.name
-          }
+          this.callService.syncActiveCallIdentity(remainingOthers[0])
         }
       }
     }
@@ -1267,7 +1273,7 @@ export class GroupCallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: t('logic.groups.participantLeft', { extension: leftExt }),
+          message: t('logic.groups.participantLeft', { name }),
           type: 'info',
         },
       }),

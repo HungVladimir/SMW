@@ -344,6 +344,8 @@ export class CallService {
 
   /** Xóa bỏ nhánh phụ mất kết nối khỏi danh sách nhóm, giải phóng audio và thông báo cho các máy. */
   _removeDisconnectedSecondaryParticipant(endedSecExt, session, reason) {
+    const name = this.groupCallService.getParticipantLabel(endedSecExt)
+    const wasConnected = this.groupCallService.state.groupConnectedExtensions.includes(endedSecExt)
     logger.warn(
       'CALL',
       `Nhánh phụ [${endedSecExt}] kết thúc (${reason}). Gỡ khỏi nhóm và duy trì các nhánh còn lại.`,
@@ -380,7 +382,7 @@ export class CallService {
         const remainingOthers =
           this.groupCallService.state.groupParticipantExtensions.filter(isOtherGroupMember)
         if (remainingOthers.length > 0) {
-          this._syncActiveCallIdentity(remainingOthers[0])
+          this.syncActiveCallIdentity(remainingOthers[0])
         }
       }
     }
@@ -388,8 +390,11 @@ export class CallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: t('logic.calls.secondaryDisconnected', { extension: endedSecExt }),
-          type: 'warning',
+          message: t(
+            wasConnected ? 'logic.groups.participantLeft' : 'logic.calls.secondaryDisconnected',
+            { name },
+          ),
+          type: wasConnected ? 'info' : 'warning',
         },
       }),
     )
@@ -498,7 +503,7 @@ export class CallService {
   }
 
   /** Đồng bộ số máy lẻ, tên danh bạ, peerUuid, peerEmail và bộ phận của activeCall theo thành viên đại diện. */
-  _syncActiveCallIdentity(extension) {
+  syncActiveCallIdentity(extension) {
     if (!callState.activeCall || !extension) return
     callState.activeCall.number = extension
     const contact = this.contactService.findContactByExtension(extension)
@@ -522,11 +527,16 @@ export class CallService {
       `Nhánh chính kết thúc. Tự động chuyển nhánh [${nextExt}] lên làm nhánh chính tiếp tục cuộc gọi nhóm.`,
     )
     const oldPrimaryExt = callState.activeCall?.number
+    const name = oldPrimaryExt
+      ? this.groupCallService.getParticipantLabel(oldPrimaryExt)
+      : t('logic.calls.primaryCallLeg')
+    const wasConnected =
+      this.groupCallService.state.groupConnectedExtensions.includes(oldPrimaryExt)
     this.groupCallService.state.secondaryCallSessions.delete(nextExt)
     this.currentCallSession = nextSession
     if (callState.activeCall) {
       callState.activeCall.session = nextSession
-      this._syncActiveCallIdentity(nextExt)
+      this.syncActiveCallIdentity(nextExt)
     }
 
     // Gỡ số máy nhánh chính cũ khỏi groupParticipantExtensions và thu hồi call ID nếu có
@@ -555,18 +565,21 @@ export class CallService {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
         detail: {
-          message: t('logic.calls.primaryDisconnected', {
-            extension: oldPrimaryExt || t('logic.calls.primaryCallLeg'),
-          }),
-          type: 'warning',
+          message: t(
+            wasConnected ? 'logic.groups.participantLeft' : 'logic.calls.primaryDisconnected',
+            { name },
+          ),
+          type: wasConnected ? 'info' : 'warning',
         },
       }),
     )
     this.groupCallService._syncGroupDisplayState()
     this.groupCallService.broadcastGroupStateViaPresence()
-    this.groupCallService.broadcastNoticeToGroup(
-      `Nhánh máy lẻ ${oldPrimaryExt} không thể kết nối hoặc đã kết thúc`,
-    )
+    if (oldPrimaryExt) {
+      this.groupCallService.broadcastNoticeToGroup(
+        `Nhánh máy lẻ ${oldPrimaryExt} không thể kết nối hoặc đã kết thúc`,
+      )
+    }
   }
 
   /**

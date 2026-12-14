@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Tên trong thông báo gọi nhóm
+
+- Toast rời nhóm, mời không thành công, không trả lời và báo chủ phòng ưu tiên tên từ danh bạ hoặc phiên gọi đang giữ. Khi thiếu tên, hiện máy lẻ. Thông báo đến qua Presence tra tên trên máy nhận và vẫn dùng định dạng trao đổi cũ.
+
 ## Tín hiệu âm thanh trong cuộc gọi 1–1
 
 - Màn gọi dùng thống kê âm thanh của phiên WebRTC để làm sáng viền avatar mic đang gửi và tiếng đang nhận. Chỉ đo khi cuộc gọi 1–1 đã kết nối và người dùng đang xem màn gọi. Dừng khi tab chạy nền, rời màn, cúp máy hoặc chuyển sang hội nghị. Mic tắt thì viền của mình tắt ngay.

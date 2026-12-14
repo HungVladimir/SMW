@@ -124,3 +124,13 @@ export function mapDirectoryContacts(data, { favoriteIds = [], defaultSource = '
 export function directoryContactName(contact) {
   return contact?.nameIsFallback ? t('logic.common.anonymous') : contact?.name || ''
 }
+
+/** Lấy tên danh bạ hoặc tên đang gọi, bỏ địa chỉ SIP, email, URL và IP khỏi nội dung hiển thị. */
+export function resolveCallParticipantName(contact, callerName) {
+  const directoryName = contact?.nameIsFallback ? '' : contact?.name
+  for (const candidate of [directoryName, callerName]) {
+    const name = String(candidate || '').trim()
+    if (name && !/@|\bsips?:|:\/\/|\b\d{1,3}(?:\.\d{1,3}){3}\b/i.test(name)) return name
+  }
+  return ''
+}

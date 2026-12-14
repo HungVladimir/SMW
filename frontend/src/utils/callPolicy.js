@@ -36,11 +36,11 @@ const GROUP_NOTICE_PATTERNS = [
   ],
 ]
 
-/** Dịch cảnh báo nhóm theo ngôn ngữ người nhận, giữ định dạng presence tương thích máy khách cũ. */
-export function localizeGroupNotice(message) {
+/** Ghép tên đã biết trên máy nhận rồi dịch cảnh báo, giữ nội dung presence tương thích máy khách cũ. */
+export function localizeGroupNotice(message, getParticipantLabel) {
   for (const [pattern, key] of GROUP_NOTICE_PATTERNS) {
     const match = pattern.exec(message)
-    if (match) return t(key, { extension: match[1] })
+    if (match) return t(key, { name: match[1].split(', ').map(getParticipantLabel).join(', ') })
   }
   return message
 }
