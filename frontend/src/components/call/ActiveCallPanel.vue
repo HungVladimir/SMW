@@ -52,7 +52,6 @@
             <UiIcon name="hourglass" class="connecting-pulse-dot" />
             {{ t('callUi.invitingMembers', { members: pendingRingingMembers.join(', ') }) }}
           </div>
-          <p v-if="dtmfLog" class="dtmf-display">{{ t('callUi.dtmf', { digits: dtmfLog }) }}</p>
         </div>
 
         <!-- Hàng nút điều khiển cuộc gọi (chỉ hiển thị khi đang có cuộc gọi hoạt động) -->
@@ -139,7 +138,6 @@ const props = defineProps({
   myName: { type: String, default: '' },
   myEmail: { type: String, default: '' },
   durationText: { type: String, default: '00:00' },
-  dtmfLog: { type: String, default: '' },
   canAddParticipant: { type: Boolean, default: false },
   ownAudioActive: Boolean,
   peerAudioActive: Boolean,

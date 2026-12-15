@@ -1475,23 +1475,6 @@ export class CallService {
     )
   }
 
-  /** Gửi phím DTMF tới session đang đàm thoại. */
-  sendDtmfDigits(tone, callSession = null) {
-    const session = callSession || this.currentCallSession || callState.activeCall?.session
-    if (session) {
-      try {
-        if (typeof this.sdk.Phone.sendDTMF === 'function') {
-          this.sdk.Phone.sendDTMF(tone, session)
-        } else if (typeof session.sendDtmf === 'function') {
-          session.sendDtmf(tone)
-        }
-        logger.info('CALL', `Đã gửi tín hiệu DTMF [${tone}] qua WebRTC tới máy chủ Asterisk.`)
-      } catch (e) {
-        logger.warn('CALL', `Lỗi gửi tín hiệu DTMF [${tone}]:`, e)
-      }
-    }
-  }
-
   /** Kiểm tra có cuộc gọi đang xử lý để chặn các thao tác xung đột. */
   hasActiveCall() {
     return Boolean(this.currentCallSession || callState.activeCall)

@@ -369,7 +369,6 @@
   },
   "callUi": {
     "invitingMembers": "Inviting {members}…",
-    "dtmf": "Keypad: {digits}",
     "extension": "Ext. {extension}",
     "groupCall": "Group call",
     "groupTitle": "{name} ({count})",

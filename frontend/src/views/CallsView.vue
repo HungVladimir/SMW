@@ -57,11 +57,11 @@
     >
       <!-- CỘT 1: BÀN PHÍM SỐ (DIALER) -->
       <DialerPanel
-        v-model="extension"
+        :model-value="extension"
         :contact="matchedDialContact"
         :preview-message="dialPreviewMessage"
-        :is-calling="isCalling"
-        :is-dialing="isDialing"
+        :locked="dialerLocked"
+        @update:model-value="updateDialExtension"
         @digit="pressKey"
         @dial="handleDial"
         @erase="clearDigit"
@@ -78,7 +78,6 @@
         :my-name="userSessionState.displayName"
         :my-email="userSessionState.email"
         :duration-text="durationText"
-        :dtmf-log="dtmfLog"
         :can-add-participant="groupCallService.canInviteParticipants()"
         @mute="toggleMute"
         @hangup="hangupCall"
@@ -288,8 +287,6 @@ const router = useRouter()
 const extension = ref('')
 let autoDialTimer
 
-const dtmfLog = ref('')
-
 const mobileTab = ref('dialer')
 
 /**
@@ -374,6 +371,9 @@ const isMuted = computed(() => Boolean(callState.activeCall?.isMuted))
 
 /** Cho biết lệnh quay số còn đang xử lý để giao diện khóa thao tác gọi lặp. */
 const isDialing = computed(() => Boolean(callService.isDialing))
+
+/** Khóa cả ô nhập và bàn phím khi đang quay số hoặc đã có cuộc gọi. */
+const dialerLocked = computed(() => isCalling.value || isDialing.value)
 
 const matchedDialContact = ref(null)
 const dialPreviewKey = ref('')
@@ -481,29 +481,27 @@ async function prepareSelectedTargets(contacts) {
   }
 }
 
-/** Nhập số/gửi DTMF trước tiếng phản hồi; phím số không khởi tạo AudioContext đồng bộ. */
-const pressKey = (key) => {
-  if (!callState.activeCall) {
-    if (extension.value.length < 8) {
-      extension.value += key
-      logger.info('UI', `Bấm phím [${key}] trên bàn phím số (Số hiện tại: ${extension.value})`)
-    }
-  } else {
-    dtmfLog.value += key
-    callService.sendDtmfDigits(key)
-    logger.info(
-      'CALL',
-      `Phát tín hiệu DTMF [${key}] trong cuộc gọi tới máy lẻ: ${callState.activeCall.number}`,
-    )
-  }
-  callToneService.playDtmfTone(key)
+/** Cập nhật số đang nhập; bỏ qua sự kiện còn đến khi cuộc gọi vừa khóa ô nhập. */
+function updateDialExtension(value) {
+  if (dialerLocked.value) return
+  extension.value = value
 }
 
-/** Xóa ký tự cuối của số đang nhập; không thay đổi số của cuộc gọi đã hoạt động. */
-const clearDigit = () => {
-  if (!callState.activeCall) {
-    extension.value = extension.value.slice(0, -1)
+/** Nhập phím số trước khi gọi và phát tiếng phản hồi cục bộ sau khi cập nhật ô nhập. */
+function pressKey(key) {
+  // Kiểm tra lại trạng thái vì người dùng có thể bấm ngay trước khi Vue cập nhật disabled.
+  if (dialerLocked.value) return
+  if (extension.value.length < 8) {
+    extension.value += key
+    logger.info('UI', `Bấm phím [${key}] trên bàn phím số (Số hiện tại: ${extension.value})`)
   }
+  callToneService.playKeypadTone(key)
+}
+
+/** Xóa ký tự cuối của số đang nhập khi bàn phím được mở. */
+function clearDigit() {
+  if (dialerLocked.value) return
+  extension.value = extension.value.slice(0, -1)
 }
 
 /** Bỏ qua lỗi điều hướng router.replace khi người dùng chuyển trang hoặc trùng query hiện tại. */
@@ -521,6 +519,8 @@ const clearSearch = () => {
 
 /** Gửi số đã chuẩn hóa tới CallService.startCall rồi dọn ô nhập/query điều hướng. */
 const handleDial = async () => {
+  // Enter hoặc lệnh gọi đã hẹn có thể tới sau khi một cuộc gọi khác vừa bắt đầu.
+  if (dialerLocked.value) return
   const targetExtension = extension.value.trim()
   if (!targetExtension) return
   const expectedUuid =
@@ -574,7 +574,6 @@ const toggleFavorite = async (contact) => {
 
 /** Dọn tham số tự gọi đã xử lý để refresh không phát lại cuộc gọi. */
 const cleanCallQueryParams = () => {
-  dtmfLog.value = ''
   if (
     route.query &&
     (route.query.number ||
@@ -598,7 +597,7 @@ const cleanCallQueryParams = () => {
   }
 }
 
-/** Xóa số/DTMF và query gọi khi service thông báo cuộc gọi đã kết thúc. */
+/** Xóa số đang nhập và query gọi khi service thông báo cuộc gọi đã kết thúc. */
 const onCallEnded = () => {
   extension.value = ''
   cleanCallQueryParams()
@@ -723,11 +722,10 @@ function deactivateDirectory() {
   clearTimeout(autoDialTimer)
 }
 
-/** Gỡ listener và xóa nhật ký bàn phím khi component kết thúc vòng đời. */
+/** Hủy lịch gọi từ URL và gỡ listener khi component kết thúc vòng đời. */
 function disposeCallsView() {
   clearTimeout(autoDialTimer)
   window.removeEventListener('smartcall-call-ended', onCallEnded)
-  dtmfLog.value = ''
 }
 
 onMounted(registerCallViewListeners)

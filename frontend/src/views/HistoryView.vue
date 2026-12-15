@@ -14,7 +14,7 @@
           :aria-pressed="currentTab === tab.id"
           @click="currentTab = tab.id"
         >
-          <UiIcon :name="tab.icon" width="16" height="16" />
+          <UiIcon v-bind="tab.icon" width="16" height="16" />
           <span>{{ t(tab.label) }}</span>
           <span class="tab-badge">{{ counts[tab.id] }}</span>
         </button>
@@ -146,11 +146,7 @@
               </div>
               <div class="history-details">
                 <span class="call-direction">
-                  <UiIcon
-                    :name="call.direction === 'inbound' ? 'call-inbound' : 'call-outbound'"
-                    width="16"
-                    height="16"
-                  />
+                  <UiIcon v-bind="getHistoryCallIcon(call)" width="16" height="16" />
                   {{
                     t(
                       call.direction === 'inbound'
@@ -210,11 +206,16 @@ const searchQuery = ref('')
 const filterDate = ref('')
 const filterDateInput = ref(null)
 const historyDateRange = ref(getRecentHistoryRange())
+const historyCallIcons = {
+  inbound: { name: 'call-inbound', class: 'history-icon-inbound' },
+  outbound: { name: 'call-outbound', class: 'history-icon-outbound' },
+  missed: { name: 'call-missed', class: 'history-icon-missed' },
+}
 const historyTabs = [
-  { id: 'all', label: 'common.all', icon: 'history-outline' },
-  { id: 'incomings', label: 'historyUi.inboundTab', icon: 'call-inbound' },
-  { id: 'outgoings', label: 'historyUi.outboundTab', icon: 'call-outbound' },
-  { id: 'missed', label: 'historyUi.missedTab', icon: 'phone-outline' },
+  { id: 'all', label: 'common.all', icon: { name: 'history-outline' } },
+  { id: 'incomings', label: 'historyUi.inboundTab', icon: historyCallIcons.inbound },
+  { id: 'outgoings', label: 'historyUi.outboundTab', icon: historyCallIcons.outbound },
+  { id: 'missed', label: 'historyUi.missedTab', icon: historyCallIcons.missed },
 ]
 
 const calls = ref([])
@@ -433,6 +434,12 @@ function isOutboundCall(call) {
 /** Kiểm tra bản ghi CDR thuộc nhóm cuộc gọi nhỡ hay không. */
 function isMissedCall(call) {
   return call.status === 'missed' || (call.direction === 'inbound' && !call.answered)
+}
+
+/** Dùng cùng phân loại với tab Nhỡ để chọn icon trước khi xét chiều gọi. */
+function getHistoryCallIcon(call) {
+  if (isMissedCall(call)) return historyCallIcons.missed
+  return isInboundCall(call) ? historyCallIcons.inbound : historyCallIcons.outbound
 }
 
 /** Kiểm tra ngày lọc người dùng nhập có nằm ngoài phạm vi 1 tháng gần nhất hay không. */
@@ -864,6 +871,22 @@ const handleCallback = (call) => {
   align-items: center;
   gap: 4px;
   font-weight: 600;
+}
+
+.call-direction > svg {
+  flex-shrink: 0;
+}
+
+.history-icon-inbound {
+  color: #475569;
+}
+
+.history-icon-outbound {
+  color: #047857;
+}
+
+.history-icon-missed {
+  color: #b91c1c;
 }
 
 .call-result {

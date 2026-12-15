@@ -9,7 +9,7 @@ Bản refactor `codex/refactor-architecture`, mốc `cdb7e2d`. Đọc các đo�
 | Đăng nhập `/login` | Tài khoản Wazo, Single ID, quên mật khẩu Wazo, hướng dẫn chứng chỉ khi gặp lỗi phù hợp | [LoginView.vue](../frontend/src/views/LoginView.vue) |
 | Trang sau Single ID `/callback` | Hiện hồ sơ, tự thử kết nối Wazo, thử lại, đăng nhập lại, quay về Login, điều hướng sang luồng đăng xuất IdP | [CallbackView.vue](../frontend/src/views/CallbackView.vue) |
 | Khung ứng dụng | Thanh điều hướng, hồ sơ/phòng ban, trạng thái SIP, toast, popup gọi đến, phiên bị thu hồi, đăng xuất, mở Settings | [App.vue](../frontend/src/App.vue), [AppHeader.vue](../frontend/src/components/layout/AppHeader.vue), [AppSidebar.vue](../frontend/src/components/layout/AppSidebar.vue) |
-| Gọi `/calls` | Nhập số và bàn phím, gọi từ danh bạ, nhận/từ chối, mute, DTMF, cúp, thời lượng, nhạc chuông/chuông chờ, ghi âm, gọi nhóm, mời thêm người | [CallsView.vue](../frontend/src/views/CallsView.vue), [components/call](../frontend/src/components/call) |
+| Gọi `/calls` | Nhập số và bàn phím, gọi từ danh bạ, nhận/từ chối, mute, cúp, thời lượng, nhạc chuông/chuông chờ, ghi âm, gọi nhóm, mời thêm người | [CallsView.vue](../frontend/src/views/CallsView.vue), [components/call](../frontend/src/components/call) |
 | Danh bạ trong `/calls` | Tải/làm mới, tìm theo tên/máy lẻ/phòng ban, bộ lọc, presence, yêu thích, chọn nhiều người, mở chat, ảnh đại diện bằng chữ cái | [ContactsPanel.vue](../frontend/src/components/contacts/ContactsPanel.vue), [useContactFilters.js](../frontend/src/composables/useContactFilters.js) |
 | Tin nhắn `/messages` | Danh sách phòng, chat 1-1, tạo nhóm, lịch sử, gửi/nhận, badge chưa mở, xem thành viên, đổi tên/đóng nhóm theo quyền, chọn nhiều phòng, gọi thoại từ chat | [MessagesView.vue](../frontend/src/views/MessagesView.vue), [components/messages](../frontend/src/components/messages) |
 | Giới hạn ngay trên màn tin nhắn | Nút video chỉ báo đang phát triển. Thêm/gỡ thành viên nhóm hiện có bị service chặn. Đổi tên/đóng nhóm dùng quy ước SmartCall. Không có pin hoặc receipt đã xem. | [MessagesView.vue](../frontend/src/views/MessagesView.vue#L1534), [chatService.js](../frontend/src/services/data/chatService.js#L1394) |
@@ -209,7 +209,7 @@ const handleDial = async () => {
 | Thao tác | Đường xử lý | Kết quả |
 | --- | --- | --- |
 | Nhập số khi chưa gọi | `pressKey` → cập nhật `extension` và tiếng bàn phím | Chỉ chuẩn bị số gọi |
-| Bấm phím trong cuộc gọi | `pressKey` → `callService.sendDtmfDigits` → SDK | Gửi DTMF cho nhánh đang đàm thoại, ví dụ để chọn menu tổng đài |
+| Đang quay số hoặc đang gọi | `dialerLocked` khóa ô nhập và các nút bàn phím | Mở lại bàn phím sau khi kết thúc cuộc gọi |
 | Mute | `CallsView.toggleMute` → `CallService.toggleMute` | Cập nhật media và cờ `isMuted` |
 | Cúp | `hangupCurrentCall` và xử lý event kết thúc | Dọn thoại/audio/timer, đối chiếu nhánh họp khi có |
 | Ghi âm | `toggleRecord` → `RecordingService.startRecording/stopRecording` → Calld | Trạng thái chỉ bật sau khi API chấp nhận. File thuộc tổng đài và xuất hiện qua CDR |

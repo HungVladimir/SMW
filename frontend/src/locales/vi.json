@@ -369,7 +369,6 @@
   },
   "callUi": {
     "invitingMembers": "Đang mời {members}…",
-    "dtmf": "Phím số: {digits}",
     "extension": "Máy lẻ {extension}",
     "groupCall": "Cuộc gọi nhóm",
     "groupTitle": "{name} ({count} người)",

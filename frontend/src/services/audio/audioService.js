@@ -6,8 +6,8 @@
 
 import { logger } from '../common/loggerService.js'
 
-/** Bỏ qua lỗi phát tiếng phím từ trình duyệt để không cản trở thao tác nhập số hoặc gửi DTMF. */
-function ignoreDtmfPlaybackError() {
+/** Bỏ qua lỗi phát tiếng phím để người dùng vẫn có thể nhập số. */
+function ignoreKeypadPlaybackError() {
   /* Autoplay hoặc thiết bị audio lỗi chỉ làm mất tiếng phím cục bộ. */
 }
 
@@ -20,8 +20,8 @@ class CallToneService {
     this.isRinging = false
     this.isRingbackActive = false
     this.activeOscillators = []
-    this.dtmfAudio = null
-    this.dtmfToneUrls = new Map()
+    this.keypadAudio = null
+    this.keypadToneUrls = new Map()
   }
 
   /** Lấy/tạo AudioContext theo khả năng trình duyệt và mở lại context khi cần phát âm báo. */
@@ -170,15 +170,13 @@ class CallToneService {
     this._stopAllActiveOscillators()
   }
 
-  /**
-   * Ngắt toàn bộ mọi loại âm thanh (Incoming ring, Ringback chờ, Keypad DTMF)
-   */
+  /** Ngắt chuông đến, chuông chờ và tiếng phím cục bộ. */
   stopAllTones() {
     // Âm bàn phím dùng HTMLAudio riêng để không khởi tạo AudioContext trong lần bấm đầu.
-    if (this.dtmfAudio) {
+    if (this.keypadAudio) {
       try {
-        this.dtmfAudio.pause()
-        this.dtmfAudio.currentTime = 0
+        this.keypadAudio.pause()
+        this.keypadAudio.currentTime = 0
       } catch {
         /* Thiết bị âm thanh lỗi không được chặn cleanup cuộc gọi. */
       }
@@ -221,9 +219,9 @@ class CallToneService {
   }
 
   /** Tạo WAV ngắn cho từng phím và tái sử dụng URL trong RAM; không mở AudioContext/thiết bị đồng bộ. */
-  _getDtmfToneUrl(digit) {
-    if (this.dtmfToneUrls.has(digit)) return this.dtmfToneUrls.get(digit)
-    const dtmfFreqs = {
+  _getKeypadToneUrl(digit) {
+    if (this.keypadToneUrls.has(digit)) return this.keypadToneUrls.get(digit)
+    const keypadFrequencies = {
       1: [697, 1209],
       2: [697, 1336],
       3: [697, 1477],
@@ -238,8 +236,8 @@ class CallToneService {
       '#': [941, 1477],
     }
 
-    const freqs = dtmfFreqs[digit]
-    if (!freqs) return null
+    const frequencies = keypadFrequencies[digit]
+    if (!frequencies) return null
     const sampleRate = 8000,
       sampleCount = 960 // Âm 120 ms, PCM mono 16 bit.
     const buffer = new ArrayBuffer(44 + sampleCount * 2)
@@ -271,28 +269,29 @@ class CallToneService {
       // Tăng/giảm âm nhẹ ở hai đầu để tránh tiếng tách khi bấm nhanh.
       const envelope = Math.min(1, i / 40, (sampleCount - 1 - i) / 80)
       const sample =
-        (Math.sin(2 * Math.PI * freqs[0] * time) + Math.sin(2 * Math.PI * freqs[1] * time)) *
+        (Math.sin(2 * Math.PI * frequencies[0] * time) +
+          Math.sin(2 * Math.PI * frequencies[1] * time)) *
         2600 *
         envelope
       wave.setInt16(44 + i * 2, sample, true)
     }
     const url = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }))
-    this.dtmfToneUrls.set(digit, url)
+    this.keypadToneUrls.set(digit, url)
     return url
   }
 
   /** Phát tiếng phím bằng HTMLAudio; play() mở thiết bị bất đồng bộ, lỗi âm thanh không chặn nhập số. */
-  playDtmfTone(digit) {
+  playKeypadTone(digit) {
     try {
-      const url = this._getDtmfToneUrl(String(digit))
+      const url = this._getKeypadToneUrl(String(digit))
       if (!url) return
-      if (!this.dtmfAudio) this.dtmfAudio = new Audio()
-      this.dtmfAudio.pause()
-      if (this.dtmfAudio.src !== url) this.dtmfAudio.src = url
-      this.dtmfAudio.currentTime = 0
-      this.dtmfAudio.play()?.catch(ignoreDtmfPlaybackError)
+      if (!this.keypadAudio) this.keypadAudio = new Audio()
+      this.keypadAudio.pause()
+      if (this.keypadAudio.src !== url) this.keypadAudio.src = url
+      this.keypadAudio.currentTime = 0
+      this.keypadAudio.play()?.catch(ignoreKeypadPlaybackError)
     } catch {
-      // Nhập số và DTMF gửi tới tổng đài vẫn hoạt động khi trình duyệt không phát được âm cục bộ.
+      // Người dùng vẫn nhập được số khi trình duyệt không phát được âm cục bộ.
     }
   }
 

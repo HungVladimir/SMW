@@ -103,7 +103,7 @@ sequenceDiagram
   C->>P: accept hoặc reject
 ```
 
-`startCall` kiểm tra số, khả năng gọi, phiên và SIP trước khi gửi lệnh. SDK tạo session là lúc bắt đầu gọi. Event accepted của đúng session mới xác nhận đã nghe. `hangupCurrentCall` kết thúc cuộc gọi hiện tại. Mute tác động media, DTMF gửi tới nhánh đang đàm thoại. `PhoneAdapter` quản lý thiết bị và phát luồng âm thanh. Timer, chuông, session và callback cũ được xử lý theo vòng đời cuộc gọi. [CallsView](../frontend/src/views/CallsView.vue) · [CallService](../frontend/src/services/calls/callService.js) · [Sự kiện Phone](../frontend/src/services/calls/phoneEvents.js) · [PhoneAdapter](../frontend/src/services/audio/wazoPhone.js)
+`startCall` kiểm tra số, khả năng gọi, phiên và SIP trước khi gửi lệnh. SDK tạo session là lúc bắt đầu gọi. Event accepted của đúng session mới xác nhận đã nghe. `hangupCurrentCall` kết thúc cuộc gọi hiện tại. `CallsView` khóa bàn phím số khi đang quay số hoặc đang gọi. `PhoneAdapter` quản lý thiết bị và phát luồng âm thanh. Timer, chuông, session và callback cũ được xử lý theo vòng đời cuộc gọi. [CallsView](../frontend/src/views/CallsView.vue) · [CallService](../frontend/src/services/calls/callService.js) · [Sự kiện Phone](../frontend/src/services/calls/phoneEvents.js) · [PhoneAdapter](../frontend/src/services/audio/wazoPhone.js)
 
 ## 4. Gọi nhóm
 

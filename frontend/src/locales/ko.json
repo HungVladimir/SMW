@@ -369,7 +369,6 @@
   },
   "callUi": {
     "invitingMembers": "{members} 초대 중…",
-    "dtmf": "키패드: {digits}",
     "extension": "내선 {extension}",
     "groupCall": "그룹 통화",
     "groupTitle": "{name} ({count}명)",

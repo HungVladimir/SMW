@@ -216,7 +216,7 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 | Nhóm | Chứa gì | Khi nào tìm ở đây |
 | --- | --- | --- |
 | auth | `authService`, `sdkAuthenticationGate`, `sessionScope`, `singleIdApi`, `adminApi` | Đăng nhập/khôi phục/thu hồi phiên, Single ID, API quản trị và guard request cũ |
-| calls | `callService`, `groupCallService`, `callApi`, `phoneEvents` | Gọi, nghe, cúp, DTMF, hội nghị và callback SDK |
+| calls | `callService`, `groupCallService`, `callApi`, `phoneEvents` | Gọi, nghe, cúp, hội nghị và callback SDK |
 | audio | `audioService`, `wazoPhone` | Âm báo, thiết bị mic/loa, remote stream và auto-hold SDK |
 | realtime | `wazoEvents`, `wazoEventHandler` | Socket, reconnect, presence và xử lý envelope trực tiếp từ WebSocket (đã bỏ `eventBus.js`) |
 | data | `contactService`, `callGroupsService`, `historyService`, `releaseService` | Danh bạ, nhóm gọi đã lưu, lịch sử CDR và kiểm tra cập nhật APK |
@@ -466,11 +466,11 @@ Bấm Nghe máy phát `accept` từ modal để `App.vue` gọi `acceptIncomingC
 
 Bấm Từ chối hoặc hết thời gian đổ chuông đi qua `rejectIncomingCall` / `missIncomingCall` và cleanup (`CallService` xóa `incomingCall`/`currentCallSession` rồi phát `playCallEndedTone()` một lần duy nhất; modal chỉ dừng chuông đến và timer). Nếu đang bận, `rejectBusyIncomingCall()` gọi `callSession.reject()` hoặc trực tiếp `sdk.Phone.reject(callSession)` (không gọi `callService.rejectSdkCall()` để tránh tắt âm chờ hoặc ngắt cuộc gọi đi đang hoạt động) và ghi CDR nhỡ.
 
-### Mute DTMF và cúp máy
+### Tắt microphone, khóa bàn phím số và cúp máy
 
 Trong cuộc gọi 1–1 đã kết nối, `useCallAudioActivity` đọc thống kê âm thanh của phiên SIP qua `CallService`. Viền avatar mình báo có mức tiếng từ mic gắn với luồng gửi. Viền avatar bên kia báo có mức tiếng ở luồng nhận. Hai dấu hiệu phản ánh tín hiệu trên máy đang xem, việc đầu bên kia nghe được còn cần kiểm chứng trên máy của họ. Khi chuyển sang hội nghị, tab chạy nền hoặc rời màn gọi, Web dừng lấy mẫu.
 
-toggleMute đổi trạng thái microphone và gọi SDK mute/unmute. DTMF là các phím tín hiệu gửi vào cuộc gọi đang diễn ra, chẳng hạn chọn menu tổng đài; sendDtmfDigits chuyển tone tới SDK. Nó không gửi chat message.
+`toggleMute` đổi trạng thái microphone qua SDK. Khi đang quay số hoặc đã có cuộc gọi, `CallsView` khóa ô nhập, phím số, nút xóa và nút gọi. Sau khi cuộc gọi kết thúc, phím số dùng lại để nhập máy lẻ và phát âm phản hồi cục bộ.
 
 hangupCurrentCall ra lệnh cúp và finalizeCallTermination điều phối kết thúc nhánh, ghi CDR tạm, dừng đồng hồ/âm thanh, xử lý hội nghị và xóa state cần thiết. Hàm finalize hiện còn lớn nên khi sửa phải đọc đủ nhánh host/member/secondary leg, không chỉ đoạn cuối xóa activeCall.
 
@@ -555,7 +555,7 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 ## 10 Lịch sử cuộc gọi và bản ghi âm
 
-`HistoryView.vue` dùng cùng kiểu tab, ô tìm kiếm, nút làm mới và icon gọi như `DirectoryPanel.vue` và `ContactCard.vue`. Hàng lịch sử ưu tiên thông tin liên hệ, hiển thị kèm chiều gọi, kết quả, thời điểm và thời lượng. Ở màn hình hẹp, các chi tiết cuộc gọi xuống dòng dưới thông tin liên hệ.
+`HistoryView.vue` dùng cùng kiểu tab, ô tìm kiếm, nút làm mới và nút gọi lại như Danh bạ. Hàng lịch sử ưu tiên thông tin liên hệ, hiển thị kèm chiều gọi, kết quả, thời điểm và thời lượng. Icon xanh lá chỉ gọi đi, xám đậm chỉ gọi đến và icon điện thoại đỏ chỉ cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các dấu hiệu này. Ở màn hình hẹp, các chi tiết cuộc gọi xuống dòng dưới thông tin liên hệ.
 
 ### Xem lịch sử trong phạm vi 1 tháng
 
@@ -608,7 +608,9 @@ Chọn mic để thử chỉ khởi động lại phép đo. Khi bấm Lưu, `Ph
 
 Khi người dùng tra danh bạ hoặc tạo/sửa một nhóm gọi ở `CallGroupsView`, request đi qua tầng API dùng chung tới backend FastAPI cùng origin (`/api/...`).
 
-Đường đi cụ thể là `CallGroupsView` → `callGroupsService.saveCallGroup` → `requestSmartCall` (`services/common/smartCallApi.js`) → `createSessionFetch` → `fetch` của trình duyệt. Khi backend xác nhận lưu hoặc xóa, view cập nhật danh sách và gửi sự kiện `app-toast`. `AppToast.vue` hiển thị thông báo nổi trong 4 giây. Lỗi và lý do không gọi được thành viên vẫn hiển thị trong màn nhóm.
+Đường đi cụ thể là `CallGroupsView` → `callGroupsService.saveCallGroup` → `requestSmartCall` (`services/common/smartCallApi.js`) → `createSessionFetch` → `fetch` của trình duyệt. Khi backend xác nhận lưu hoặc xóa, view cập nhật danh sách và gửi sự kiện `app-toast`. Cảnh báo không có người khả dụng và lỗi khi bắt đầu gọi nhóm cũng dùng `AppToast.vue` để tự ẩn sau 4 giây. Nếu vẫn có người gọi được, hộp xác nhận nêu lý do thành viên bị bỏ qua trước khi quay số. Lỗi trong form vẫn hiện cạnh thao tác để người dùng sửa hoặc thử lại.
+
+Khi mở sửa nhóm, `CallGroupsView` đọc hồ sơ theo UUID, rồi nhờ `ContactService` nạp trạng thái cho cả các thành viên nằm ngoài kết quả tìm kiếm đang mở. Danh sách thành viên đã chọn dùng `ContactPresenceDot` để hiện kết nối bằng chấm xanh hoặc xám và nhận cập nhật qua WebSocket. Khi socket nối lại, view làm mới trạng thái của danh sách đang sửa.
 
 ```javascript
 // Tương ứng cách callGroupsService gọi backend hiện tại
@@ -803,7 +805,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | File | Trách nhiệm cụ thể | Khi nào mở file này |
 | --- | --- | --- |
 | [App.vue](../frontend/src/App.vue) | Khung ứng dụng, tách `isStandalonePage` (`/callback`, `/download`, `/admin`), điều hướng chọn site/SSO, modal và toast | Sửa logout, menu, vòng đời phiên hoặc modal gọi đến |
-| [components/call/ActiveCallPanel.vue](../frontend/src/components/call/ActiveCallPanel.vue) | Tên/avatar, thời gian, DTMF và nút đàm thoại (dùng chung `@keyframes` từ `CallsView.vue`) | Sửa phần hiển thị cuộc gọi đang diễn ra |
+| [components/call/ActiveCallPanel.vue](../frontend/src/components/call/ActiveCallPanel.vue) | Tên/avatar, thời gian và nút đàm thoại (dùng chung `@keyframes` từ `CallsView.vue`) | Sửa phần hiển thị cuộc gọi đang diễn ra |
 | [components/call/AddParticipantModal.vue](../frontend/src/components/call/AddParticipantModal.vue) | Tìm/lọc người có thể mời theo `loadContacts`, giữ lựa chọn và kiểm tra khả dụng trước khi xác nhận | Sửa hộp thoại mời người vào cuộc gọi |
 | [components/call/DialerPanel.vue](../frontend/src/components/call/DialerPanel.vue) | Ô số và bàn phím; phát `digit`/`dial`/`erase` | Sửa phím số và bố cục bàn phím |
 | [components/call/IncomingCallModal.vue](../frontend/src/components/call/IncomingCallModal.vue) | Thông báo cuộc gọi đến, dọn timer/chuông; phát `accept`/`reject`/`timeout` | Sửa UI nhận cuộc gọi |
@@ -827,7 +829,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [i18n/index.js](../frontend/src/i18n/index.js) | Khởi tạo Vue I18n (`vi`/`en`/`ko`), tự gắn tham số `APP_BRAND`, `t()`, `localizedError()`, `translateError()` và `languageTag` | Sửa quy tắc dịch thông báo/lỗi backend |
 | [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue, gắn i18n, error handler toàn cục và gắn router | Tìm nơi ứng dụng bắt đầu |
 | [router/index.js](../frontend/src/router/index.js) | Ánh xạ 6 view (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`, `/download`) và catch-all về `/calls` | Thêm trang hoặc sửa điều hướng |
-| [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | `CallToneService` phát DTMF/ringback/nhạc báo cục bộ | Sửa âm báo Web |
+| [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | `CallToneService` phát tiếng phím, chuông chờ và nhạc báo cục bộ | Sửa âm báo Web |
 | [services/audio/wazoPhone.js](../frontend/src/services/audio/wazoPhone.js) | `PhoneAdapter` giữ thiết bị, remote stream và phần can thiệp auto-hold SDK | Sửa mic/loa/audio hoặc tương thích SDK |
 | [services/auth/adminApi.js](../frontend/src/services/auth/adminApi.js) | Gọi cụm `/api/admin/*` (Single ID quản trị, duyệt SSO, chuyển site, danh bạ và `/api/admin/releases*` upload XHR/xóa APK) | Sửa API trang `/admin` |
 | [services/auth/authService.js](../frontend/src/services/auth/authService.js) | Single ID SSO, restore/refresh/logout, `smartcall_client_id` dùng chung tab và thu hồi phiên | Sửa xác thực/định danh/cleanup phiên |
@@ -835,7 +837,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [services/auth/sessionScope.js](../frontend/src/services/auth/sessionScope.js) | Đánh dấu chủ sở hữu phiên, abort fetch và chặn kết quả cũ | Sửa ranh giới tài khoản/request |
 | [services/auth/singleIdApi.js](../frontend/src/services/auth/singleIdApi.js) | Helper gọi cụm `/api/auth/*` với cookie phiên và `X-CSRF-Token` | Sửa giao tiếp API Single ID |
 | [services/calls/callApi.js](../frontend/src/services/calls/callApi.js) | `CallControlApi` chứa HTTP điều khiển Calld | Thêm/sửa endpoint gọi/hội nghị |
-| [services/calls/callService.js](../frontend/src/services/calls/callService.js) | `CallService`: gọi/nhận/cúp/mute/DTMF, kết nối SIP và state cuộc gọi | Sửa luồng một nhánh và kiểm tra SIP ID |
+| [services/calls/callService.js](../frontend/src/services/calls/callService.js) | `CallService` gọi, nhận, cúp, tắt microphone, kết nối SIP và quản lý trạng thái cuộc gọi | Sửa luồng một nhánh và kiểm tra SIP ID |
 | [services/calls/groupCallService.js](../frontend/src/services/calls/groupCallService.js) | `GroupCallService`: mời nhánh, timeout, ghép và dọn hội nghị | Sửa nghiệp vụ gọi nhóm |
 | [services/calls/phoneEvents.js](../frontend/src/services/calls/phoneEvents.js) | Callback SDK đã đặt tên (`ON_CALL_*`, `rejectBusyIncomingCall`), gắn đúng listener/session/call | Tìm xử lý sự kiện thoại SDK |
 | [services/common/loggerService.js](../frontend/src/services/common/loggerService.js) | `LoggerService` che thông tin nhạy cảm và in log ra Console | Sửa định dạng/che dữ liệu log |
@@ -871,7 +873,7 @@ State cuộc gọi/hội nghị được đặt chung file vì cùng thuộc m�
 | Component | Nhận dữ liệu | Phát sự kiện | Không làm |
 | --- | --- | --- | --- |
 | `DialerPanel` | Số nhập, liên hệ khớp, thông báo preview, trạng thái gọi | `digit`/`dial`/`erase` | Không gọi SDK |
-| `ActiveCallPanel` | `call`, `group`, `contacts`, `myExtension`, `myName`, `myEmail`, `durationText`, `dtmfLog`, `canAddParticipant` | `mute`/`hangup`/`add-participant` | Không tạo request |
+| `ActiveCallPanel` | `call`, `group`, `contacts`, `myExtension`, `myName`, `myEmail`, `durationText`, `canAddParticipant` | `mute`/`hangup`/`add-participant` | Không tạo request |
 | `DirectoryPanel` | `active`, `busy`, `myExtension`, `searchQuery`, `recentContacts`, các hàm tải/làm mới/hydrate | `call`/`remember`/`favorite`/`clear-search`/`clear-recent` | Không tự giữ token hay gọi thẳng SDK |
 | `ContactCard` | Một `contact`, `groupSelectionMode`/`readonlyMode`/`selected`/`isSelf`/`canInvite` | `select`/`call`/`favorite`/`remember` | Không đọc session/service |
 | `AddParticipantModal` | `isOpen`, `contacts`, `call`/`group`, `myExtension`, `canInviteContact`, `loadContacts`, `refreshPresence`, `submitting` | `close`/`confirm` | Không tự mời hoặc chuyển quyền host |
@@ -1061,7 +1063,7 @@ call_ended có thể chỉ kết thúc kênh SIP khi tổng đài chuyển vào 
 
 ### Kết nối SDK và phím số
 
-CallService.connect gắn listener sau khi Phone.connect hoàn tất vì SDK xóa listener bên trong. Sự kiện REGISTERED phát sớm được bù bằng trạng thái đăng ký thật của inner phone; token không chứng minh SIP sẵn sàng. CallsView nhập số/gửi DTMF trước tiếng phím. CallToneService phát WAV ngắn qua HTMLAudio, không tạo AudioContext ở lần bấm đầu. Cần thử lại trên máy từng bị khựng để xác minh độ trễ thực tế.
+CallService.connect gắn listener sau khi Phone.connect hoàn tất vì SDK xóa listener bên trong. Sự kiện REGISTERED phát sớm được bù bằng trạng thái đăng ký thật của inner phone; token không chứng minh SIP sẵn sàng. CallsView cập nhật số trước tiếng phím. CallToneService phát WAV ngắn qua HTMLAudio, không tạo AudioContext ở lần bấm đầu. Cần thử lại trên máy từng bị khựng để xác minh độ trễ thực tế.
 
 ### Badge ngoài menu và trong hội thoại
 

@@ -32,9 +32,6 @@
         <UiIcon name="plus" /> {{ t('groupsUi.create') }}
       </button>
     </header>
-    <p v-if="noticeText" class="group-message" role="status">
-      <UiIcon name="info" /> {{ noticeText }}
-    </p>
     <p v-if="errorMessage && !hasDialog" class="group-message group-message-error" role="alert">
       <UiIcon name="info" /> {{ errorMessage }}
     </p>
@@ -145,9 +142,10 @@
                     />
                     <span class="group-member-details">
                       <strong>{{ groupMemberName(member) }}</strong>
-                      <small v-if="member.number">{{
-                        t('callUi.extension', { extension: member.number })
-                      }}</small>
+                      <small v-if="member.number" class="group-member-meta">
+                        <ContactPresenceDot :status="member.status" connectivity-only />
+                        {{ t('callUi.extension', { extension: member.number }) }}
+                      </small>
                     </span>
                     <button
                       class="group-button group-remove"
@@ -228,6 +226,7 @@ import {
 } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
+import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
 import { authService, callService, contactService, groupCallService } from '@/services/index.js'
 import {
@@ -253,7 +252,6 @@ const cancelGroupButton = ref(null)
 const active = ref(false)
 const busy = ref(false)
 const loading = ref(false)
-const notice = ref(null)
 const error = ref(null)
 
 /** Lọc tên nhóm đã tải bằng quy tắc tìm kiếm không dấu của Danh bạ. */
@@ -274,12 +272,6 @@ function clearGroupSearch() {
   groupSearchInput.value?.focus()
 }
 
-/** Dịch kết quả kiểm tra thành viên để người dùng đọc và xác nhận trước khi gọi. */
-const noticeText = computed(function buildNoticeText() {
-  if (!notice.value) return ''
-  const { key, result, missing } = notice.value
-  return t(key, { reasons: result ? groupRejectionDetails(result, missing) : '' })
-})
 let version = 0
 let groupsLoadVersion = 0
 
@@ -328,7 +320,6 @@ function stillActive(context, viewVersion) {
 function createGroup() {
   if (busy.value) return
   error.value = null
-  notice.value = null
   editor.value = { id: '', name: '', members: [] }
 }
 
@@ -433,6 +424,29 @@ onActivated(activateGroups)
 onDeactivated(hideGroups)
 onUnmounted(hideGroups)
 
+/** Nạp lại trạng thái thành viên của popup sau khi WebSocket nối lại. */
+function refreshSelectedMembersAfterReconnect() {
+  if (!showGroupDialog.value || !editor.value) return
+  /** Bỏ mục giữ chỗ vì các UUID này chưa có liên hệ trong danh bạ để hiển thị trạng thái. */
+  function isDirectoryMember(member) {
+    return Boolean(member.number)
+  }
+  refreshPresence(editor.value.members.filter(isDirectoryMember), true)
+}
+
+/** Đăng ký làm mới trạng thái cho danh sách thành viên đã chọn, kể cả ngoài kết quả tìm kiếm. */
+function listenForGroupPresenceReconnect() {
+  window.addEventListener('smartcall-directory-reconnect', refreshSelectedMembersAfterReconnect)
+}
+
+/** Gỡ listener khi bỏ màn nhóm để popup đã đóng không tiếp tục làm mới presence. */
+function stopGroupPresenceReconnect() {
+  window.removeEventListener('smartcall-directory-reconnect', refreshSelectedMembersAfterReconnect)
+}
+
+onMounted(listenForGroupPresenceReconnect)
+onUnmounted(stopGroupPresenceReconnect)
+
 /** Chuyển phần tử liên hệ sang cặp [uuid, contact] để tra cứu nhanh khi mở trình sửa nhóm. */
 function toContactMapEntry(contact) {
   return [contact.uuid, contact]
@@ -452,6 +466,8 @@ async function loadGroupForEditing(group, context, viewVersion) {
     return byId.get(member.uuid) || resolveGroupMember(member.uuid)
   }
   editor.value.members = editor.value.members.map(hydrateExistingMember)
+  // Service cập nhật các liên hệ reactive theo UUID. Có thể sửa nhóm trong lúc chờ presence.
+  refreshPresence(contacts)
 }
 
 /** Tra lại thành viên qua UUID và giữ mục đã rời danh bạ để người dùng có thể bỏ. */
@@ -484,24 +500,24 @@ async function perform(action) {
   const viewVersion = version
   busy.value = true
   error.value = null
-  notice.value = null
   try {
     await action(context, viewVersion)
   } catch (failure) {
     if (stillActive(context, viewVersion)) {
       logger.error('CALL', 'Thao tác trên nhóm gọi thất bại:', failure)
-      error.value = { cause: failure, key: 'groupsUi.actionFailed' }
+      if (hasDialog.value) error.value = { cause: failure, key: 'groupsUi.actionFailed' }
+      else showGroupToast(translateError(failure, 'groupsUi.actionFailed'), 'error')
     }
   } finally {
     if (stillActive(context, viewVersion)) busy.value = false
   }
 }
 
-/** Gửi xác nhận đã lưu hoặc xóa nhóm đến toast chung, bên ngoài bố cục danh sách. */
-function notifyGroupSavedOrDeleted(key) {
+/** Gửi phản hồi thao tác nhóm đến toast chung để tự ẩn mà không đẩy bố cục danh sách. */
+function showGroupToast(message, type) {
   window.dispatchEvent(
     new CustomEvent('app-toast', {
-      detail: { message: t(key), type: 'success' },
+      detail: { message, type },
     }),
   )
 }
@@ -519,7 +535,7 @@ async function saveDraftGroup(draft, context, viewVersion) {
     groupSearchQuery.value = ''
   } else groups.value.splice(savedIndex, 1, saved)
   clearGroupDraft()
-  notifyGroupSavedOrDeleted('groupsUi.saved')
+  showGroupToast(t('groupsUi.saved'), 'success')
 }
 
 /** Thêm hoặc cập nhật danh sách sau ACK từ backend. */
@@ -542,14 +558,13 @@ async function deleteSelectedGroup(group, context, viewVersion) {
   groups.value = groups.value.filter((item) => item.id !== group.id)
   if (!groups.value.length) groupSearchQuery.value = ''
   clearGroupDraft()
-  notifyGroupSavedOrDeleted('groupsUi.deleted')
+  showGroupToast(t('groupsUi.deleted'), 'success')
 }
 
 /** Đưa đúng tên nhóm vào popup để người dùng xác nhận trước khi gửi DELETE. */
 function requestGroupDeletion(group) {
   if (busy.value) return
   error.value = null
-  notice.value = null
   groupToDelete.value = group
 }
 
@@ -581,16 +596,24 @@ async function executeGroupCall(group, context, viewVersion) {
   const reasons = groupRejectionDetails(result, missing)
   if (!result.extensions.length) {
     const key = reasons ? 'groupsUi.noAvailableWithReasons' : 'groupsUi.noAvailable'
-    notice.value = { key, result, missing }
+    showGroupToast(t(key, { reasons }), 'warning')
     return
   }
-  if (reasons) notice.value = { key: 'groupsUi.rejected', result, missing }
-  if (result.extensions.length === 1 && !confirm(t('groupsUi.confirmSingle'))) return
+  if (result.extensions.length === 1) {
+    const confirmation = t('groupsUi.confirmSingle')
+    const prompt = reasons
+      ? `${t('groupsUi.rejected', { reasons })}\n\n${confirmation}`
+      : confirmation
+    if (!confirm(prompt)) return
+  }
   if (
     reasons &&
     result.extensions.length > 1 &&
     !confirm(
-      t('groupsUi.confirmRemaining', { notice: noticeText.value, count: result.extensions.length }),
+      t('groupsUi.confirmRemaining', {
+        notice: t('groupsUi.rejected', { reasons }),
+        count: result.extensions.length,
+      }),
     )
   )
     return
@@ -607,7 +630,9 @@ async function executeGroupCall(group, context, viewVersion) {
     if (!stillActive(context, viewVersion)) return
   }
   if (!started?.success) {
-    error.value = { key: 'groupsUi.callFailed' }
+    const key =
+      started?.reason === 'NO_AVAILABLE_TARGETS' ? 'groupsUi.noAvailable' : 'groupsUi.callFailed'
+    showGroupToast(t(key), 'warning')
     return
   }
   emit('called')
@@ -1014,7 +1039,10 @@ function refreshPresence(contacts, force) {
   font-size: 0.82rem;
   overflow-wrap: anywhere;
 }
-.group-member-details small {
+.group-member-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--group-muted);
 }
 .group-remove {

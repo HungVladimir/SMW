@@ -1,5 +1,18 @@
 # Nhật ký refactor SmartCall Web
 
+## Icon chiều gọi trong lịch sử
+
+- Lịch sử dùng icon mũi tên xanh lá cho gọi đi, mũi tên xám đậm cho gọi đến và icon điện thoại đỏ cho cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các dấu hiệu; nhãn chữ và tiêu chí lọc giữ theo dữ liệu cuộc gọi.
+
+## Trạng thái thành viên và phản hồi khi gọi nhóm
+
+- Hộp sửa nhóm hiển thị chấm xanh hoặc xám theo trạng thái kết nối của từng thành viên đã chọn. View nạp trạng thái theo UUID sau khi đọc hồ sơ và làm mới khi WebSocket nối lại.
+- Cảnh báo gọi nhóm khi không có người khả dụng dùng toast nổi như xác nhận lưu và xóa nhóm. Cảnh báo tự ẩn sau 4 giây. Lý do bỏ qua vài thành viên nằm trong hộp xác nhận gọi những người còn lại.
+
+## Khóa bàn phím số trong cuộc gọi
+
+- Ô nhập, phím số, nút xóa và nút gọi bị khóa khi Web đang quay số hoặc đã có cuộc gọi. Khi kết thúc, bàn phím dùng lại để nhập máy lẻ. Web bỏ luồng gửi DTMF vào phiên gọi và bỏ dãy số trên khung đàm thoại. Tiếng phản hồi lúc nhập số trước khi gọi vẫn phát cục bộ.
+
 ## Hiển thị lời mời và ghép nhánh nghe muộn trong cuộc gọi nhóm
 
 - Checkbox trong hộp mời dùng cùng kích thước và dấu tích với bộ chọn đồng nghiệp. Màn cuộc gọi đến và màn đàm thoại đều có tối đa bốn ô trong hàng danh sách. Từ năm người trở lên, hàng hiện ba avatar và nút `+N` mở toàn bộ danh sách. Màn cuộc gọi đến hiển thị riêng avatar lớn của người gọi ở phía trên.

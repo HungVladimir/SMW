@@ -134,6 +134,10 @@
     </template>
     <path v-else-if="name === 'call-inbound'" d="M18 6 6 18m0-8v8h8" />
     <path v-else-if="name === 'call-outbound'" d="M6 18 18 6M10 6h8v8" />
+    <template v-else-if="name === 'call-missed'">
+      <path d="M15 3 9 9m0-5v5h5" />
+      <path d="M3 16a15 15 0 0 1 18 0v3a1 1 0 0 1-1 1h-3l-2-4H9l-2 4H4a1 1 0 0 1-1-1z" />
+    </template>
     <template v-else-if="name === 'people'">
       <circle cx="12" cy="8" r="3.3" />
       <path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
@@ -223,6 +227,7 @@ const svgIcons = {
   'history-outline': compactOutline,
   'call-inbound': compactOutline,
   'call-outbound': compactOutline,
+  'call-missed': compactOutline,
   people: compactOutline,
   star: compactOutline,
   office: compactOutline,

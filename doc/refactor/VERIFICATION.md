@@ -1,5 +1,20 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng icon lịch sử
+
+- Vitest đối chiếu icon trong danh sách và ở tab Nhỡ với các bản ghi gọi đến đã nghe, gọi đi, gọi đến bị nhỡ và gọi đi bị từ chối. Tab Nhỡ chỉ giữ bản ghi khớp tiêu chí hiện hành.
+- `npm --prefix frontend run check` đạt 337 test tại 31 file và bản dựng Vite. Kiểm tra định dạng và `git diff --check` đạt.
+
+## Kiểm chứng trạng thái thành viên và thông báo nhóm
+
+- Vitest kiểm tra chấm kết nối trong hộp sửa nhóm, mục đã rời danh bạ và cập nhật khi WebSocket nối lại. Kiểm tra cảnh báo khi cả nhóm ngoại tuyến, xác nhận lưu sau phản hồi backend và tự ẩn sau 4 giây.
+- `npm --prefix frontend run check` đạt 336 test tại 31 file và bản dựng Vite. Kiểm tra định dạng và `git diff --check` đạt.
+
+## Kiểm chứng bàn phím số trong cuộc gọi
+
+- Vitest kiểm tra ô nhập, phím số, nút xóa và nút gọi ở trạng thái đổ chuông, gọi một-một và gọi nhóm. Sự kiện bấm còn đến sau lúc khóa không phát âm, đổi số hoặc gọi chồng. Khi cuộc gọi kết thúc, bấm phím lại cập nhật ô nhập và phát âm phản hồi cục bộ.
+- `npm --prefix frontend run check` đạt 334 test tại 31 file và bản dựng Vite. Kiểm tra định dạng và `git diff --check` đạt.
+
 ## Kiểm chứng lời mời và nhánh nhóm nghe muộn
 
 - Dùng Edge với ảnh PNG mô phỏng ngang, dọc và vuông. Kiểm tra bốn avatar cùng hàng, kích thước 44 × 44 px, ảnh cắt theo tỉ lệ gốc, nhãn và nút nghe/từ chối ở màn 320 px và desktop. Đối chiếu checkbox mời với checkbox chọn đồng nghiệp và thử bấm trực tiếp.

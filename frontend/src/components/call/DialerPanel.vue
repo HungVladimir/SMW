@@ -4,6 +4,7 @@
       <div class="dialer-screen">
         <input
           :value="modelValue"
+          :disabled="locked"
           @input="emit('update:modelValue', $event.target.value)"
           type="tel"
           :placeholder="t('dialerUi.enterExtension')"
@@ -17,7 +18,7 @@
       <div
         class="smart-contact-preview-card"
         :class="{
-          'is-empty': !modelValue || isCalling,
+          'is-empty': !modelValue || locked,
           'has-contact': Boolean(contact && modelValue),
         }"
       >
@@ -59,9 +60,15 @@
       </div>
 
       <div class="keypad-grid">
-        <button v-for="k in keys" :key="k.num" class="key-btn" @click="emit('digit', k.num)">
-          <span class="num">{{ k.num }}</span>
-          <small v-if="k.sub">{{ k.sub }}</small>
+        <button
+          v-for="key in keys"
+          :key="key.num"
+          class="key-btn"
+          :disabled="locked"
+          @click="emit('digit', key.num)"
+        >
+          <span class="num">{{ key.num }}</span>
+          <small v-if="key.sub">{{ key.sub }}</small>
         </button>
       </div>
 
@@ -69,7 +76,7 @@
         <button
           class="btn-dial"
           :title="t('dialerUi.dial')"
-          :disabled="isCalling || isDialing"
+          :disabled="locked"
           @click="emit('dial')"
         >
           <UiIcon name="phone-filled" class="dial-svg-icon" width="22" height="22" />
@@ -79,7 +86,7 @@
           :class="{ visible: Boolean(modelValue) }"
           :title="t('dialerUi.deleteDigit')"
           :aria-label="t('dialerUi.deleteLastCharacter')"
-          :disabled="!modelValue"
+          :disabled="locked || !modelValue"
           @click="emit('erase')"
         >
           <UiIcon name="backspace" class="clear-svg-icon" width="22" height="22" />
@@ -100,8 +107,7 @@ defineProps({
   modelValue: { type: String, default: '' },
   contact: { type: Object, default: null },
   previewMessage: { type: String, default: '' },
-  isCalling: Boolean,
-  isDialing: Boolean,
+  locked: Boolean,
 })
 const emit = defineEmits(['update:modelValue', 'dial', 'digit', 'erase'])
 const keys = [
@@ -292,9 +298,15 @@ const keys = [
   transition: all 0.15s;
 }
 
-.key-btn:hover {
+.key-btn:hover:not(:disabled) {
   background: #e2e8f0;
   transform: scale(1.05);
+}
+
+.dialer-screen input:disabled,
+.key-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .key-btn small {
