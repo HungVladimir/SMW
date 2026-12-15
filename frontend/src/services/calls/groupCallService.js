@@ -14,6 +14,8 @@ const SKIPPABLE_PRIMARY_FAILURES = new Set([
   'TARGET_STATUS_UNKNOWN',
 ])
 const GROUP_PRESENCE_RETRY_MS = 750
+const CONFERENCE_RETRY_MS = 750
+const CONFERENCE_JOIN_TIMEOUT_MS = 12_000
 
 /** Bỏ qua lỗi promise khi thu hồi nhánh mời bị hủy giữa chừng để không chặn dọn phiên gọi. */
 function ignoreLateInviteHangupError() {
@@ -52,10 +54,12 @@ export class GroupCallService {
       readHostGroupPresence,
     })
     this.state = createGroupCallState()
-    this._adhocRetryCount = 0
+    this._conferenceChecks = new Map()
     this._syncAdhocRetryTimer = null
     this._terminatingSecondarySipIds = new Set()
     this._isSyncingAdhoc = false
+    this.isCreatingConference = false
+    this._conferenceSyncRequested = false
     this._syncAdhocDebounceTimer = null
     this._secondaryInviteTimers = new Map()
     this._primaryInviteTimer = null
@@ -134,22 +138,31 @@ export class GroupCallService {
     this.syncActiveCallsToAdhocConference()
   }
 
-  /** Hẹn đồng bộ lại hội nghị khi các server call ID chưa sẵn sàng. */
+  /** ACK SIP mở một lượt chờ riêng cho nhánh vừa nghe. Chỉ Calld mới xác nhận được người thật. */
+  observeGroupSipAnswer(session) {
+    const sipId = this.callService.getSipSessionId(session)
+    if (!sipId || this.callService.answeredSipIds.has(sipId)) return
+    if (!this._conferenceChecks.has(sipId))
+      this._conferenceChecks.set(sipId, { deadline: Date.now() + CONFERENCE_JOIN_TIMEOUT_MS })
+    this.syncActiveCallsToAdhocConference()
+  }
+
+  /** Thử lại khi còn nhánh đợi dữ liệu Calld hoặc đợi ghép, theo giới hạn riêng của từng nhánh. */
   scheduleConferenceRetry(epoch) {
-    if (this._syncAdhocRetryTimer || this._adhocRetryCount >= 3) return
+    if (this._syncAdhocRetryTimer || !this._conferenceChecks.size) return
     const groupService = this
-    this._adhocRetryCount += 1
+    const session = captureSessionContext()
 
     /** Thử đồng bộ lại hội nghị Ad-hoc nếu vẫn đang ở đúng thế hệ cuộc gọi đã lên lịch. */
     function retryAdhocConferenceSync() {
       groupService._syncAdhocRetryTimer = null
       // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
       // muộn sau hủy/đổi phiên.
-      if (epoch === groupService.callService.callGeneration)
+      if (epoch === groupService.callService.callGeneration && isSessionContextCurrent(session))
         groupService.syncActiveCallsToAdhocConference()
     }
 
-    this._syncAdhocRetryTimer = setTimeout(retryAdhocConferenceSync, 500 * this._adhocRetryCount)
+    this._syncAdhocRetryTimer = setTimeout(retryAdhocConferenceSync, CONFERENCE_RETRY_MS)
   }
 
   /** Kiểm tra chống xung đột trước khi bắt đầu một cuộc gọi nhóm mới. */
@@ -1035,18 +1048,26 @@ export class GroupCallService {
     if (!this.callService.hasActiveCall() || !this.state.isGroupCall || !this.state.isGroupHost)
       return
 
-    if (this._syncAdhocDebounceTimer) {
-      clearTimeout(this._syncAdhocDebounceTimer)
-      this._syncAdhocDebounceTimer = null
+    // Giữ yêu cầu đến trong khi đang chờ HTTP. Nhiều event liên tiếp không được đẩy lùi lần chạy.
+    if (this._isSyncingAdhoc) {
+      this._conferenceSyncRequested = true
+      return
     }
+    if (this._syncAdhocDebounceTimer) return
 
     const groupService = this
+    const session = captureSessionContext()
+    const callEpoch = this.callService.callGeneration
 
     /** Thực thi một lượt đồng bộ Ad-hoc Conference sau debounce và phát lại nhánh kết thúc chờ. */
     async function runDebouncedConferenceSync() {
       groupService._syncAdhocDebounceTimer = null
-      if (groupService._isSyncingAdhoc) return
-      const callEpoch = groupService.callService.callGeneration
+      // Không mở thêm request nếu timer thuộc phiên hoặc cuộc gọi đã đóng.
+      if (
+        callEpoch !== groupService.callService.callGeneration ||
+        !isSessionContextCurrent(session)
+      )
+        return
       groupService._isSyncingAdhoc = true
       try {
         await groupService.synchronizeActiveCalls()
@@ -1054,14 +1075,51 @@ export class GroupCallService {
         logger.warn('CALL', 'Lỗi trong quá trình đồng bộ Ad-hoc Conference:', err)
       } finally {
         // Callback của cuộc gọi cũ không được thay đổi hàng đợi/cuộc gọi mới.
-        if (callEpoch === groupService.callService.callGeneration) {
+        if (
+          callEpoch === groupService.callService.callGeneration &&
+          isSessionContextCurrent(session)
+        ) {
           groupService._isSyncingAdhoc = false
+          const requestedAgain = groupService._conferenceSyncRequested
+          groupService._conferenceSyncRequested = false
           groupService._flushPendingConferenceTerminations()
+          if (callEpoch === groupService.callService.callGeneration) {
+            groupService._expireConferenceChecks()
+            // Dọn nhánh hết hạn cũng có thể kết thúc nhóm nếu lúc đó không còn người khác.
+            if (callEpoch === groupService.callService.callGeneration) {
+              if (requestedAgain) groupService.syncActiveCallsToAdhocConference()
+              else groupService.scheduleConferenceRetry(callEpoch)
+            }
+          }
         }
       }
     }
 
     this._syncAdhocDebounceTimer = setTimeout(runDebouncedConferenceSync, 350)
+  }
+
+  /** Dọn việc chờ khi nhánh rời đi, đã ghép hoặc hết hạn mà tổng đài chưa xác nhận vào phòng. */
+  _expireConferenceChecks() {
+    const legs = new Map()
+    const primary = this.callService.currentCallSession
+    if (primary) legs.set(this.callService.getSipSessionId(primary), { session: primary })
+    for (const [extension, session] of this.state.secondaryCallSessions)
+      legs.set(this.callService.getSipSessionId(session), { extension, session })
+
+    for (const [sipId, check] of this._conferenceChecks) {
+      const leg = legs.get(sipId)
+      if (leg && check.deadline > Date.now()) continue
+      this._conferenceChecks.delete(sipId)
+      // Nhánh chưa được Calld xác thực dùng timeout đổ chuông hiện có. Chỉ đóng riêng nhánh
+      // phụ đã nối nhưng ghép thất bại, để cuộc đàm thoại đang chạy của host không bị cắt.
+      if (!leg?.extension || !check.peerId || this.state.mergedCallIds.has(check.peerId)) continue
+      if (this.state.groupConnectedExtensions.includes(leg.extension)) continue
+      logger.warn('CALL', 'Hết thời gian ghép nhánh đã trả lời vào hội nghị.', leg.extension)
+      /** Đóng nhánh SIP phụ khi không thể đưa nhánh vào phòng chung. */
+      const hangupUnmergedLeg = () => this.sdk.Phone.hangup(leg.session)
+      this.callService.finalizeCallTermination('failed', leg.session)
+      this._runPhoneCleanup(hangupUnmergedLeg)
+    }
   }
 
   /** Phát lại kết thúc nhánh sau REST: ghép thành công thì giữ thành viên, thất bại thì dọn nhánh. */
@@ -1118,8 +1176,18 @@ export class GroupCallService {
       if (knownId && this.state.mergedCallIds.has(knownId)) continue
       this.state.extensionToWazoCallIdMap.set(extension, peerId)
       this.callService.answeredSipIds.add(sipId)
-      if (session === primarySession) this.clearPrimaryInviteTimeout()
-      else this.clearParticipantInviteTimeout(extension)
+      if (session === primarySession) {
+        this.clearPrimaryInviteTimeout()
+        this._conferenceChecks.delete(sipId)
+      } else {
+        this.clearParticipantInviteTimeout(extension)
+        // Bắt đầu thời hạn ghép khi Calld lần đầu xác nhận đúng người ở nhánh phụ.
+        if (!this._conferenceChecks.get(sipId)?.peerId)
+          this._conferenceChecks.set(sipId, {
+            peerId,
+            deadline: Date.now() + CONFERENCE_JOIN_TIMEOUT_MS,
+          })
+      }
 
       // Trước khi tạo phòng, chỉ phát một nhánh đã nối thật. Các nhánh còn lại đợi kết quả ghép.
       if (!this.audibleGroupSipId && !this.state.activeAdhocConferenceId) {
@@ -1164,7 +1232,7 @@ export class GroupCallService {
             this.state.conferenceConfirmed = true
             this.state.mergedCallIds.add(pId)
             this.markMergedParticipantConnected(pId)
-          } else this.scheduleConferenceRetry(callEpoch)
+          }
         }
       }
       this.broadcastGroupStateViaPresence()
@@ -1174,7 +1242,13 @@ export class GroupCallService {
     // Chưa có conference_id: Tạo mới Ad-hoc Conference khi có ít nhất 2 thành viên
     const toMerge = participantCallIds.filter((id) => id !== hostCallId)
     if (toMerge.length >= 2 && hostCallId) {
-      const confId = await this.callControlApi.createConference(hostCallId, toMerge)
+      this.isCreatingConference = true
+      let confId
+      try {
+        confId = await this.callControlApi.createConference(hostCallId, toMerge)
+      } finally {
+        if (callEpoch === this.callService.callGeneration) this.isCreatingConference = false
+      }
       if (!isSyncStillCurrent()) {
         if (confId && isSessionContextCurrent(sessionContext))
           await this.callControlApi.deleteConference(confId)
@@ -1192,8 +1266,6 @@ export class GroupCallService {
           callState.activeCall.activeAdhocConferenceId = confId
         }
         this.broadcastGroupStateViaPresence()
-      } else {
-        this.scheduleConferenceRetry(callEpoch)
       }
     }
   }
@@ -1349,7 +1421,10 @@ export class GroupCallService {
   /** Sau ACK ghép, công bố đúng thành viên đã được Calld nối vào hội nghị. */
   markMergedParticipantConnected(callId) {
     for (const [extension, peerId] of this.state.extensionToWazoCallIdMap) {
-      if (peerId === callId) this._markGroupParticipantConnected(extension, false)
+      if (peerId !== callId) continue
+      const session = this.state.secondaryCallSessions.get(extension)
+      this._conferenceChecks.delete(this.callService.getSipSessionId(session))
+      this._markGroupParticipantConnected(extension, false)
     }
   }
 
@@ -1584,7 +1659,8 @@ export class GroupCallService {
     this.callService.answeredSipIds.clear()
     clearTimeout(this._syncAdhocRetryTimer)
     this._syncAdhocRetryTimer = null
-    this._adhocRetryCount = 0
+    this._conferenceChecks.clear()
+    this._conferenceSyncRequested = false
     if (this._syncAdhocDebounceTimer) {
       clearTimeout(this._syncAdhocDebounceTimer)
       this._syncAdhocDebounceTimer = null
@@ -1595,6 +1671,7 @@ export class GroupCallService {
     this._processedNoticeIds.clear()
     this._terminatingSecondarySipIds.clear()
     this._isSyncingAdhoc = false
+    this.isCreatingConference = false
     this.state.activeAdhocConferenceId = ''
     this.state.conferenceConfirmed = false
     this.state.isGroupCall = false

@@ -93,7 +93,8 @@ import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { t } from '@/i18n/index.js'
-import { resolveCallParticipantName } from '@/utils/contactMapper.js'
+import { isWazoUserUuid, resolveCallParticipantName } from '@/utils/contactMapper.js'
+import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -166,19 +167,51 @@ const incomingGroupPreview = computed(function readIncomingGroupPreview() {
   return (readIncomingGroupExtensions() || []).map(describeIncomingGroupMember)
 })
 
-/** Tra các máy lẻ mới chưa có trong cache, không chờ request trước khi hiện màn nghe máy. */
-function hydrateIncomingGroupContacts(extensions, previous) {
+/** Nạp tên và email cho các máy lẻ mới trong preview mà không trì hoãn màn nghe máy. */
+async function hydrateIncomingGroupContacts([call, extensions], [previousCall, previous]) {
+  const context = captureSessionContext()
+  const lookups = []
+  /** Dùng hồ sơ đang có hoặc tra chính xác máy lẻ, giữ số máy khi tra thất bại. */
+  async function loadIncomingMember(extension) {
+    try {
+      return (
+        contactService.findContactByExtension(extension) ||
+        (await contactService.getOrLookupContact(extension))
+      )
+    } catch {
+      return null
+    }
+  }
+  const newExtensions = []
   for (const extension of extensions || []) {
-    if (previous?.includes(extension) || contactService.findContactByExtension(extension)) continue
-    // ContactService tự chặn kết quả của phiên đăng nhập đã đổi; modal đọc cache theo cuộc gọi hiện tại.
-    void contactService.getOrLookupContact(extension).catch(ignoreIncomingContactLookupError)
+    if (previousCall === call && previous?.includes(extension)) continue
+    newExtensions.push(extension)
+    lookups.push(loadIncomingMember(extension))
+  }
+  if (!lookups.length) return
+  const members = await Promise.all(lookups)
+  // Chỉ bổ sung hồ sơ cho cùng một lời mời còn đổ chuông khi lượt tra máy lẻ đã hoàn tất.
+  if (call !== callState.incomingCall || !isSessionContextCurrent(context)) return
+  const current = readIncomingGroupExtensions()
+  const missingUuids = []
+  for (const [index, member] of members.entries()) {
+    if (
+      current?.includes(newExtensions[index]) &&
+      isWazoUserUuid(member?.uuid) &&
+      (!member.name || member.nameIsFallback || !member.email)
+    )
+      missingUuids.push(member.uuid)
+  }
+  if (missingUuids.length) {
+    // Nếu danh bạ không bổ sung được ảnh thì avatar chữ vẫn dùng được.
+    await contactService.hydrateContactsByUuid(missingUuids).catch(ignoreIncomingContactLookupError)
   }
 }
 
 /** Giữ nhãn máy lẻ khi chưa tra được hồ sơ, để thao tác nghe hoặc từ chối vẫn hoạt động. */
 function ignoreIncomingContactLookupError() {}
 
-watch(readIncomingGroupExtensions, hydrateIncomingGroupContacts)
+watch([() => callState.incomingCall, readIncomingGroupExtensions], hydrateIncomingGroupContacts)
 
 /** Kiểm tra route hiện tại có phải trang callback Single ID công khai hay không. */
 function checkPublicAuthPage() {

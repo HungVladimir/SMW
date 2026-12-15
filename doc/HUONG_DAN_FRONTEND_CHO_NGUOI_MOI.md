@@ -416,7 +416,7 @@ State chỉ đổi sau xác nhận HTTP thành công. pendingFavorites gộp b�
 
 **Luồng chính sau khi tách UI:** DialerPanel → CallsView.handleDial → CallService.startCall → placeSdkCall/requestSdkCall → SDK Phone.call. Khi nghe máy: SDK ON_CALL_ACCEPTED → phoneEvents.createCallAcceptedHandler → kiểm tra SIP ID → callState.activeCall → ActiveCallPanel.
 
-`ActiveCallPanel` hiện avatar và tên của mình và người đối thoại khi gọi 1–1. Khi gọi nhóm, panel lấy `groupConnectedExtensions` để hiện tối đa bốn avatar và nút `+N` mở danh sách đầy đủ. `groupPendingExtensions` chỉ dùng cho dòng đang mời. `CallsView` tra bổ sung tên và email qua ContactService khi thành viên mới kết nối. Part của người gọi nằm trong popup cuộc gọi đến.
+`ActiveCallPanel` hiện avatar và tên của mình và người đối thoại khi gọi 1–1. Khi gọi nhóm, panel lấy `groupConnectedExtensions` để hiện tối đa bốn ô. Từ năm người trở lên, hàng hiện ba avatar và nút `+N` mở danh sách đầy đủ. `groupPendingExtensions` chỉ dùng cho dòng đang mời. `CallsView` tra bổ sung tên và email qua ContactService khi thành viên mới kết nối. Part của người gọi nằm trong popup cuộc gọi đến.
 
 Event tới trước Promise call được giữ tạm và chỉ phát lại khi SIP ID khớp kết quả thật. Event của cuộc gọi cũ không được đổi session/timer của cuộc gọi mới. Hộp thoại AddParticipantModal giữ lựa chọn tạm và phát confirm; GroupCallService quyết định gọi trực tiếp hay ủy quyền; View chỉ chuyển lựa chọn và hiển thị lỗi.
 
@@ -500,13 +500,17 @@ A và B giữ màn 1–1 kèm “Đang mời C, D”. Máy nhận lời mời ch
 
 Màn gọi đến dùng avatar lớn cho host và avatar nhỏ cho những người khác trong `RINGING_GROUP`, bỏ máy của người đang nhận. Khi C còn đổ chuông và host mời D, màn C hiện thêm D. Khi D nhận lời mời, màn D thấy A, B, C. Danh sách này là phần xem trước, còn màn đàm thoại dùng danh sách thành viên đã xác nhận từ `GROUP`.
 
+Màn đổ chuông giữ avatar lớn của người gọi ở trên. Hàng xem trước bên dưới dùng chung quy tắc bốn ô với màn đàm thoại. Nếu có từ năm người trong hàng, ô cuối là nút `+N` mở danh sách đầy đủ của hàng. `App.vue` nạp tên và email cho màn đổ chuông, còn `CallsView` đọc danh bạ cho cả người đang mời lẫn người đã ghép để dòng Đang mời có thể hiện tên từ sớm.
+
 Host đợi phản hồi cập nhật Presence trước khi quay thêm nhánh SIP. Web vẫn nhận bản tin đến sau SIP. Nếu dùng bản tin đã lưu từ trước lúc SIP tới, Web kiểm tra và lưu revision theo cùng quy tắc với sự kiện WebSocket để tránh gói cũ ghi đè danh sách mới.
 
-Khi bấm Gọi từ một nhóm đã lưu, màn của người gọi hiển thị avatar các liên hệ được mời ngay, tối đa bốn avatar trước nút xem thêm. Viền vàng chỉ người đang chờ. Bộ đếm ở tên nhóm chỉ tính liên hệ đã kết nối. Từ chối, hết giờ hoặc rời phòng sẽ gỡ đúng avatar của người đó. Các avatar đang chờ chỉ được thêm ở phần hiển thị, nên nội dung `GROUP` gửi sang Mobile vẫn chính xác.
+Khi bấm Gọi từ một nhóm đã lưu, màn của người gọi hiển thị avatar các liên hệ được mời ngay, tối đa bốn ô tính cả nút `+N` nếu cần. Viền vàng chỉ người đang chờ. Bộ đếm ở tên nhóm chỉ tính liên hệ đã kết nối. Từ chối, hết giờ hoặc rời phòng sẽ gỡ đúng avatar của người đó. Các avatar đang chờ chỉ được thêm ở phần hiển thị, nên nội dung `GROUP` gửi sang Mobile vẫn chính xác.
 
 `GROUP_STATE` giữ mã phiên nhóm, revision và ACK đồng bộ giữa các máy Web. Web dùng `GROUP_SYNC` khi nhận cuộc gọi, khi nghe máy và khi socket kết nối lại. Host gốc mới được quay số và ghép nhánh, kể cả khi B là người bấm mời.
 
 Khi máy nhận lỡ bản tin WebSocket, `GroupCallService.refreshIncomingGroupRoster()` gọi `ContactService.readContactPresence()` để đọc Presence của UUID chủ phòng qua Chatd. Lượt đọc chạy nền khi nhận INVITE, nghe máy hoặc kết nối lại socket và thử lại tối đa một lần. `wazoEventHandler.js` bỏ kết quả thuộc cuộc gọi đã kết thúc hoặc cũ hơn WebSocket. Nếu host phát `RINGING_GROUP` mới bỏ chính máy nhận, màn gọi đến gỡ danh sách xem trước và giữ revision mới. Host Web chờ công bố `RINGING_GROUP` trước khi gửi INVITE đầu tiên của nhóm đã lưu và trước khi quay các nhánh mời thêm.
+
+Khi SDK báo một nhánh vừa nghe, host dùng SIP ID để chờ đúng thông tin của nhánh đó từ Calld. Nếu yêu cầu đến khi lần đồng bộ trước chưa xong thì host chạy thêm một lượt. Nếu Calld xác nhận người nghe nhưng không ghép được sau 12 giây thì Web thu hồi riêng nhánh đó. Trong lúc tạo hội nghị, sự kiện kết thúc kênh chính được giữ đến khi có kết quả, vì kênh cũ có thể đóng khi chuyển vào ConfBridge.
 
 ### Các nhánh được tạo và ghép ra sao
 

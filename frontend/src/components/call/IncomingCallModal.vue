@@ -46,14 +46,29 @@
           class="incoming-group-preview"
           :aria-label="t('incomingUi.groupPreview')"
         >
-          <li v-for="member in groupPreview" :key="member.extension" class="incoming-group-member">
+          <li
+            v-for="member in rosterPreview.visibleMembers"
+            :key="member.extension"
+            class="incoming-group-member"
+          >
             <UserAvatar
               class="incoming-member-avatar"
               :name="member.name"
               :email="member.email"
               size="org"
             />
-            <span :title="member.name">{{ member.name }}</span>
+            <span class="incoming-member-name" :title="member.name">{{ member.name }}</span>
+          </li>
+          <li v-if="rosterPreview.hiddenMemberCount" class="incoming-group-member">
+            <button
+              type="button"
+              class="incoming-members-more"
+              aria-haspopup="dialog"
+              :aria-label="t('callUi.showMoreMembers', { count: rosterPreview.hiddenMemberCount })"
+              @click="openMemberList"
+            >
+              {{ '+' + rosterPreview.hiddenMemberCount }}
+            </button>
           </li>
         </ul>
 
@@ -90,6 +105,31 @@
             <span class="action-text text-accept">{{ t('incomingUi.answer') }}</span>
           </div>
         </div>
+
+        <dialog
+          ref="memberDialog"
+          class="incoming-member-dialog"
+          :aria-label="t('incomingUi.groupPreview')"
+          @close="clearMemberList"
+        >
+          <header class="incoming-member-dialog-header">
+            <h2>{{ t('incomingUi.groupPreview') }}</h2>
+            <button type="button" :aria-label="t('common.close')" @click="closeMemberList">
+              <UiIcon name="close" />
+            </button>
+          </header>
+          <ul v-if="memberListOpen" class="incoming-member-list">
+            <li v-for="member in groupPreview" :key="member.extension">
+              <UserAvatar
+                class="incoming-member-avatar"
+                :name="member.name"
+                :email="member.email"
+                size="org"
+              />
+              <span>{{ member.name }}</span>
+            </li>
+          </ul>
+        </dialog>
       </div>
     </div>
   </transition>
@@ -99,9 +139,10 @@
 import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
-import { computed, watch, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import { callToneService } from '@/services/audio/audioService.js'
 import { getAvatarInitials, getAvatarColor } from '@/utils/avatar.js'
+import { getCallRosterPreview } from '@/utils/callPolicy.js'
 
 const props = defineProps({
   isOpen: {
@@ -116,6 +157,30 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['accept', 'reject', 'timeout'])
+
+const memberDialog = ref(null)
+const memberListOpen = ref(false)
+
+/** Tính bốn ô xem trước của đồng nghiệp. Avatar lớn của người gọi nằm ngoài hàng này. */
+const rosterPreview = computed(() => getCallRosterPreview(props.groupPreview))
+
+/** Mở danh sách lời mời, dùng dialog native để hỗ trợ bàn phím và đóng bằng Escape. */
+function openMemberList() {
+  if (!memberDialog.value || memberDialog.value.open) return
+  memberListOpen.value = true
+  memberDialog.value.showModal()
+}
+
+/** Dỡ danh sách khi đóng để chỉ tải avatar ngoài phần xem trước khi cần. */
+function clearMemberList() {
+  memberListOpen.value = false
+}
+
+/** Đóng danh sách khi người nhận muốn quay về màn nghe hoặc cuộc gọi kết thúc. */
+function closeMemberList() {
+  if (memberDialog.value?.open) memberDialog.value.close()
+  clearMemberList()
+}
 
 /** Trích tên hiển thị người gọi đến, fallback sang số máy lẻ khi thiếu tên. */
 function resolveCallerName() {
@@ -168,12 +233,14 @@ function handleAccept() {
 /** Phát yêu cầu từ chối lên App/service và dừng chuông đến; âm báo cúp máy do CallService phát một lần. */
 function handleReject() {
   clearIncomingRingState()
+  closeMemberList()
   emit('reject', props.callData)
 }
 
 /** Báo cuộc gọi đến hết thời gian chờ để App/service ghi nhận missed, dọn nhánh và phát âm báo một lần. */
 function handleTimeout() {
   clearIncomingRingState()
+  closeMemberList()
   emit('timeout', props.callData)
 }
 
@@ -188,14 +255,17 @@ function handleIncomingModalVisibility(isModalOpen) {
     ringTimer = setTimeout(handleTimeout, 30000)
   } else {
     clearIncomingRingState()
+    closeMemberList()
   }
 }
 
 watch(() => props.isOpen, handleIncomingModalVisibility, { immediate: true })
+watch(() => props.callData, closeMemberList)
 
 /** Thu hồi bộ đếm đổ chuông và dừng chuông nếu modal bị unmount trong lúc đang đổ chuông. */
 function cleanupIncomingModalOnUnmount() {
   clearIncomingRingState()
+  closeMemberList()
 }
 
 onUnmounted(cleanupIncomingModalOnUnmount)
@@ -210,12 +280,15 @@ onUnmounted(cleanupIncomingModalOnUnmount)
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 12px;
   z-index: 9999;
 }
 
 .incoming-call-card {
-  width: 90%;
-  max-width: 360px;
+  width: 100%;
+  max-width: 376px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   background: #ffffff;
   border-radius: 28px;
   padding: 28px 24px 32px 24px;
@@ -290,6 +363,7 @@ onUnmounted(cleanupIncomingModalOnUnmount)
   position: relative;
   width: 120px;
   height: 120px;
+  flex-shrink: 0;
   margin: 0 auto 18px auto;
   display: flex;
   align-items: center;
@@ -347,34 +421,130 @@ onUnmounted(cleanupIncomingModalOnUnmount)
 
 .incoming-group-preview {
   display: flex;
-  justify-content: safe center;
-  gap: 12px;
+  flex-shrink: 0;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
   margin: -12px 0 24px;
   padding: 2px 2px 8px;
-  overflow-x: auto;
   list-style: none;
 }
 
 .incoming-group-member {
   display: grid;
-  flex: 0 0 68px;
+  flex: 0 0 calc((100% - 18px) / 4);
+  align-content: start;
   justify-items: center;
   gap: 6px;
   min-width: 0;
   font-size: 0.75rem;
 }
 
-.incoming-member-avatar {
-  width: 36px;
-  height: 36px;
+.incoming-group-member .incoming-member-avatar,
+.incoming-members-more {
+  width: min(44px, 100%);
+  height: auto;
+  aspect-ratio: 1;
 }
 
-.incoming-group-member > span {
-  width: 100%;
+.incoming-members-more,
+.incoming-member-dialog-header button {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid #93baf0;
+  border-radius: 50%;
+  background: #eaf3ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.incoming-members-more:hover,
+.incoming-member-dialog-header button:hover {
+  background: #dbeafe;
+}
+
+.incoming-members-more:focus-visible,
+.incoming-member-dialog-header button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.incoming-member-avatar {
+  width: 44px;
+  height: 44px;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.incoming-member-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
   text-align: center;
+}
+
+.incoming-member-dialog {
+  box-sizing: border-box;
+  width: min(340px, calc(100% - 32px));
+  max-height: min(440px, calc(100dvh - 32px));
+  margin: auto;
+  padding: 16px;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #fff;
+  color: #1e293b;
+  box-shadow: 0 16px 48px rgb(15 23 42 / 30%);
+}
+
+.incoming-member-dialog::backdrop {
+  background: rgb(15 23 42 / 45%);
+}
+
+.incoming-member-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.incoming-member-dialog-header h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.incoming-member-dialog-header button {
+  flex: 0 0 32px;
+  height: 32px;
+}
+
+.incoming-member-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.incoming-member-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.incoming-member-list .incoming-member-avatar {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
 }
 
 .caller-name {
@@ -418,6 +588,7 @@ onUnmounted(cleanupIncomingModalOnUnmount)
 .action-footer {
   width: 100%;
   display: flex;
+  flex-shrink: 0;
   justify-content: space-around;
   align-items: center;
   padding: 0 10px;

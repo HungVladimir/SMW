@@ -17,7 +17,7 @@
             :aria-label="t('callUi.memberList')"
           >
             <li
-              v-for="member in visibleMembers"
+              v-for="member in rosterPreview.visibleMembers"
               :key="member.key"
               class="call-member"
               :class="{
@@ -34,15 +34,17 @@
               />
               <span class="call-member-name" :title="member.label">{{ member.label }}</span>
             </li>
-            <li v-if="hiddenMemberCount" key="more" class="call-member">
+            <li v-if="rosterPreview.hiddenMemberCount" key="more" class="call-member">
               <button
                 type="button"
                 class="call-members-more"
                 aria-haspopup="dialog"
-                :aria-label="t('callUi.showMoreMembers', { count: hiddenMemberCount })"
+                :aria-label="
+                  t('callUi.showMoreMembers', { count: rosterPreview.hiddenMemberCount })
+                "
                 @click="openMemberList"
               >
-                {{ '+' + hiddenMemberCount }}
+                {{ '+' + rosterPreview.hiddenMemberCount }}
               </button>
             </li>
           </TransitionGroup>
@@ -121,10 +123,12 @@ import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, onDeactivated, ref, watch } from 'vue'
-import { isGroupCallDisplayed, normalizeExtension } from '@/utils/callPolicy.js'
+import {
+  getCallRosterPreview,
+  isGroupCallDisplayed,
+  normalizeExtension,
+} from '@/utils/callPolicy.js'
 import { resolveCallParticipantName } from '@/utils/contactMapper.js'
-
-const MAX_VISIBLE_MEMBERS = 4
 
 /** Khung trình bày cuộc gọi; chỉ phát lệnh lên view, không gọi SDK/API. */
 const props = defineProps({
@@ -296,13 +300,8 @@ const callMembers = computed(function buildCallMembers() {
   ]
 })
 
-/** Chỉ hiện tối đa bốn avatar trên màn gọi. Dialog dùng toàn bộ danh sách. */
-const visibleMembers = computed(() => callMembers.value.slice(0, MAX_VISIBLE_MEMBERS))
-
-/** Đếm số người phải mở danh sách mới xem được. */
-const hiddenMemberCount = computed(() =>
-  Math.max(0, callMembers.value.length - MAX_VISIBLE_MEMBERS),
-)
+/** Tính bốn ô trên màn đàm thoại. Hộp thoại xem thêm dùng toàn bộ danh sách. */
+const rosterPreview = computed(() => getCallRosterPreview(callMembers.value))
 
 /** Tìm tên của người đang được mời, dùng máy lẻ khi danh bạ chưa có tên. */
 function formatPendingMember(extension) {
@@ -439,6 +438,11 @@ onDeactivated(closeMemberList)
 .calls-view .call-roster-enter-from {
   opacity: 0;
   transform: translateY(4px);
+}
+
+/* Nhường ô ngay khi chuyển từ bốn avatar sang ba avatar và nút +N, hoặc ngược lại. */
+.calls-view .call-roster-leave-active {
+  display: none;
 }
 
 .calls-view .call-member-avatar,

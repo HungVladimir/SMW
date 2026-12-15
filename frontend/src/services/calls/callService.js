@@ -596,24 +596,28 @@ export class CallService {
     // đổi state.
     if (!this._matchesManagedSession(session, this.currentCallSession)) return false
 
-    this.groupCallService.clearPrimaryInviteTimeout()
-    if (this.groupCallService.deferInitialPrimaryTermination(reason, session)) return true
-    if (!this.groupCallService.state.activeAdhocConferenceId)
-      this.groupCallService.releaseGroupAudio(session)
-
-    if (this.groupCallService.state.secondaryCallSessions.size > 0) {
-      this._promoteSecondaryLegToPrimary()
+    const group = this.groupCallService
+    group.clearPrimaryInviteTimeout()
+    if (group.deferInitialPrimaryTermination(reason, session)) return true
+    const sipId = this.getSipSessionId(session)
+    // Calld có thể báo kết thúc kênh cũ trước ACK tạo phòng. Chờ ACK để tránh nâng nhầm máy
+    // đang đổ chuông lên làm nhánh chính trong lúc host được chuyển vào ConfBridge.
+    if (sipId && group.isCreatingConference && this.answeredSipIds.has(sipId)) {
+      group._pendingConferenceTerminations.set(sipId, { reason, session })
       return true
     }
 
-    if (
-      this.groupCallService.state.activeAdhocConferenceId &&
-      this.groupCallService.isAnyParticipantConnected()
-    ) {
+    if (group.state.activeAdhocConferenceId && group.isAnyParticipantConnected()) {
       logger.info(
         'CALL',
         'Nhánh chính WebRTC chuyển trạng thái nhưng cuộc gọi nhóm vẫn đang kết nối thành viên. Duy trì cuộc gọi.',
       )
+      return true
+    }
+
+    group.releaseGroupAudio(session)
+    if (group.state.secondaryCallSessions.size > 0) {
+      this._promoteSecondaryLegToPrimary()
       return true
     }
 

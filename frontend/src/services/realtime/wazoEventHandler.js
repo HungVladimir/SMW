@@ -585,11 +585,9 @@ function handleConferenceEvent(context, name, data) {
     )
       group.activeAdhocConferenceId = String(conferenceId)
   }
-  // Đối chiếu ID nhánh/hội nghị hiện tại; không dùng sự kiện hoặc kết quả của cuộc gọi khác để đổi
-  // state.
+  // Chỉ kết thúc khi hội nghị hiện tại thực sự bị xóa, kể cả trên máy host đang giữ nhánh chính.
   if (
     name === 'adhoc_conference_deleted' &&
-    !group.isGroupHost &&
     group.activeAdhocConferenceId &&
     String(group.activeAdhocConferenceId) === String(conferenceId)
   )

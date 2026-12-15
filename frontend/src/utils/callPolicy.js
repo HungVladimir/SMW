@@ -1,5 +1,17 @@
 import { t } from '@/i18n/index.js'
 
+const CALL_ROSTER_SLOT_LIMIT = 4
+
+/** Chia hàng danh sách cuộc gọi thành tối đa bốn ô, dành ô cuối cho nút +N khi có người bị ẩn. */
+export function getCallRosterPreview(members) {
+  const visibleCount =
+    members.length > CALL_ROSTER_SLOT_LIMIT ? CALL_ROSTER_SLOT_LIMIT - 1 : members.length
+  return {
+    visibleMembers: members.slice(0, visibleCount),
+    hiddenMemberCount: members.length - visibleCount,
+  }
+}
+
 /** Mở màn nhóm đã lưu ngay lúc gọi; cuộc gọi 1–1 chỉ đổi màn khi Calld xác nhận ghép. */
 export function isGroupCallDisplayed(call, group) {
   if (group.isGroupHost) return Boolean(call?.savedGroupName || group.conferenceConfirmed)

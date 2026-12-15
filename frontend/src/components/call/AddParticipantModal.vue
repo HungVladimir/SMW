@@ -78,8 +78,10 @@
               type="checkbox"
               :checked="isSelected(c)"
               :disabled="!canToggleContact(c)"
+              :aria-label="directoryContactName(c)"
               @click.stop="toggleContact(c)"
             />
+            <UiIcon name="selection-check" class="add-item-checkmark" />
           </div>
           <UserAvatar
             class="add-item-avatar"
@@ -472,10 +474,51 @@ const confirmAddParticipants = () => {
   background: #eff6ff;
 }
 
+.calls-view .add-item-checkbox {
+  display: grid;
+  flex: 0 0 20px;
+  place-items: center;
+  position: relative;
+}
+
 .calls-view .add-item-checkbox input {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 2px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
   cursor: pointer;
-  width: 16px;
-  height: 16px;
+}
+
+.calls-view .add-item-checkbox input:checked {
+  border-color: #2563eb;
+  background: #2563eb;
+  box-shadow: 0 1px 3px rgb(37 99 235 / 35%);
+}
+
+.calls-view .add-item-checkbox input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.calls-view .add-item-checkbox input:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.calls-view .add-item-checkmark {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  color: #fff;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.calls-view .add-item-checkbox input:checked + .add-item-checkmark {
+  visibility: visible;
 }
 
 .calls-view .add-item-avatar {

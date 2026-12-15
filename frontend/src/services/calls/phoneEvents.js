@@ -268,8 +268,7 @@ function createCallAcceptedHandler(callService) {
       callService.groupCallService.state.isGroupCall &&
       callService.groupCallService.state.isGroupHost
     ) {
-      callService.groupCallService.syncActiveCallsToAdhocConference()
-      callService.groupCallService.scheduleConferenceRetry(acceptedEpoch)
+      callService.groupCallService.observeGroupSipAnswer(callSession)
       return
     }
 

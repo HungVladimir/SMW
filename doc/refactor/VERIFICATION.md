@@ -1,5 +1,12 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng lời mời và nhánh nhóm nghe muộn
+
+- Dùng Edge với ảnh PNG mô phỏng ngang, dọc và vuông. Kiểm tra bốn avatar cùng hàng, kích thước 44 × 44 px, ảnh cắt theo tỉ lệ gốc, nhãn và nút nghe/từ chối ở màn 320 px và desktop. Đối chiếu checkbox mời với checkbox chọn đồng nghiệp và thử bấm trực tiếp.
+- Vitest kiểm tra cả màn cuộc gọi đến và màn đàm thoại hiện đủ bốn avatar khi có bốn người, rồi chuyển thành ba avatar và nút `+2` khi có người thứ năm. Danh sách đầy đủ cập nhật theo số người còn lại. Màn đổ chuông có mười người trong hàng xem trước hiển thị `+7` và tự đóng danh sách khi hết thời gian đổ chuông.
+- Vitest kiểm tra nạp tên D khi D còn đang được mời, nhóm đã lưu có C nghe sau B trong lúc Calld chậm, sự kiện kết thúc kênh chính trước ACK, D hết 30 giây, và nhánh C được thu hồi riêng khi ghép thất bại. Kiểm tra xóa hội nghị chỉ có hiệu lực khi khớp đúng ID.
+- `npm --prefix frontend run check` đạt 333 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt. Kiểm thử SIP và Calld dùng mô phỏng, chưa đo âm thanh trên tổng đài công ty.
+
 ## Kiểm chứng tìm nhóm đã lưu theo tên
 
 - Kiểm tra từ khóa thiếu dấu hoặc viết hoa, kết quả rỗng, xóa từ khóa, focus bàn phím và số lần gọi API. Thử bố cục ở 320, 390 và 1280 px trên Edge với tiếng Việt, Anh và Hàn, đồng thời mở và đóng form tạo nhóm sau khi lọc.

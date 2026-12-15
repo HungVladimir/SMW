@@ -1,5 +1,12 @@
 # Nhật ký refactor SmartCall Web
 
+## Hiển thị lời mời và ghép nhánh nghe muộn trong cuộc gọi nhóm
+
+- Checkbox trong hộp mời dùng cùng kích thước và dấu tích với bộ chọn đồng nghiệp. Màn cuộc gọi đến và màn đàm thoại đều có tối đa bốn ô trong hàng danh sách. Từ năm người trở lên, hàng hiện ba avatar và nút `+N` mở toàn bộ danh sách. Màn cuộc gọi đến hiển thị riêng avatar lớn của người gọi ở phía trên.
+- Máy thành viên tra danh bạ từ lúc có lời mời để dòng Đang mời cập nhật tên và ảnh. Người đang đổ chuông chỉ được tính vào nhóm sau xác nhận ghép từ Calld.
+- Host giữ yêu cầu đồng bộ đến trong lúc đang xử lý và thử lại khi Calld chưa trả đủ nhánh. Chờ tối đa 12 giây để ghép nhánh phụ đã xác nhận, sau đó thu hồi riêng nhánh chưa ghép. Cuộc đang nói chuyện và timeout 30 giây của người chưa trả lời vẫn theo từng nhánh.
+- Trong lúc chờ ACK tạo phòng, host giữ lại sự kiện kết thúc kênh chính để tránh chuyển nhầm sang nhánh đang đổ chuông. Sự kiện xóa phòng kết thúc cuộc gọi khi ID khớp hội nghị hiện tại.
+
 ## Tìm nhóm đã lưu theo tên
 
 - Tab Gọi nhóm có ô tìm kiếm cạnh nút Tạo nhóm, dùng cùng kiểu ô nhập và icon với Danh bạ. Web lọc danh sách đã tải theo một phần tên, bỏ qua chữ hoa và dấu tiếng Việt. Xóa từ khóa sẽ hiện lại toàn bộ danh sách.
@@ -116,7 +123,7 @@
 
 ## Avatar thành viên trong màn đàm thoại
 
-- Màn gọi 1–1 hiện avatar của mình và người bên kia. Màn gọi nhóm lấy danh sách đã kết nối từ snapshot, hiện tối đa bốn avatar và nút `+N` để mở toàn bộ danh sách. Người đang được mời hiện riêng và chưa tính vào số đã kết nối.
+- Màn gọi 1–1 hiện avatar của mình và người bên kia. Màn gọi nhóm lấy danh sách đã kết nối từ snapshot và hiện tối đa bốn ô, tính cả nút `+N` khi có thêm người. Người đang được mời hiện riêng và chưa tính vào số đã kết nối.
 - `CallsView` dùng danh bạ hiện có để bổ sung tên và ảnh cho thành viên mới. Part chỉ xuất hiện trong popup cuộc gọi đến, giúp nhận diện người gọi trước khi nghe máy.
 - Hàng avatar và danh sách mở bằng `+N` tải ảnh gốc `org` để ảnh rõ hơn trong khung tròn.
 - Hàng avatar giữ định danh theo máy lẻ khi chuyển từ gọi 1–1 sang nhóm. Thành viên đã có trượt vào vị trí mới, thành viên mới hiện dần, tôn trọng thiết lập giảm chuyển động của trình duyệt.

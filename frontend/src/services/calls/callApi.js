@@ -48,6 +48,7 @@ export class CallControlApi {
           'X-Auth-Token': token,
           Accept: 'application/json',
         },
+        signal: AbortSignal.timeout(3000),
       })
       // Chỉ sử dụng response HTTP thành công; mã lỗi đi qua nhánh xử lý thất bại thay vì báo thành
       // công giả.

@@ -298,16 +298,21 @@ const mobileTab = ref('dialer')
  */
 const contacts = computed(() => contactService.getKnownContacts())
 
-/** Đọc máy lẻ đã vào nhóm để nạp hồ sơ, kể cả khi người dùng chưa mở danh bạ. */
-function readConnectedGroupExtensions() {
+/** Đọc cả máy đang mời và đã nối, kể cả khi hai người vẫn đang thấy màn gọi 1–1. */
+function readGroupProfileExtensions() {
   const call = callState.activeCall
   const group = groupCallService.state
-  if (!call || !(call.isGroupCall || group.isGroupCall)) return []
-  return [...(call.groupConnectedExtensions || group.groupConnectedExtensions || [])]
+  if (!call) return []
+  return [
+    ...new Set([
+      ...(call.groupConnectedExtensions || group.groupConnectedExtensions || []),
+      ...(call.groupPendingExtensions || group.groupPendingExtensions || []),
+    ]),
+  ]
 }
 
-/** Tra tên và ảnh nền cho người mới vào nhóm, dùng lại cache và API danh bạ hiện có. */
-async function hydrateConnectedGroupProfiles([call, extensions], [previousCall, previous = []]) {
+/** Tra tên và ảnh ngay khi người mới được mời để máy thành viên có thể hiện tên trước khi ghép. */
+async function hydrateGroupProfiles([call, extensions], [previousCall, previous = []]) {
   const context = captureSessionContext()
 
   /** Chỉ tra người mới của cuộc gọi hiện tại, không tra lại mình hoặc người đã có trong nhóm. */
@@ -336,14 +341,18 @@ async function hydrateConnectedGroupProfiles([call, extensions], [previousCall, 
 
   // Lượt tra chậm không được gửi thêm yêu cầu cho cuộc gọi hoặc phiên đã đóng.
   if (call !== callState.activeCall || !isSessionContextCurrent(context)) return
-  const connected = readConnectedGroupExtensions()
+  const currentMembers = readGroupProfileExtensions()
 
-  /** Bổ sung email theo UUID cho người còn trong nhóm và chưa có dữ liệu để tải ảnh. */
-  function needsAvatar(member, index) {
-    return connected.includes(newMembers[index]) && isWazoUserUuid(member?.uuid) && !member.email
+  /** Bổ sung tên hoặc email theo UUID cho người vẫn đang được mời hoặc đã được ghép. */
+  function needsProfile(member, index) {
+    return (
+      currentMembers.includes(newMembers[index]) &&
+      isWazoUserUuid(member?.uuid) &&
+      (!member.name || member.nameIsFallback || !member.email)
+    )
   }
 
-  const missingUuids = members.filter(needsAvatar).map((member) => member.uuid)
+  const missingUuids = members.filter(needsProfile).map((member) => member.uuid)
   if (!missingUuids.length) return
   try {
     await contactService.hydrateContactsByUuid(missingUuids)
@@ -352,8 +361,8 @@ async function hydrateConnectedGroupProfiles([call, extensions], [previousCall, 
   }
 }
 
-/** Lấy danh sách hồ sơ bổ sung ngay cả khi người dùng mở màn gọi sau khi nhóm đã kết nối. */
-watch([() => callState.activeCall, readConnectedGroupExtensions], hydrateConnectedGroupProfiles, {
+/** Nạp hồ sơ cả khi người dùng mở màn gọi sau khi đã có một lời mời hoặc đã nối hội nghị. */
+watch([() => callState.activeCall, readGroupProfileExtensions], hydrateGroupProfiles, {
   immediate: true,
 })
 
