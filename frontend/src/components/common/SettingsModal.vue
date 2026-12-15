@@ -1,26 +1,38 @@
 <template>
   <div v-if="isOpen" class="modal-overlay" @click.self="$emit('close')">
-    <div class="modal-card modal-card-lg">
+    <div class="modal-card modal-card-lg" role="dialog" aria-labelledby="settings-dialog-title">
       <div class="modal-head">
         <div class="head-title">
-          <span><UiIcon name="settings" /> {{ t('settingsUi.modalTitle') }}</span>
+          <h2 id="settings-dialog-title">{{ t('settingsUi.modalTitle') }}</h2>
           <small>{{ t('brand.settingsVersion') }}</small>
         </div>
-        <button class="btn-close" :aria-label="t('settingsUi.closeDialog')" @click="$emit('close')">
-          <UiIcon name="close-heavy" />
+        <button
+          type="button"
+          class="btn-close"
+          :aria-label="t('settingsUi.closeDialog')"
+          @click="$emit('close')"
+        >
+          <UiIcon name="close" />
         </button>
       </div>
 
       <!-- Âm thanh & WebRTC (Thiết bị thật từ máy tính) -->
       <div class="st-panel">
         <div class="st-panel-title">
-          <UiIcon name="microphone-text" />
+          <UiIcon name="microphone" />
           <span>{{ t('settingsUi.audio') }}</span>
         </div>
 
         <div class="st-field-group">
-          <label class="st-label">{{ t('settingsUi.microphoneInput') }}</label>
-          <select v-model="selectedMic" class="st-select" @change="restartMicMeter">
+          <label class="st-label" for="settings-microphone">{{
+            t('settingsUi.microphoneInput')
+          }}</label>
+          <select
+            id="settings-microphone"
+            v-model="selectedMic"
+            class="st-select"
+            @change="restartMicMeter"
+          >
             <option v-for="mic in availableMics" :key="mic.deviceId" :value="mic.deviceId">
               {{
                 mic.label ||
@@ -40,17 +52,16 @@
             <div class="mic-meter-bar">
               <div class="mic-meter-fill" :style="{ width: `${micLevel}%` }"></div>
             </div>
-            <span class="meter-status" :class="{ active: isVoiceActive }"
-              ><UiIcon :name="isVoiceActive ? 'status-available' : 'status-idle'" />
-              {{ micStatusText }}</span
-            >
+            <span class="meter-status" :class="{ active: isVoiceActive }">
+              {{ micStatusText }}
+            </span>
           </div>
         </div>
 
         <div class="st-field-group">
-          <label class="st-label">{{ t('settingsUi.speakerOutput') }}</label>
+          <label class="st-label" for="settings-speaker">{{ t('settingsUi.speakerOutput') }}</label>
           <div class="output-row">
-            <select v-model="selectedSpeaker" class="st-select">
+            <select id="settings-speaker" v-model="selectedSpeaker" class="st-select">
               <option value="default">{{ t('settingsUi.defaultSpeaker') }}</option>
               <option v-for="spk in availableSpeakers" :key="spk.deviceId" :value="spk.deviceId">
                 {{
@@ -62,16 +73,24 @@
                 }}
               </option>
             </select>
-            <button class="btn-test-sound" :disabled="testingSpeaker" @click="testSound">
-              <UiIcon name="speaker" /> {{ t('settingsUi.testSpeaker') }}
+            <button
+              type="button"
+              class="btn-test-sound"
+              :disabled="testingSpeaker"
+              @click="testSound"
+            >
+              {{ t('settingsUi.testSpeaker') }}
             </button>
           </div>
         </div>
       </div>
 
       <div class="modal-foot">
-        <button class="btn-secondary" @click="$emit('close')">{{ t('common.close') }}</button>
-        <button class="btn-primary" :disabled="saving" @click="handleSave">
+        <button type="button" class="btn-secondary" @click="$emit('close')">
+          {{ t('common.close') }}
+        </button>
+        <button type="button" class="btn-primary" :disabled="saving" @click="handleSave">
+          <UiIcon name="check" />
           {{ saving ? t('settingsUi.saving') : t('settingsUi.save') }}
         </button>
       </div>
@@ -299,7 +318,8 @@ const handleSave = async () => {
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.55);
+  padding: 12px;
+  background: rgb(15 23 42 / 48%);
   z-index: 2000;
   display: flex;
   align-items: center;
@@ -307,19 +327,24 @@ const handleSave = async () => {
 }
 
 .modal-card {
-  background: white;
-  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 24px);
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 16px 44px rgb(15 23 42 / 24%);
 }
 
 .modal-card-lg {
-  width: 640px;
-  max-width: 95vw;
+  width: min(600px, 100%);
 }
 
 .modal-head {
-  padding: 16px 20px;
+  flex: none;
+  gap: 12px;
+  padding: 16px 22px;
   background: #f8fafc;
   border-bottom: 1px solid #e2e8f0;
   display: flex;
@@ -328,34 +353,48 @@ const handleSave = async () => {
 }
 
 .head-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 700;
+  min-width: 0;
   color: #1e293b;
+}
+
+.head-title h2 {
+  margin: 0;
   font-size: 1rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .head-title small {
-  font-weight: normal;
-  color: #64748b;
+  display: block;
+  margin-top: 2px;
+  color: #52647b;
   font-size: 0.8rem;
 }
 
 .btn-close {
-  background: none;
-  border: none;
+  display: inline-grid;
+  flex: 0 0 36px;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   cursor: pointer;
   font-size: 1.1rem;
-  color: #64748b;
+  color: #475569;
 }
 
 .btn-close:hover {
-  color: #1e293b;
+  background: #e2e8f0;
 }
 
 .st-panel {
-  padding: 20px;
+  min-height: 0;
+  padding: 18px 22px;
+  overflow-y: auto;
 }
 
 .st-panel-title {
@@ -370,8 +409,16 @@ const handleSave = async () => {
   border-bottom: 1px solid #e2e8f0;
 }
 
+.st-panel-title .ui-icon {
+  color: #1d4ed8;
+}
+
 .st-field-group {
   margin-bottom: 16px;
+}
+
+.st-field-group:last-child {
+  margin-bottom: 0;
 }
 
 .st-label {
@@ -384,54 +431,47 @@ const handleSave = async () => {
 
 .st-select {
   width: 100%;
+  min-width: 0;
+  min-height: 40px;
   padding: 8px 12px;
   border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border-radius: 8px;
+  color: #1e293b;
   font-size: 0.9rem;
-  background: white;
-  outline: none;
+  background: #fff;
 }
 
-.st-select:focus {
-  border-color: #1e88e5;
+.st-select:focus-visible,
+.modal-card button:focus-visible {
+  outline: 2px solid #327fdb;
+  outline-offset: 2px;
 }
 
 .output-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-}
-
-.btn-test-sound {
-  background: #1e88e5;
-  color: white;
-  border: none;
-  padding: 6px 14px;
-  border-radius: 6px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
 }
 
 .mic-meter-box {
   background: #0f172a;
-  border-radius: 6px;
-  padding: 10px;
-  display: flex;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(64px, 1fr) minmax(0, auto);
   align-items: center;
-  gap: 10px;
-  margin-top: 6px;
+  gap: 8px 10px;
+  margin-top: 8px;
 }
 
 .meter-text {
-  font-size: 0.75rem;
-  color: #94a3b8;
+  font-size: 0.78rem;
+  color: #cbd5e1;
 }
 
 .mic-meter-bar {
-  flex: 1;
   height: 8px;
-  background: #1e293b;
+  background: #334155;
   border-radius: 4px;
   overflow: hidden;
 }
@@ -444,13 +484,22 @@ const handleSave = async () => {
 }
 
 .meter-status {
-  font-size: 0.75rem;
-  color: #94a3b8;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: end;
+  color: #cbd5e1;
+  font-size: 0.78rem;
   font-weight: 500;
-  min-width: 190px;
-  text-align: right;
-  white-space: nowrap;
-  transition: color 0.2s ease;
+  overflow-wrap: anywhere;
+}
+
+.meter-status::before {
+  content: '';
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
 }
 
 .meter-status.active {
@@ -458,31 +507,84 @@ const handleSave = async () => {
   font-weight: 600;
 }
 
+.meter-status.active::before {
+  background: #4ade80;
+}
+
 .modal-foot {
-  padding: 12px 20px;
+  flex: none;
+  padding: 12px 22px;
   background: #f8fafc;
   border-top: 1px solid #e2e8f0;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
 }
 
-.btn-primary {
-  background: #1e88e5;
-  color: white;
-  border: none;
-  padding: 8px 18px;
-  border-radius: 6px;
+.btn-primary,
+.btn-secondary,
+.btn-test-sound {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
 }
 
-.btn-secondary {
-  background: #94a3b8;
-  color: white;
-  border: none;
-  padding: 8px 18px;
-  border-radius: 6px;
-  cursor: pointer;
+.btn-secondary:hover,
+.btn-test-sound:hover:not(:disabled) {
+  background: #f0f6fd;
+  border-color: #93baf0;
+}
+
+.btn-primary {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #1e40af;
+}
+
+.modal-card button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (max-width: 540px) {
+  .modal-head,
+  .st-panel,
+  .modal-foot {
+    padding-inline: 16px;
+  }
+
+  .mic-meter-box {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .meter-status {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 420px) {
+  .output-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .btn-test-sound {
+    justify-self: start;
+  }
 }
 </style>

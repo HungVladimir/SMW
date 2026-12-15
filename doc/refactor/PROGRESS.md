@@ -1,5 +1,11 @@
 # Nhật ký refactor SmartCall Web
 
+## Đồng bộ giao diện Quản trị và Cài đặt
+
+- Quản trị dùng kiểu tab và màu trạng thái chọn của Danh bạ, tăng tương phản badge chờ duyệt. Trên màn nhỏ, các tab xếp hai cột và nút Thêm người dùng nằm dưới nhóm chọn site.
+- Khung tra cứu trong Quản trị co theo số kết quả, giới hạn vùng cuộn ở danh sách dài để giữ bộ lọc và ô tìm kiếm tại chỗ.
+- Hộp Cài đặt dùng icon nét và kiểu nút của form Thêm người dùng. Trên màn nhỏ, thanh đo mic nằm trên dòng trạng thái. Hộp thoại thấp cho phép cuộn phần thiết bị và giữ các nút Đóng, Lưu trong tầm nhìn.
+
 ## Khôi phục danh sách gọi nhóm khi SIP đến trước Presence
 
 - Máy nhận đọc Presence Chatd của đúng UUID chủ phòng khi nhận INVITE, nghe máy và kết nối lại WebSocket. Mỗi lượt đọc có tối đa một lần thử lại sau 750 ms. Kết quả REST đi qua cùng bộ kiểm tra máy lẻ, thành viên và revision với WebSocket.

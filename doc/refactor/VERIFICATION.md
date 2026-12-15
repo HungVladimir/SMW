@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng giao diện Quản trị và Cài đặt trên màn nhỏ
+
+- Dùng Edge với dữ liệu mô phỏng để kiểm tra Quản trị ở 320, 390 và 1280 px. Kiểm tra tab hai cột, nút Thêm người dùng, form mở ở giữa, khung co khi có một kết quả và vùng cuộn giữ ô tìm kiếm khi có 20 kết quả. Kiểm tra nhãn tab tiếng Việt, Anh và Hàn.
+- Kiểm tra Cài đặt ở 320 và 1280 px, cùng khung cao 400 px để xác nhận thanh mic, trạng thái, cuộn nội dung và nút Lưu đều sử dụng được. Bộ kiểm thử component kiểm tra gửi lựa chọn thiết bị, thử loa và lưu cài đặt bằng thiết bị mô phỏng.
+- `npm --prefix frontend run check` đạt 329 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt.
+
 ## Kiểm chứng khôi phục lời mời khi lỡ Presence qua WebSocket
 
 - Kiểm tra cache chỉ có `GROUP`, SIP đến trước REST mới, Mobile không phát lại WebSocket, người nhận được xác nhận sau khi nghe và người còn chờ giữ ở danh sách riêng.

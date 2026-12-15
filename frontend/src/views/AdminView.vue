@@ -2674,8 +2674,8 @@ onUnmounted(cleanupAdminView)
 
 .admin-view {
   min-height: 100vh;
-  background: #f1f5f9;
-  color: #0f172a;
+  background: #f4f7f9;
+  color: #1e293b;
 }
 
 .admin-login-shell,
@@ -2899,9 +2899,10 @@ onUnmounted(cleanupAdminView)
   display: inline-flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 5px;
+  padding: 6px;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
-  background: #e2e8f0;
+  background: #f8fafc;
   align-self: flex-start;
   max-width: 100%;
 }
@@ -2910,11 +2911,11 @@ onUnmounted(cleanupAdminView)
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  border: 0;
-  border-radius: 9px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
   padding: 9px 16px;
-  background: transparent;
-  color: #475569;
+  background: #fff;
+  color: #334155;
   font-size: 0.9rem;
   font-weight: 600;
   line-height: 1.2;
@@ -2923,19 +2924,39 @@ onUnmounted(cleanupAdminView)
   cursor: pointer;
 }
 
-.admin-main-tab.active {
-  background: #ffffff;
-  color: #1d4ed8;
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+.admin-main-tab:hover,
+.admin-sub-tab:hover,
+.admin-site-pill:hover,
+.admin-site-filter-btn:hover {
+  border-color: #a9bdd7;
+  background: #f0f6fd;
+}
+
+.admin-main-tab:focus-visible,
+.admin-sub-tab:focus-visible,
+.admin-site-pill:focus-visible,
+.admin-site-filter-btn:focus-visible {
+  outline: 2px solid #327fdb;
+  outline-offset: 2px;
+}
+
+.admin-main-tab.active,
+.admin-sub-tab.active,
+.admin-site-pill.active,
+.admin-site-filter-btn.active {
+  border-color: #93baf0;
+  background: #eaf3ff;
+  color: #1d62b2;
 }
 
 .admin-tab-count {
+  flex: 0 0 auto;
   min-width: 22px;
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #cbd5e1;
-  color: #1e293b;
+  background: #f1f5f9;
+  color: #52647b;
   font-size: 0.76rem;
   font-weight: 700;
   display: inline-flex;
@@ -2944,19 +2965,19 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-tab-count.has-pending {
-  background: #f59e0b;
-  color: #ffffff;
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .admin-section {
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
 }
 
 .admin-section-header-row {
@@ -2987,7 +3008,8 @@ onUnmounted(cleanupAdminView)
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .admin-site-selector-label {
@@ -3005,6 +3027,7 @@ onUnmounted(cleanupAdminView)
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
   padding: 4px;
   border-radius: 10px;
   background: #f1f5f9;
@@ -3016,7 +3039,7 @@ onUnmounted(cleanupAdminView)
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 7px;
   padding: 6px 12px;
   background: transparent;
@@ -3029,13 +3052,6 @@ onUnmounted(cleanupAdminView)
   cursor: pointer;
 }
 
-.admin-site-pill.active,
-.admin-site-filter-btn.active {
-  background: #ffffff;
-  color: #1d4ed8;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
-}
-
 .admin-site-digits {
   font-size: 0.74rem;
   font-weight: 500;
@@ -3043,7 +3059,7 @@ onUnmounted(cleanupAdminView)
 }
 
 .admin-site-pill.active .admin-site-digits {
-  color: #3b82f6;
+  color: #1d62b2;
 }
 
 .admin-directory-wrap {
@@ -3054,6 +3070,11 @@ onUnmounted(cleanupAdminView)
 .admin-directory-wrap :deep(.contacts-col) {
   max-width: 100%;
   flex-basis: 100%;
+}
+
+.admin-directory-wrap :deep(.directory-panel) {
+  height: auto;
+  max-height: 580px;
 }
 
 .admin-approval-toolbar {
@@ -3116,12 +3137,6 @@ onUnmounted(cleanupAdminView)
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-}
-
-.admin-sub-tab.active {
-  border-color: #2563eb;
-  background: #eff6ff;
-  color: #1d4ed8;
 }
 
 .admin-sub-badge {
@@ -3418,8 +3433,46 @@ onUnmounted(cleanupAdminView)
     margin: 14px auto;
   }
 
+  .admin-main-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-self: stretch;
+  }
+
+  .admin-main-tab {
+    min-width: 0;
+    min-height: 40px;
+    padding: 8px;
+    gap: 6px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .admin-section {
     padding: 14px;
+  }
+
+  .admin-section-header-row > div:first-child {
+    flex-basis: 100%;
+  }
+
+  .admin-site-selector {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .admin-site-pills {
+    justify-self: start;
+  }
+
+  .admin-site-selector > .admin-user-primary {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
   }
 
   .admin-toolbar-right {
