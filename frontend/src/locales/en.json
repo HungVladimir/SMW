@@ -604,7 +604,7 @@
     "clearDate": "Clear date filter",
     "clearSearch": "Clear search",
     "date": "Date:",
-    "dateFilter": "Filter by date (past month):",
+    "dateFilter": "Filter by date",
     "dateRange": "Filter dates from {start} to {end}",
     "direction": "Direction:",
     "duration": "Duration:",
@@ -621,7 +621,7 @@
     "refreshTitle": "Refresh call history",
     "search": "Search by name, extension, or department…",
     "status": "Status:",
-    "subtitle": "Internal call records (CDR) · View and search the past month"
+    "subtitle": "View and search calls from the past month"
   },
   "incomingUi": {
     "answer": "Answer",

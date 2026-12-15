@@ -547,9 +547,11 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 ## 10 Lịch sử cuộc gọi và bản ghi âm
 
+`HistoryView.vue` dùng cùng kiểu tab, ô tìm kiếm, nút làm mới và icon gọi như `DirectoryPanel.vue` và `ContactCard.vue`. Hàng lịch sử ưu tiên thông tin liên hệ, hiển thị kèm chiều gọi, kết quả, thời điểm và thời lượng. Ở màn hình hẹp, các chi tiết cuộc gọi xuống dòng dưới thông tin liên hệ.
+
 ### Xem lịch sử trong phạm vi 1 tháng
 
-`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory('all', { withinOneMonth: true })` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory('all', 100, forceRefresh, { withinOneMonth: true })`. Trong `finally`, view kiểm tra `if (request === historyRequest)` trước khi đặt `loading.value = false` để phản hồi cũ không tắt spinner của lượt tải mới hơn.
+`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ tab: 'all', forceRefresh, withinOneMonth: true })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Trong `finally`, view kiểm tra `if (request === historyRequest)` trước khi đặt `loading.value = false` để phản hồi cũ không tắt spinner của lượt tải mới hơn.
 
 Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc&from=...` (với `from` từ `getRecentHistoryRange()` có kẹp ngày cuối tháng, ví dụ `2026-03-31` → `2026-02-28`). `isRecordWithinRange()` và bộ lọc `:min`/`:max` trên `input[type="date"]` của `HistoryView` áp dụng thống nhất mốc 1 tháng gần nhất cho danh sách, bộ đếm tab (`ALL`, `INCOMINGS`, `OUTGOINGS`, `MISSED`) và tìm kiếm.
 
@@ -570,7 +572,7 @@ Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&directi
 }
 ```
 
-UI nhận model có `date`, `name`, `extension`, `peerUuid`, `peerEmail`, `dept`, `direction`, `status`, `answered`. Khi lịch sử còn thiếu email hoặc bộ phận trên `peerUuid`, `HistoryView` gọi `contactService.hydrateContactsByUuid()` để bổ sung.
+UI nhận model có `date`, `name`, `extension`, `peerUuid`, `isInternalPeer`, `dept`, `direction`, `status`, `answered`. `HistoryView` gọi `contactService.hydrateContactsByUuid()` để bổ sung tên, email hoặc bộ phận còn thiếu. Với cuộc gọi nội bộ chưa khớp hồ sơ theo UUID và máy lẻ, giao diện dùng số máy của bản ghi, kèm biểu tượng cuộc gọi. Khi hồ sơ hợp lệ đã có, giao diện hiện tên chuẩn và ảnh từ danh bạ. Số ngoài vẫn có thể dùng tên trên CDR.
 
 Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` phân giải khóa thông báo qua `resolveHistoryLoadMessage()` + `localizedError()`, lưu vào `state.loadFailure` (để `historyService.loadError` dịch động qua `translateError()`) và ném lỗi để `HistoryView` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
 

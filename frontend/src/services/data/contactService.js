@@ -465,20 +465,23 @@ export class ContactService {
       target.directorySourceUuid = source.directorySourceUuid
   }
 
-  /** Bổ sung định danh theo lô UUID đã được server cấp; nạp thêm khi cache còn thiếu email hoặc bộ phận. */
+  /** Bổ sung định danh theo lô UUID đã được server cấp khi thiếu tên, email hoặc bộ phận. */
   async hydrateContactsByUuid(uuids) {
     const unique = [...new Set(uuids)].filter(Boolean)
     const context = captureSessionContext()
     const service = this
 
     /**
-     * Giữ lại những UUID chưa có trong cache hoặc đã có nhưng còn thiếu email/bộ phận và chưa
+     * Giữ lại những UUID chưa có trong cache hoặc còn thiếu tên, email hay bộ phận và chưa
      * từng nạp từ /members trong phiên hiện tại.
      */
     function isMissingIdentity(uuid) {
       const cached = service.findContactByUuid(uuid)
       if (!cached) return true
-      return (!cached.email || !cached.dept) && !service.hydratedMemberUuids.has(uuid)
+      return (
+        (!cached.name || cached.nameIsFallback || !cached.email || !cached.dept) &&
+        !service.hydratedMemberUuids.has(uuid)
+      )
     }
 
     for (let offset = 0; offset < unique.length; offset += DIRECTORY_PAGE_SIZE) {

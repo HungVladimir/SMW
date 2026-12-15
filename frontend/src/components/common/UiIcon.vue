@@ -132,6 +132,8 @@
       <path d="M3 11a9 9 0 1 1 2.5 7.2M3 5v6h6" />
       <path d="M12 7v5l3 2" />
     </template>
+    <path v-else-if="name === 'call-inbound'" d="M18 6 6 18m0-8v8h8" />
+    <path v-else-if="name === 'call-outbound'" d="M6 18 18 6M10 6h8v8" />
     <template v-else-if="name === 'people'">
       <circle cx="12" cy="8" r="3.3" />
       <path d="M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2" />
@@ -172,8 +174,6 @@ export const iconGlyphs = Object.freeze({
   'users-text': '👥',
   hourglass: '⏳',
   search: '🔍',
-  'call-inbound': '↙',
-  'call-outbound': '↗',
   favorite: '⭐',
   'favorite-outline': '☆',
   'check-text': '✓',
@@ -221,6 +221,8 @@ const svgIcons = {
   'search-outline': compactOutline,
   'refresh-arrow': compactOutline,
   'history-outline': compactOutline,
+  'call-inbound': compactOutline,
+  'call-outbound': compactOutline,
   people: compactOutline,
   star: compactOutline,
   office: compactOutline,

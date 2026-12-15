@@ -604,7 +604,7 @@
     "clearDate": "Bỏ lọc ngày",
     "clearSearch": "Xóa nội dung tìm kiếm",
     "date": "Ngày:",
-    "dateFilter": "Lọc ngày (1 tháng):",
+    "dateFilter": "Lọc theo ngày",
     "dateRange": "Chỉ hỗ trợ lọc từ {start} đến {end}",
     "direction": "Hướng gọi:",
     "duration": "Thời lượng:",
@@ -621,7 +621,7 @@
     "refreshTitle": "Làm mới danh sách",
     "search": "Tìm theo tên, máy lẻ hoặc phòng ban...",
     "status": "Trạng thái:",
-    "subtitle": "Nhật ký cuộc gọi thoại nội bộ (CDR) · Hỗ trợ xem và tìm kiếm trong 1 tháng gần nhất"
+    "subtitle": "Xem và tìm kiếm cuộc gọi trong 1 tháng gần nhất"
   },
   "incomingUi": {
     "answer": "Nghe máy",

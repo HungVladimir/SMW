@@ -1,5 +1,15 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng giao diện Lịch sử đồng bộ với Gọi điện và Danh bạ
+
+- Đối chiếu hai màn bằng Edge với dữ liệu mô phỏng. Kiểm tra bố cục ở 320, 390 và 1440 px, tab Gọi nhỡ, tìm theo máy lẻ, xóa từ khóa, lọc ngày, bỏ lọc và làm mới.
+- `npm --prefix frontend run check` đạt 316 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt.
+
+## Kiểm chứng tên và giới hạn 50 bản ghi trong Lịch sử
+
+- Kiểm tra CDR của UUID đã xóa kể cả khi số được cấp cho UUID mới, CDR nội bộ thiếu UUID, hồ sơ còn tồn tại và trường hợp số ngoài. Kiểm tra tối đa 50 dòng sau khi ghép 50 CDR với cuộc gọi tạm gần nhất trong RAM.
+- `npm --prefix frontend run check` đạt 316 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt.
+
 ## Kiểm chứng Presence đi trước SIP khi B mời D
 
 - Tái hiện host quay D trước ACK Presence và máy đang đổ chuông mất D khi nhận revision cũ sau SIP. Hai ca đều thất bại trước bản sửa và đạt sau bản sửa. Ca hồi quy cũng xác nhận cúp trong lúc đợi Chatd sẽ không quay SIP sau đó.

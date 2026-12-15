@@ -17,6 +17,10 @@ export function mapCallHistoryRecord(cdr, { myExtension = '', index = 0 } = {}) 
       String(cdr.source_extension || '').trim() === String(myExtension).trim())
   const answered = Boolean(cdr.answered)
   const extension = (outbound ? cdr.destination_extension : cdr.source_extension) || ''
+  const peerUuid = (outbound ? cdr.destination_user_uuid : cdr.source_user_uuid) || ''
+  const internalExtension = outbound
+    ? cdr.destination_internal_extension
+    : cdr.source_internal_extension
   const recordedName = outbound ? cdr.destination_name : cdr.source_name
   const name =
     recordedName ||
@@ -28,7 +32,9 @@ export function mapCallHistoryRecord(cdr, { myExtension = '', index = 0 } = {}) 
     name,
     nameIsFallback: !recordedName,
     extension,
-    peerUuid: (outbound ? cdr.destination_user_uuid : cdr.source_user_uuid) || '',
+    peerUuid,
+    // CDR cũ có thể chỉ còn dấu hiệu nội bộ dù tổng đài không trả UUID của tài khoản đã xóa.
+    isInternalPeer: Boolean(peerUuid || internalExtension || cdr.call_direction === 'internal'),
     dept: '',
     duration: cdr.duration || 0,
     direction: outbound ? 'outbound' : 'inbound',

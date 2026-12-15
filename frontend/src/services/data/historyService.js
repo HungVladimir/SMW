@@ -9,7 +9,7 @@ import {
 } from '../auth/sessionScope.js'
 import { logger } from '../common/loggerService.js'
 
-const DEFAULT_HISTORY_LIMIT = 100
+const DEFAULT_HISTORY_LIMIT = 50
 const LOCAL_PENDING_RETENTION_MS = 5 * 60 * 1000
 
 /** Thêm số 0 ở đầu để các phần ngày/giờ hiển thị đủ hai chữ số. */
@@ -242,7 +242,7 @@ export class HistoryService {
       this.localHistory = []
     }
     const range = withinOneMonth ? getRecentHistoryRange() : null
-    return this._filterList(this.localHistory, tab, range)
+    return this._filterList(this.localHistory, tab, range).slice(0, DEFAULT_HISTORY_LIMIT)
   }
 
   /**
@@ -272,7 +272,7 @@ export class HistoryService {
     // nhầm tập bản ghi không giới hạn từ lượt khởi động nền.
     if (this._fetchingHistoryPromise && this._fetchingFrom === effectiveFrom) {
       const merged = await this._fetchingHistoryPromise
-      return this._filterList(merged, tab, filterRange)
+      return this._filterList(merged, tab, filterRange).slice(0, limit)
     }
 
     const requestGeneration = ++this.historyGeneration
@@ -287,7 +287,8 @@ export class HistoryService {
     })
 
     const list = await this._fetchingHistoryPromise
-    return this._filterList(list, tab, filterRange)
+    // Giới hạn cả sau khi ghép CDR tạm trong RAM, vì danh sách có thể dài hơn phản hồi Call-Logd.
+    return this._filterList(list, tab, filterRange).slice(0, limit)
   }
 
   /**

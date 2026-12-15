@@ -1,33 +1,47 @@
 <template>
   <div class="history-container">
-    <!-- Header Toolbar -->
-    <div class="history-header">
-      <div class="header-left">
-        <h1>{{ t('navigationUi.history') }}</h1>
-        <span class="sub-title">{{ t('historyUi.subtitle') }}</span>
+    <header class="history-header">
+      <h1 id="history-title">{{ t('navigationUi.history') }}</h1>
+      <span>{{ t('historyUi.subtitle') }}</span>
+    </header>
+
+    <section class="history-panel" aria-labelledby="history-title">
+      <div class="history-tabs" role="group" :aria-label="t('historyUi.direction')">
+        <button
+          v-for="tab in historyTabs"
+          :key="tab.id"
+          type="button"
+          :aria-pressed="currentTab === tab.id"
+          @click="currentTab = tab.id"
+        >
+          <UiIcon :name="tab.icon" width="16" height="16" />
+          <span>{{ t(tab.label) }}</span>
+          <span class="tab-badge">{{ counts[tab.id] }}</span>
+        </button>
       </div>
 
-      <div class="header-filters">
-        <!-- Ô tìm kiếm -->
-        <div class="search-box">
-          <UiIcon name="search" class="search-icon" />
+      <div class="history-toolbar">
+        <div class="history-search">
+          <UiIcon name="search-outline" />
           <input
             v-model="searchQuery"
-            type="text"
+            type="search"
+            inputmode="search"
+            :aria-label="t('historyUi.search')"
             :placeholder="t('historyUi.search')"
-            class="search-input"
           />
           <button
             v-if="searchQuery"
-            class="btn-clear-search"
+            type="button"
+            class="btn-clear-filter"
             :aria-label="t('historyUi.clearSearch')"
+            :title="t('historyUi.clearSearch')"
             @click="clearSearchQuery"
           >
-            <UiIcon name="close-heavy" />
+            <UiIcon name="close" width="16" height="16" />
           </button>
         </div>
 
-        <!-- Lọc theo ngày trong phạm vi 1 tháng gần nhất -->
         <div class="date-filter-box">
           <label for="history-filter-date">{{ t('historyUi.dateFilter') }}</label>
           <input
@@ -41,126 +55,99 @@
           />
           <button
             v-if="filterDate"
-            class="btn-clear-date"
+            type="button"
+            class="btn-clear-filter"
+            :aria-label="t('historyUi.clearDate')"
             :title="t('historyUi.clearDate')"
             @click="clearFilterDate"
           >
-            <UiIcon name="close-heavy" />
+            <UiIcon name="close" width="16" height="16" />
           </button>
         </div>
 
-        <!-- Nút làm mới -->
-        <button class="btn-refresh" :title="t('historyUi.refreshTitle')" @click="retryFetchHistory">
-          <UiIcon name="refresh" /> {{ t('historyUi.refresh') }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Navigation Tabs & Bộ lọc trạng thái -->
-    <div class="tabs-toolbar">
-      <div class="tabs-group">
-        <button :class="['tab-btn', { active: currentTab === 'all' }]" @click="currentTab = 'all'">
-          {{ t('common.all') }} <span class="tab-badge">{{ counts.all }}</span>
-        </button>
-
         <button
-          :class="['tab-btn', { active: currentTab === 'incomings' }]"
-          @click="currentTab = 'incomings'"
+          type="button"
+          class="btn-refresh"
+          :aria-label="t('historyUi.refresh')"
+          :title="t('historyUi.refreshTitle')"
+          @click="retryFetchHistory"
         >
-          {{ t('historyUi.inboundTab') }} <span class="tab-badge">{{ counts.incomings }}</span>
-        </button>
-
-        <button
-          :class="['tab-btn', { active: currentTab === 'outgoings' }]"
-          @click="currentTab = 'outgoings'"
-        >
-          {{ t('historyUi.outboundTab') }} <span class="tab-badge">{{ counts.outgoings }}</span>
-        </button>
-
-        <button
-          :class="['tab-btn', { active: currentTab === 'missed' }]"
-          @click="currentTab = 'missed'"
-        >
-          {{ t('historyUi.missedTab') }} <span class="tab-badge danger">{{ counts.missed }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Trạng thái Loading -->
-    <div v-if="loading" class="state-message">
-      <div class="spinner"></div>
-      <p>{{ t('historyUi.loading') }}</p>
-    </div>
-
-    <!-- Trạng thái Lỗi tải dữ liệu khi chưa có bản ghi nào để hiển thị -->
-    <div v-else-if="loadError && calls.length === 0" class="state-message error" role="alert">
-      <div class="empty-icon"><UiIcon name="warning" /></div>
-      <p class="error-title">{{ t('historyUi.errorTitle') }}</p>
-      <p class="error-desc">{{ translateError(loadError, 'historyUi.loadFailed') }}</p>
-      <button class="btn-retry" @click="retryFetchHistory">
-        <UiIcon name="refresh" /> {{ t('common.retry') }}
-      </button>
-    </div>
-
-    <template v-else>
-      <!-- Cảnh báo lỗi làm mới nếu vẫn còn dữ liệu tạm trong RAM -->
-      <div v-if="loadError" class="inline-error-banner" role="alert">
-        <span>{{ translateError(loadError, 'historyUi.loadFailed') }}</span>
-        <button class="btn-retry-inline" @click="retryFetchHistory">
-          {{ t('common.retry') }}
+          <UiIcon name="refresh-arrow" />
         </button>
       </div>
 
-      <!-- Trạng thái Không có dữ liệu -->
-      <div v-if="filteredCalls.length === 0" class="state-message empty">
-        <div class="empty-icon"><UiIcon name="history" /></div>
-        <p v-if="isFilterDateOutOfRange">
-          {{ t('historyUi.outOfRange', displayDateRange) }}
-        </p>
-        <p v-else>{{ t('historyUi.empty') }}</p>
-      </div>
+      <div class="history-results" :aria-busy="loading">
+        <div v-if="loading" class="state-message" role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <p>{{ t('historyUi.loading') }}</p>
+        </div>
 
-      <!-- Danh sách cuộc gọi -->
-      <div v-else class="history-list">
-        <div
-          v-for="call in filteredCalls"
-          :key="call.id"
-          class="history-card"
-          :class="{
-            missed: call.status === 'missed',
-          }"
-        >
-          <div class="history-card-body">
-            <!-- Khối Avatar người gọi -->
-            <div class="avatar-box" :class="call.direction">
-              <UserAvatar
-                class="history-avatar-media"
-                :name="historyName(call)"
-                :email="historyAvatarEmail(call)"
-                size="org"
-                transparent-fallback
-              />
-              <UiIcon
-                name="call-inbound"
-                v-if="call.direction === 'inbound'"
-                class="direction-arrow inbound"
-              />
-              <UiIcon name="call-outbound" v-else class="direction-arrow outbound" />
-            </div>
+        <!-- Dùng thông báo đầy đủ khi lỗi tải xảy ra trước khi có bản ghi đầu tiên. -->
+        <div v-else-if="loadError && calls.length === 0" class="state-message error" role="alert">
+          <UiIcon name="warning-outline" class="state-icon error-icon" />
+          <p class="error-title">{{ t('historyUi.errorTitle') }}</p>
+          <p>{{ translateError(loadError, 'historyUi.loadFailed') }}</p>
+          <button type="button" class="btn-retry" @click="retryFetchHistory">
+            <UiIcon name="refresh-arrow" width="16" height="16" /> {{ t('common.retry') }}
+          </button>
+        </div>
 
-            <!-- Khối Thông tin chi tiết cuộc gọi -->
-            <div class="history-meta">
-              <div class="meta-line">
-                <span class="meta-label">{{ t('historyUi.date') }}</span>
-                <strong class="meta-value date-val">{{ formatHistoryDate(call.date) }}</strong>
+        <template v-else>
+          <!-- Giữ bản ghi tạm và đặt cảnh báo làm mới phía trên danh sách. -->
+          <div v-if="loadError" class="inline-error-banner" role="alert">
+            <UiIcon name="warning-outline" class="error-icon" width="18" height="18" />
+            <span>{{ translateError(loadError, 'historyUi.loadFailed') }}</span>
+            <button type="button" class="btn-retry-inline" @click="retryFetchHistory">
+              {{ t('common.retry') }}
+            </button>
+          </div>
+
+          <div v-if="filteredCalls.length === 0" class="state-message">
+            <UiIcon name="history-outline" class="state-icon" />
+            <p v-if="isFilterDateOutOfRange">{{ t('historyUi.outOfRange', displayDateRange) }}</p>
+            <p v-else>{{ t('historyUi.empty') }}</p>
+          </div>
+
+          <ul v-else class="history-list" role="list">
+            <li v-for="call in filteredCalls" :key="call.id" class="history-card">
+              <div class="avatar-box">
+                <UserAvatar
+                  v-if="showHistoryProfile(call)"
+                  class="history-avatar-media"
+                  :name="historyName(call)"
+                  :email="historyAvatarEmail(call)"
+                  size="org"
+                />
+                <UiIcon v-else name="phone-outline" width="18" height="18" />
               </div>
-              <div class="meta-line">
-                <span class="meta-label">{{ t('historyUi.duration') }}</span>
-                <span class="meta-value duration-val">{{ formatDuration(call.duration) }}</span>
+
+              <div class="contact-info">
+                <strong class="contact-name" :title="historyName(call)">{{
+                  historyName(call)
+                }}</strong>
+                <div class="contact-details">
+                  <span
+                    v-if="call.extension && historyName(call) !== formatHistoryNumber(call)"
+                    class="ext-badge"
+                  >
+                    {{ formatHistoryNumber(call) }}
+                  </span>
+                  <span
+                    v-if="historyDepartment(call)"
+                    class="contact-dept"
+                    :title="historyDepartment(call)"
+                  >
+                    {{ historyDepartment(call) }}
+                  </span>
+                </div>
               </div>
-              <div class="meta-line">
-                <span class="meta-label">{{ t('historyUi.direction') }}</span>
-                <span :class="['direction-tag', call.direction]">
+              <div class="history-details">
+                <span class="call-direction">
+                  <UiIcon
+                    :name="call.direction === 'inbound' ? 'call-inbound' : 'call-outbound'"
+                    width="16"
+                    height="16"
+                  />
                   {{
                     t(
                       call.direction === 'inbound'
@@ -169,44 +156,32 @@
                     )
                   }}
                 </span>
-              </div>
-              <div class="meta-line">
-                <span class="meta-label">{{ t('historyUi.status') }}</span>
-                <span :class="['status-tag', call.status]">
-                  {{ historyStatus(call) }}
-                </span>
-              </div>
-            </div>
-
-            <!-- Khối Tên nhân viên & Máy lẻ nội bộ -->
-            <div class="contact-info">
-              <div class="contact-name">{{ historyName(call) }}</div>
-              <div class="contact-ext">
-                <span class="ext-badge">{{
-                  t('callUi.extension', { extension: call.extension || '---' })
+                <span class="call-result" :class="call.status">{{ historyStatus(call) }}</span>
+                <time
+                  class="call-date"
+                  :datetime="call.date?.replace(' ', 'T')"
+                  :title="t('historyUi.date')"
+                  >{{ formatHistoryDate(call.date) }}</time
+                >
+                <span class="call-duration" :title="t('historyUi.duration')">{{
+                  formatDuration(call.duration)
                 }}</span>
               </div>
-              <div v-if="historyDepartment(call)" class="contact-dept">
-                {{ historyDepartment(call) }}
-              </div>
-            </div>
 
-            <!-- Các nút thao tác nhanh -->
-            <div class="history-actions">
-              <!-- Nút gọi lại nhanh -->
               <button
-                class="btn-action btn-callback"
+                type="button"
+                class="btn-callback"
+                :aria-label="t('historyUi.callBack')"
                 :title="t('historyUi.callBackTitle')"
                 @click="handleCallback(call)"
               >
-                <UiIcon name="phone-text" class="action-icon" />
-                <span class="action-text">{{ t('historyUi.callBack') }}</span>
+                <UiIcon name="phone-outline" width="15" height="15" stroke-width="2" />
               </button>
-            </div>
-          </div>
-        </div>
+            </li>
+          </ul>
+        </template>
       </div>
-    </template>
+    </section>
   </div>
 </template>
 
@@ -231,6 +206,12 @@ const currentTab = ref('all') // 'all' | 'incomings' | 'outgoings' | 'missed'
 const searchQuery = ref('')
 const filterDate = ref('')
 const historyDateRange = ref(getRecentHistoryRange())
+const historyTabs = [
+  { id: 'all', label: 'common.all', icon: 'history-outline' },
+  { id: 'incomings', label: 'historyUi.inboundTab', icon: 'call-inbound' },
+  { id: 'outgoings', label: 'historyUi.outboundTab', icon: 'call-outbound' },
+  { id: 'missed', label: 'historyUi.missedTab', icon: 'phone-outline' },
+]
 
 const calls = ref([])
 
@@ -275,12 +256,27 @@ function resolveMatchedHistoryContact(call) {
   return contact
 }
 
-/** Ưu tiên tên chuẩn (Họ đệm + Tên) từ danh bạ đã khớp UUID/máy lẻ, fallback về tên trên CDR. */
+/** Nhận biết bản ghi nội bộ, kể cả cuộc gọi tạm trong RAM chỉ có UUID của người bên kia. */
+function isInternalHistoryPeer(call) {
+  return Boolean(call.isInternalPeer || call.peerUuid)
+}
+
+/** Hiện ảnh hoặc chữ cái khi đã khớp hồ sơ nội bộ; số ngoài dùng phần hiển thị của CDR. */
+function showHistoryProfile(call) {
+  return !isInternalHistoryPeer(call) || Boolean(resolveMatchedHistoryContact(call))
+}
+
+/** Dùng máy lẻ của chính bản ghi lịch sử khi chưa tìm được hồ sơ. */
+function formatHistoryNumber(call) {
+  return t('callUi.extension', { extension: call.extension })
+}
+
+/** Ưu tiên tên chuẩn trong danh bạ; máy lẻ nội bộ chưa khớp hồ sơ dùng số từ bản ghi. */
 function historyName(call) {
   const contact = resolveMatchedHistoryContact(call)
   if (contact?.name && !contact.nameIsFallback) return contact.name
-  if (call.name && !call.nameIsFallback) return call.name
-  if (call.extension) return t('callUi.extension', { extension: call.extension })
+  if (!isInternalHistoryPeer(call) && call.name && !call.nameIsFallback) return call.name
+  if (call.extension) return formatHistoryNumber(call)
   return t('logic.history.externalNumber')
 }
 
@@ -295,13 +291,18 @@ function historyStatus(call) {
 
 /** Chỉ ghép bộ phận theo UUID đã khớp với số máy lẻ của bản ghi để tránh nhầm khi đổi chủ. */
 function historyDepartment(call) {
-  return resolveMatchedHistoryContact(call)?.dept || call.dept || ''
+  return (
+    resolveMatchedHistoryContact(call)?.dept || (isInternalHistoryPeer(call) ? '' : call.dept) || ''
+  )
 }
 
-/** Đọc email theo UUID đã khớp với số máy lẻ để nạp avatar đúng người, giữ chữ cái khi lệch chủ. */
+/** Chỉ lấy email của đúng hồ sơ nội bộ đã khớp để nạp ảnh đại diện. */
 function historyAvatarEmail(call) {
-  if (call.peerEmail) return call.peerEmail
-  return resolveMatchedHistoryContact(call)?.email || ''
+  return (
+    resolveMatchedHistoryContact(call)?.email ||
+    (isInternalHistoryPeer(call) ? '' : call.peerEmail) ||
+    ''
+  )
 }
 
 let historyRequest = 0
@@ -312,18 +313,12 @@ function extractCallPeerUuid(call) {
   return isWazoUserUuid(call.peerUuid) ? String(call.peerUuid).trim() : ''
 }
 
-/** Giữ lại UUID hợp lệ chưa có đủ thông tin phòng ban hoặc email trong bộ nhớ hiện tại. */
-function needsContactLookup(uuid) {
-  const contact = uuid && contactService.findContactByUuid(uuid)
-  return Boolean(uuid && (!contact || !contact.dept || !contact.email))
-}
-
-/** Bổ sung hồ sơ (email, bộ phận) theo peerUuid từ backend danh bạ; không tra theo số máy lẻ. */
+/** Đưa UUID hợp lệ cho danh bạ để bổ sung hồ sơ còn thiếu, giữ nguyên định danh trên CDR. */
 const hydrateHistoryContacts = async (list, request, context) => {
-  const missingUuids = [...new Set(list.map(extractCallPeerUuid).filter(needsContactLookup))]
-  if (!missingUuids.length) return
+  const peerUuids = list.map(extractCallPeerUuid).filter(Boolean)
+  if (!peerUuids.length) return
   try {
-    await contactService.hydrateContactsByUuid(missingUuids)
+    await contactService.hydrateContactsByUuid(peerUuids)
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
   } catch (err) {
     // Giữ lịch sử cuộc gọi đang hiển thị nếu nguồn danh bạ tạm thời chưa phản hồi.
@@ -349,7 +344,6 @@ const fetchHistory = async (force = false) => {
   try {
     const list = await historyService.getHistory({
       tab: 'all',
-      limit: 100,
       forceRefresh: force,
       withinOneMonth: true,
     })
@@ -551,535 +545,468 @@ const handleCallback = (call) => {
 
 <style scoped>
 .history-container {
-  padding: 0;
-  max-width: 1200px;
+  --history-line: #e2e8f0;
+  --history-surface: #f8fafc;
+  --history-text: #1e293b;
+  --history-muted: #52647b;
+  --history-blue: #1d62b2;
+  max-width: 1560px;
   margin: 0 auto;
+  padding: 0 16px;
+  color: var(--history-text);
 }
 
-/* Header & Filters */
 .history-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 16px;
   margin-bottom: 20px;
 }
 
-.header-left h1 {
+.history-header h1 {
+  margin: 0 0 4px;
   font-size: 1.5rem;
   font-weight: 700;
-  color: #1e293b;
-  margin: 0 0 4px 0;
 }
 
-.sub-title {
-  font-size: 0.875rem;
+.history-header span {
   color: #64748b;
+  font-size: 0.88rem;
 }
 
-.header-filters {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+.history-panel {
+  border: 1px solid var(--history-line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
 }
 
-.search-box {
-  position: relative;
-  display: flex;
-  align-items: center;
+.history-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 16px 12px;
+  border-bottom: 1px solid var(--history-line);
+  border-radius: 12px 12px 0 0;
+  background: var(--history-surface);
 }
 
-.search-icon {
-  position: absolute;
-  left: 12px;
-  font-size: 0.85rem;
-  color: #94a3b8;
-}
-
-.search-input {
-  width: 280px;
-  padding: 9px 36px 9px 36px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 0.875rem;
-  outline: none;
-  background-color: #fff;
-  transition: all 0.2s;
-}
-
-.search-input:focus {
-  border-color: #0284c7;
-  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
-}
-
-.btn-clear-search {
-  position: absolute;
-  right: 10px;
-  background: none;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
+.history-tabs button,
+.btn-retry,
+.btn-retry-inline,
+.btn-refresh,
+.btn-callback {
+  border: 1px solid var(--history-line);
+  border-radius: 7px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
   font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.btn-clear-date {
-  background: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  color: #64748b;
-  border-radius: 50%;
-  width: 22px;
-  height: 22px;
+.history-tabs button {
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  font-size: 0.75rem;
-  margin-left: 2px;
-  transition: all 0.2s;
-  flex-shrink: 0;
-}
-
-.btn-clear-date:hover {
-  background: #e2e8f0;
-  color: #0f172a;
-}
-
-.date-filter-box {
-  position: relative;
-  display: flex;
-  align-items: center;
   gap: 6px;
-  font-size: 0.85rem;
-  color: #475569;
-}
-
-.date-input {
-  padding: 8px 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 0.85rem;
-  background: #fff;
-  outline: none;
-}
-
-.btn-refresh {
-  padding: 9px 14px;
-  background-color: #f1f5f9;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: #334155;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-refresh:hover {
-  background-color: #e2e8f0;
-  border-color: #94a3b8;
-}
-
-/* Tabs Toolbar */
-.tabs-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: #f8fafc;
+  min-height: 34px;
   padding: 6px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
-  gap: 12px;
 }
 
-.tabs-group {
-  display: flex;
-  gap: 4px;
+.history-tabs button:hover,
+.btn-retry:hover,
+.btn-retry-inline:hover,
+.btn-refresh:hover {
+  border-color: #a9bdd7;
+  background: #f0f6fd;
 }
 
-.tab-btn {
-  padding: 9px 18px;
-  font-size: 0.875rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  border: none;
-  background: transparent;
-  color: #64748b;
-  border-radius: 6px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transition: all 0.2s;
-}
-
-.tab-btn:hover {
-  background: #e2e8f0;
-  color: #1e293b;
-}
-
-/* Nút tab Active */
-.tab-btn.active {
-  background-color: #0284c7;
-  color: #ffffff;
-  box-shadow: 0 2px 6px rgba(2, 132, 199, 0.3);
+.history-tabs button[aria-pressed='true'] {
+  border-color: #93baf0;
+  background: #eaf3ff;
+  color: var(--history-blue);
 }
 
 .tab-badge {
-  font-size: 0.75rem;
-  padding: 2px 6px;
+  min-width: 20px;
+  padding: 1px 5px;
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.1);
-  font-weight: 600;
+  background: #f1f5f9;
+  color: var(--history-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
 }
 
-.tab-btn.active .tab-badge {
-  background: rgba(255, 255, 255, 0.25);
-  color: #fff;
+[aria-pressed='true'] .tab-badge {
+  background: #dbeafe;
+  color: var(--history-blue);
 }
 
-.tab-badge.danger {
-  background: #fee2e2;
-  color: #ef4444;
-}
-
-.tab-btn.active .tab-badge.danger {
-  background: #ef4444;
-  color: #fff;
-}
-
-/* Danh sách cuộc gọi */
-.history-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.history-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 14px 20px;
-  gap: 12px;
-  transition: all 0.2s;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-}
-
-.history-card-body {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  width: 100%;
-}
-
-.history-card:hover {
-  border-color: #cbd5e1;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.07);
-  transform: translateY(-1px);
-}
-
-.history-card.missed {
-  border-left: 4px solid #ef4444;
-}
-
-/* Avatar Box */
-.avatar-box {
-  width: 52px;
-  height: 52px;
-  border-radius: 10px;
-  background-color: #334155;
-  color: #fff;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  flex-shrink: 0;
-}
-
-.avatar-box.inbound {
-  background: linear-gradient(135deg, #0ea5e9, #0284c7);
-}
-
-.avatar-box.outbound {
-  background: linear-gradient(135deg, #6366f1, #4f46e5);
-}
-
-.history-card.missed .avatar-box {
-  background: linear-gradient(135deg, #f87171, #ef4444);
-}
-
-.history-avatar-media {
-  border-radius: inherit;
-  font-size: 0.95rem;
-  font-weight: 700;
-}
-
-.direction-arrow {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  z-index: 2;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  font-size: 0.75rem;
-  font-weight: 800;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid #fff;
-}
-
-.direction-arrow.inbound {
-  background-color: #10b981;
-  color: #fff;
-}
-
-.direction-arrow.outbound {
-  background-color: #3b82f6;
-  color: #fff;
-}
-
-/* History Metadata */
-.history-meta {
+.history-toolbar {
   display: grid;
-  grid-template-columns: auto 1fr;
-  row-gap: 3px;
-  column-gap: 8px;
-  min-width: 240px;
-  font-size: 0.85rem;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'search date refresh';
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 10px;
+  background: var(--history-surface);
 }
 
-.meta-line {
-  display: contents;
+.history-search {
+  grid-area: search;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 20px;
+  background: #fff;
 }
 
-.meta-label {
-  color: #64748b;
-  font-weight: 500;
+.history-search:focus-within {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 3px #dbeafe;
 }
 
-.meta-value {
-  color: #1e293b;
+.history-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
 }
 
-.date-val {
-  font-family: monospace;
-  font-size: 0.85rem;
+.history-search input::-webkit-search-cancel-button {
+  display: none;
 }
 
-.duration-val {
-  font-weight: 600;
-  color: #0284c7;
-}
-
-.direction-tag {
-  font-weight: 600;
-  text-transform: capitalize;
-}
-
-.direction-tag.inbound {
-  color: #059669;
-}
-
-.direction-tag.outbound {
-  color: #2563eb;
-}
-
-.status-tag {
-  font-weight: 600;
-  display: inline-block;
-  padding: 1px 8px;
-  border-radius: 4px;
-  font-size: 0.75rem;
-  width: fit-content;
-}
-
-.status-tag.success {
-  background: #dcfce7;
-  color: #15803d;
-}
-
-.status-tag.missed {
-  background: #fee2e2;
-  color: #dc2626;
-}
-
-.status-tag.declined {
-  background: #fef3c7;
-  color: #d97706;
-}
-
-/* Contact Info Column */
-.contact-info {
-  flex: 1;
-  padding: 0 10px;
-}
-
-.contact-name {
-  font-size: 1rem;
-  font-weight: 700;
-  color: #1e293b;
-  margin-bottom: 4px;
-}
-
-.contact-ext {
-  margin-bottom: 4px;
-}
-
-.ext-badge {
-  display: inline-block;
-  background-color: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: #0284c7;
-}
-
-.contact-dept {
-  font-size: 0.8rem;
-  color: #64748b;
-}
-
-/* History Actions */
-.history-actions {
+.date-filter-box {
+  grid-area: date;
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  color: var(--history-muted);
+  font-size: 0.85rem;
 }
 
-.btn-action {
+.date-input {
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid var(--history-line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--history-text);
+  font: inherit;
+}
+
+.btn-clear-filter,
+.btn-refresh,
+.btn-callback {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+}
+
+.btn-clear-filter {
+  flex: 0 0 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--history-muted);
+  cursor: pointer;
+}
+
+.btn-clear-filter:hover {
+  background: #eaf3ff;
+  color: var(--history-blue);
+}
+
+.btn-refresh {
+  grid-area: refresh;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-size: 1rem;
+}
+
+.history-panel button:focus-visible,
+.date-input:focus-visible {
+  outline: 2px solid #327fdb;
+  outline-offset: 2px;
+}
+
+.history-results {
+  padding: 10px 16px 16px;
+}
+
+.history-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-card {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid #f1f5f9;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.history-card:hover {
+  border-color: var(--history-line);
+  background: var(--history-surface);
+  box-shadow: 0 2px 6px rgb(15 23 42 / 4%);
+}
+
+.avatar-box {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.history-avatar-media {
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+}
+
+.contact-name,
+.contact-dept {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contact-name {
+  font-size: 0.92rem;
+}
+
+.contact-details {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 14px;
-  border-radius: 8px;
-  font-size: 0.85rem;
+  color: var(--history-muted);
+  font-size: 0.74rem;
+}
+
+.contact-details:not(:empty) {
+  margin-top: 4px;
+}
+
+.ext-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #e0f2fe;
+  color: #0369a1;
   font-weight: 600;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition: all 0.2s;
+  white-space: nowrap;
+}
+
+.history-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 3px 10px;
+  align-items: center;
+  color: var(--history-muted);
+  font-size: 0.8rem;
+}
+
+.call-direction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.call-result {
+  grid-row: 2;
+  grid-column: 1;
+  font-size: 0.78rem;
+}
+
+.call-result.success {
+  color: #047857;
+}
+
+.call-result.missed,
+.call-result.declined {
+  color: #b91c1c;
+}
+
+.call-date,
+.call-duration {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.call-duration {
+  font-size: 0.78rem;
 }
 
 .btn-callback {
-  background-color: #ecfdf5;
-  color: #059669;
-  border-color: #a7f3d0;
+  grid-column: 4;
+  grid-row: 1;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: #047857;
 }
 
 .btn-callback:hover {
-  background-color: #059669;
-  color: #fff;
-  border-color: #059669;
+  border-color: #10b981;
+  background: #ecfdf5;
 }
 
-/* Loading, Error & Empty States */
 .state-message {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 28px 12px;
+  color: var(--history-muted);
   text-align: center;
-  padding: 60px 20px;
-  background: #fff;
-  border-radius: 12px;
-  border: 1px solid #e2e8f0;
+  font-size: 0.88rem;
 }
 
-.state-message.error {
-  border-color: #fecaca;
-  background: #fef2f2;
-}
-
-.error-title {
-  margin: 0 0 6px 0;
-  font-size: 1rem;
-  font-weight: 700;
-  color: #b91c1c;
-}
-
-.error-desc {
-  margin: 0 0 16px 0;
-  font-size: 0.9rem;
-  color: #7f1d1d;
-}
-
-.btn-retry {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 16px;
-  border-radius: 8px;
-  border: 1px solid #fca5a5;
-  background: #fff;
-  color: #b91c1c;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-retry:hover {
-  background: #fee2e2;
-}
-
-.inline-error-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  border: 1px solid #fecaca;
-  background: #fef2f2;
-  color: #991b1b;
-  font-size: 0.875rem;
-}
-
-.btn-retry-inline {
-  padding: 5px 12px;
-  border-radius: 6px;
-  border: 1px solid #fca5a5;
-  background: #fff;
-  color: #b91c1c;
-  font-size: 0.8rem;
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
+.state-message p {
+  margin: 0;
 }
 
 .spinner {
-  width: 36px;
-  height: 36px;
-  border: 3px solid #e2e8f0;
-  border-top-color: #0284c7;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #dbeafe;
+  border-top-color: var(--history-blue);
   border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-  margin: 0 auto 16px auto;
 }
 
-@keyframes spin {
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: history-spin 0.7s linear infinite;
+  }
+}
+
+@keyframes history-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-.empty-icon {
-  font-size: 2.5rem;
-  margin-bottom: 12px;
+.state-icon {
+  width: 24px;
+  height: 24px;
 }
 
-@media (max-width: 768px) {
-  .history-card-body {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
+.error-title {
+  color: var(--history-text);
+  font-weight: 700;
+}
+
+.error-icon {
+  color: #b91c1c;
+}
+
+.inline-error-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.85rem;
+}
+
+.btn-retry,
+.btn-retry-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+}
+
+@media (max-width: 960px) {
+  .history-card {
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+
+  .history-details {
+    grid-column: 2 / -1;
+  }
+
+  .btn-callback {
+    grid-column: 3;
+  }
+}
+
+@media (max-width: 540px) {
+  .history-tabs,
+  .history-toolbar,
+  .history-results {
+    padding-inline: 10px;
+  }
+
+  .history-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'search refresh' 'date date';
+    gap: 8px;
+  }
+
+  .history-tabs button {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 3px;
+    padding: 6px 2px;
+    font-size: 0.74rem;
+  }
+
+  .history-tabs button > svg {
+    grid-column: 1;
+    justify-self: end;
+  }
+
+  .history-tabs button > span:first-of-type {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .tab-badge {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: start;
+    min-width: 16px;
+    padding-inline: 3px;
+  }
+
+  .history-card {
+    column-gap: 8px;
+    padding: 10px;
   }
 }
 </style>

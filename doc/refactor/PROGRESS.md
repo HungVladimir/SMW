@@ -1,5 +1,15 @@
 # Nhật ký refactor SmartCall Web
 
+## Đồng bộ giao diện Lịch sử cuộc gọi với Gọi điện và Danh bạ
+
+- Lịch sử dùng cùng màu nền, kiểu chữ, tab, thanh tìm kiếm và nút làm mới với Danh bạ. Mỗi dòng ưu tiên ảnh, tên và máy lẻ, tiếp theo là chiều gọi, kết quả, thời điểm và thời lượng. Nút gọi lại dùng icon điện thoại viền như thẻ liên hệ và có nhãn truy cập.
+- Màn hẹp đưa chi tiết cuộc gọi xuống dưới thông tin liên hệ và giữ nút gọi lại bên phải. Nút lọc ngày, bộ đếm tab và các trạng thái tải, trống, lỗi vẫn hiện trong cùng khung.
+
+## Lịch sử hiển thị 50 cuộc gần nhất và dùng tên danh bạ theo UUID
+
+- Các cuộc gọi nội bộ chỉ hiển thị tên, ảnh cá nhân và bộ phận khi khớp hồ sơ danh bạ theo UUID. Trong lúc chờ tra cứu hoặc khi tài khoản đã xóa, thẻ dùng số máy lẻ cũ. Số ngoài vẫn có thể dùng tên ghi trên CDR.
+- Call-Logd được yêu cầu tối đa 50 bản ghi. HistoryService áp dụng giới hạn lần nữa sau khi ghép cuộc gọi tạm trong RAM, rồi màn Lịch sử dùng cùng tập đó để lọc theo ngày, từ khóa và tab.
+
 ## Thứ tự cập nhật lời mời khi B mời D và C còn đổ chuông
 
 - Host chờ Chatd phản hồi bản tin có đầy đủ người đang mời trước khi quay nhánh SIP phụ, rồi kiểm tra lại thế hệ cuộc gọi. Khi Chatd từ chối hoặc hết thời gian chờ, luồng SIP vẫn có thể tiếp tục.
