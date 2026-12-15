@@ -480,6 +480,8 @@ Hiện accepted handler còn thiếu đối chiếu danh tính cuộc gọi tron
 
 Tab **Gọi nhóm** trong **Gọi điện & Danh bạ** hiển thị nhóm đã lưu và các thao tác Gọi, Sửa, Xóa. Tạo và sửa mở popup với ô tên và bộ chọn thành viên. Danh sách người đã chọn giữ nguyên khi đổi từ khóa. Xóa mở popup xác nhận đúng tên nhóm. Backend xác nhận thành công thì popup đóng, danh sách cập nhật ngay trong tab và toast hiện kết quả. Lỗi thao tác hiển thị trong popup để thử lại. URL cũ `/call-groups` chuyển về tab này.
 
+Ô **Tìm theo tên nhóm** lọc ngay danh sách nhóm đã tải, hỗ trợ gõ tiếng Việt không dấu. Ô tìm đồng nghiệp trong popup tiếp tục phục vụ việc chọn thành viên. Sau khi tạo nhóm thành công, tab xóa từ khóa để hiện nhóm vừa tạo.
+
 Tên lớp hiện tại là GroupCallService, nằm trong services/calls/groupCallService.js. Gọi nhóm không tạo thêm một ứng dụng hoặc một SDK thứ hai. Service này phối hợp với CallService và CallControlApi để quản lý các nhánh thoại/hội nghị. Event conference_deleted chỉ ngắt khi khớp ID hội nghị đang quản lý; participant_joined chỉ gắn ID khi call_id khớp nhánh server hiện tại.
 
 Toast rời nhóm, mời không thành công, không trả lời và báo chủ phòng dùng `GroupCallService.getParticipantLabel()`. Hàm ưu tiên tên danh bạ hoặc tên đã giữ trong phiên gọi, rồi dùng máy lẻ khi chưa có tên. Các thông báo Presence vẫn gửi máy lẻ theo định dạng cũ để máy nhận tự tra tên và dịch.

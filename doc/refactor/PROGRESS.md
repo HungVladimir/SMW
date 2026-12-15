@@ -1,5 +1,14 @@
 # Nhật ký refactor SmartCall Web
 
+## Tìm nhóm đã lưu theo tên
+
+- Tab Gọi nhóm có ô tìm kiếm cạnh nút Tạo nhóm, dùng cùng kiểu ô nhập và icon với Danh bạ. Web lọc danh sách đã tải theo một phần tên, bỏ qua chữ hoa và dấu tiếng Việt. Xóa từ khóa sẽ hiện lại toàn bộ danh sách.
+
+## Giữ ổn định thanh lọc ngày của Lịch sử
+
+- Nút bỏ lọc có viền và nằm trong ô chọn ngày, cạnh icon lịch. Ô đã dành sẵn chỗ cho nút này để khi chọn hoặc bỏ ngày, nhãn giữ một dòng và ô tìm kiếm không đổi chiều rộng.
+- Khi vùng Lịch sử hẹp, nhóm lọc ngày chuyển xuống hàng riêng. Bỏ lọc trả focus về ô ngày để người dùng có thể chọn ngày khác bằng bàn phím.
+
 ## Đồng bộ giao diện Quản trị và Cài đặt
 
 - Quản trị dùng kiểu tab và màu trạng thái chọn của Danh bạ, tăng tương phản badge chờ duyệt. Trên màn nhỏ, các tab xếp hai cột và nút Thêm người dùng nằm dưới nhóm chọn site.

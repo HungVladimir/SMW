@@ -554,6 +554,7 @@
     "callFailed": "Could not start the call. Check availability and try again.",
     "chooseColleagues": "Choose colleagues",
     "chooseFromDirectory": "Choose colleagues from the directory.",
+    "clearSearch": "Clear group search",
     "confirmDelete": "Delete the group {name}?",
     "confirmRemaining": "{notice}. Call the remaining {count} people?",
     "confirmSingle": "Only one person is available. Call this person?",
@@ -577,11 +578,13 @@
     "noAvailableWithReasons": "No members are available. {reasons}",
     "noGroups": "No saved groups",
     "noGroupsHint": "Create a group from the directory to call it in one click.",
+    "noSearchResults": "No groups match your search.",
     "rejected": "Could not invite {reasons}",
     "remove": "Remove from group",
     "removeMember": "Remove {name}",
     "save": "Save group",
     "saved": "Group saved.",
+    "search": "Search by group name",
     "selected": "Selected"
   },
   "headerUi": {

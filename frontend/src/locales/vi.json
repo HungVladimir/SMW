@@ -554,6 +554,7 @@
     "callFailed": "Chưa bắt đầu được cuộc gọi. Kiểm tra trạng thái rồi thử lại.",
     "chooseColleagues": "Chọn đồng nghiệp",
     "chooseFromDirectory": "Chọn đồng nghiệp từ danh bạ.",
+    "clearSearch": "Xóa từ khóa tìm nhóm",
     "confirmDelete": "Xóa nhóm {name}?",
     "confirmRemaining": "{notice}. Tiếp tục gọi {count} người còn lại?",
     "confirmSingle": "Chỉ còn một người khả dụng. Gọi riêng người này?",
@@ -577,11 +578,13 @@
     "noAvailableWithReasons": "Không có thành viên khả dụng. {reasons}",
     "noGroups": "Chưa có nhóm đã lưu",
     "noGroupsHint": "Tạo nhóm từ danh bạ để gọi lại chỉ với một nút.",
+    "noSearchResults": "Không tìm thấy nhóm phù hợp.",
     "rejected": "Không thể mời {reasons}",
     "remove": "Bỏ khỏi nhóm",
     "removeMember": "Bỏ {name}",
     "save": "Lưu nhóm",
     "saved": "Đã lưu nhóm.",
+    "search": "Tìm theo tên nhóm",
     "selected": "Đã chọn"
   },
   "headerUi": {

@@ -554,6 +554,7 @@
     "callFailed": "통화를 시작하지 못했습니다. 상대방 상태를 확인하고 다시 시도해 주세요.",
     "chooseColleagues": "동료 선택",
     "chooseFromDirectory": "연락처에서 동료를 선택하세요.",
+    "clearSearch": "그룹 검색어 지우기",
     "confirmDelete": "{name} 그룹을 삭제하시겠습니까?",
     "confirmRemaining": "{notice}. 나머지 {count}명에게 전화하시겠습니까?",
     "confirmSingle": "통화 가능한 사람이 한 명입니다. 이 사람에게만 전화하시겠습니까?",
@@ -577,11 +578,13 @@
     "noAvailableWithReasons": "통화 가능한 참여자가 없습니다. {reasons}",
     "noGroups": "저장된 그룹이 없습니다",
     "noGroupsHint": "연락처에서 그룹을 만들면 한 번에 전화를 걸 수 있습니다.",
+    "noSearchResults": "검색 조건에 맞는 그룹이 없습니다.",
     "rejected": "초대하지 못한 사용자: {reasons}",
     "remove": "그룹에서 제거",
     "removeMember": "{name}님 제거",
     "save": "그룹 저장",
     "saved": "그룹을 저장했습니다.",
+    "search": "그룹 이름으로 검색",
     "selected": "선택됨"
   },
   "headerUi": {

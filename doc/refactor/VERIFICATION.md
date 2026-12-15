@@ -1,5 +1,15 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tìm nhóm đã lưu theo tên
+
+- Kiểm tra từ khóa thiếu dấu hoặc viết hoa, kết quả rỗng, xóa từ khóa, focus bàn phím và số lần gọi API. Thử bố cục ở 320, 390 và 1280 px trên Edge với tiếng Việt, Anh và Hàn, đồng thời mở và đóng form tạo nhóm sau khi lọc.
+- `npm --prefix frontend run check` đạt 330 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt.
+
+## Kiểm chứng thanh lọc ngày Lịch sử
+
+- Dùng Edge với dữ liệu mô phỏng ở 320, 390, 520, 800 và 1280 px, gồm tiếng Việt, Anh và Hàn. Kiểm tra chọn hoặc bỏ ngày giữ nguyên chiều rộng ô tìm kiếm và chiều cao thanh lọc, nhãn ngày không xuống dòng, nút xóa không chồng lên icon lịch, lọc trả đúng kết quả và focus quay về ô ngày khi xóa.
+- `npm --prefix frontend run check` đạt 329 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt.
+
 ## Kiểm chứng giao diện Quản trị và Cài đặt trên màn nhỏ
 
 - Dùng Edge với dữ liệu mô phỏng để kiểm tra Quản trị ở 320, 390 và 1280 px. Kiểm tra tab hai cột, nút Thêm người dùng, form mở ở giữa, khung co khi có một kết quả và vùng cuộn giữ ô tìm kiếm khi có 20 kết quả. Kiểm tra nhãn tab tiếng Việt, Anh và Hàn.

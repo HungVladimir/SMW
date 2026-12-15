@@ -1,6 +1,28 @@
 <template>
   <section ref="groupList" class="groups-view" tabindex="-1">
-    <header v-if="groups.length" class="groups-header">
+    <header class="groups-header">
+      <div class="group-search" role="search" :aria-label="t('groupsUi.search')">
+        <UiIcon name="search-outline" />
+        <input
+          ref="groupSearchInput"
+          v-model="groupSearchQuery"
+          type="search"
+          inputmode="search"
+          :aria-label="t('groupsUi.search')"
+          :placeholder="t('groupsUi.search')"
+          :disabled="!groups.length"
+        />
+        <button
+          v-if="groupSearchQuery"
+          type="button"
+          class="group-search-clear"
+          :aria-label="t('groupsUi.clearSearch')"
+          :title="t('groupsUi.clearSearch')"
+          @click="clearGroupSearch"
+        >
+          <UiIcon name="close" width="16" height="16" />
+        </button>
+      </div>
       <button
         class="group-button group-primary"
         type="button"
@@ -24,17 +46,12 @@
       <div class="group-emblem"><UiIcon name="users" /></div>
       <h2>{{ t('groupsUi.noGroups') }}</h2>
       <p>{{ t('groupsUi.noGroupsHint') }}</p>
-      <button
-        class="group-button group-primary"
-        type="button"
-        :disabled="busy"
-        @click="createGroup"
-      >
-        <UiIcon name="plus" /> {{ t('groupsUi.create') }}
-      </button>
     </div>
+    <p v-else-if="!visibleGroups.length" class="group-search-empty" role="status">
+      {{ t('groupsUi.noSearchResults') }}
+    </p>
     <div v-else class="group-grid" :aria-busy="loading">
-      <article v-for="group in groups" :key="group.id" class="group-card">
+      <article v-for="group in visibleGroups" :key="group.id" class="group-card">
         <div class="group-card-main">
           <div class="group-emblem"><UiIcon name="users" /></div>
           <div class="group-card-copy">
@@ -220,11 +237,13 @@ import {
 } from '@/services/data/callGroupsService.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { callState } from '@/state/callState.js'
-import { directoryContactName } from '@/utils/contactMapper.js'
+import { directoryContactName, normalizeDirectoryText } from '@/utils/contactMapper.js'
 import { logger } from '@/services/common/loggerService.js'
 
 const emit = defineEmits(['called'])
 const groups = ref([])
+const groupSearchQuery = ref('')
+const groupSearchInput = ref(null)
 const groupList = ref(null)
 const groupDialog = ref(null)
 const editor = ref(null)
@@ -236,6 +255,24 @@ const busy = ref(false)
 const loading = ref(false)
 const notice = ref(null)
 const error = ref(null)
+
+/** Lọc tên nhóm đã tải bằng quy tắc tìm kiếm không dấu của Danh bạ. */
+const visibleGroups = computed(function findGroupsByName() {
+  const keyword = normalizeDirectoryText(groupSearchQuery.value)
+  if (!keyword) return groups.value
+
+  /** Chỉ so tên nhóm để từ khóa trong danh bạ thành viên không làm đổi kết quả. */
+  function matchesGroupName(group) {
+    return normalizeDirectoryText(group.name).includes(keyword)
+  }
+  return groups.value.filter(matchesGroupName)
+})
+
+/** Xóa từ khóa và trả focus về ô tìm kiếm để tiếp tục nhập bằng bàn phím. */
+function clearGroupSearch() {
+  groupSearchQuery.value = ''
+  groupSearchInput.value?.focus()
+}
 
 /** Dịch kết quả kiểm tra thành viên để người dùng đọc và xác nhận trước khi gọi. */
 const noticeText = computed(function buildNoticeText() {
@@ -324,10 +361,14 @@ async function loadGroups() {
     const items = await listCallGroups(authService.getToken())
     if (!stillActive(context, viewVersion) || groupsLoadVersion !== startLoadVersion) return
     groups.value = items
+    if (!items.length) groupSearchQuery.value = ''
   } catch (failure) {
     if (stillActive(context, viewVersion) && groupsLoadVersion === startLoadVersion) {
       logger.error('API', 'Tải danh sách nhóm gọi thất bại:', failure)
-      if (failure?.status === 401 || failure?.status === 403) groups.value = []
+      if (failure?.status === 401 || failure?.status === 403) {
+        groups.value = []
+        groupSearchQuery.value = ''
+      }
       error.value = { cause: failure, key: 'groupsUi.loadFailed' }
     }
   } finally {
@@ -472,8 +513,11 @@ async function saveDraftGroup(draft, context, viewVersion) {
   if (!saved?.id || !Array.isArray(saved.members)) throw new Error('Thiếu thông tin nhóm đã lưu.')
   groupsLoadVersion += 1
   const savedIndex = groups.value.findIndex((group) => group.id === saved.id)
-  if (savedIndex < 0) groups.value.push(saved)
-  else groups.value.splice(savedIndex, 1, saved)
+  if (savedIndex < 0) {
+    groups.value.push(saved)
+    // Bỏ bộ lọc sau khi tạo để nhóm vừa lưu luôn xuất hiện ngay trong danh sách.
+    groupSearchQuery.value = ''
+  } else groups.value.splice(savedIndex, 1, saved)
   clearGroupDraft()
   notifyGroupSavedOrDeleted('groupsUi.saved')
 }
@@ -496,6 +540,7 @@ async function deleteSelectedGroup(group, context, viewVersion) {
   if (result?.deleted !== true) throw new Error('Thiếu xác nhận đã xóa nhóm.')
   groupsLoadVersion += 1
   groups.value = groups.value.filter((item) => item.id !== group.id)
+  if (!groups.value.length) groupSearchQuery.value = ''
   clearGroupDraft()
   notifyGroupSavedOrDeleted('groupsUi.deleted')
 }
@@ -602,10 +647,73 @@ function refreshPresence(contacts, force) {
 }
 .groups-header {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px;
   padding-bottom: 8px;
   margin-bottom: 10px;
   border-bottom: 1px solid var(--group-line);
+}
+.group-search {
+  display: flex;
+  flex: 1 1 136px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 20px;
+  background: #fff;
+}
+.group-search:focus-within {
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 3px #dbeafe;
+}
+.group-search > svg {
+  flex-shrink: 0;
+}
+.group-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+}
+.group-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.group-search-clear {
+  display: inline-grid;
+  flex: 0 0 26px;
+  place-items: center;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--group-muted);
+  cursor: pointer;
+}
+.group-search-clear:hover {
+  background: var(--group-blue-soft);
+  color: var(--group-blue);
+}
+.group-search-clear:focus-visible {
+  outline: 2px solid #327fdb;
+  outline-offset: 2px;
+}
+.group-search-empty {
+  margin: 0;
+  padding: 28px 12px;
+  color: var(--group-muted);
+  text-align: center;
+  font-size: 0.88rem;
 }
 .group-card-copy p {
   margin: 0;

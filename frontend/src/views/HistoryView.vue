@@ -44,25 +44,28 @@
 
         <div class="date-filter-box">
           <label for="history-filter-date">{{ t('historyUi.dateFilter') }}</label>
-          <input
-            id="history-filter-date"
-            v-model="filterDate"
-            type="date"
-            class="date-input"
-            :min="historyDateRange.minDate"
-            :max="historyDateRange.maxDate"
-            :title="t('historyUi.dateRange', displayDateRange)"
-          />
-          <button
-            v-if="filterDate"
-            type="button"
-            class="btn-clear-filter"
-            :aria-label="t('historyUi.clearDate')"
-            :title="t('historyUi.clearDate')"
-            @click="clearFilterDate"
-          >
-            <UiIcon name="close" width="16" height="16" />
-          </button>
+          <div class="date-control">
+            <input
+              id="history-filter-date"
+              ref="filterDateInput"
+              v-model="filterDate"
+              type="date"
+              class="date-input"
+              :min="historyDateRange.minDate"
+              :max="historyDateRange.maxDate"
+              :title="t('historyUi.dateRange', displayDateRange)"
+            />
+            <button
+              v-if="filterDate"
+              type="button"
+              class="btn-clear-filter btn-clear-date"
+              :aria-label="t('historyUi.clearDate')"
+              :title="t('historyUi.clearDate')"
+              @click="clearFilterDate"
+            >
+              <UiIcon name="close" width="16" height="16" />
+            </button>
+          </div>
         </div>
 
         <button
@@ -205,6 +208,7 @@ const loadError = ref(null)
 const currentTab = ref('all') // 'all' | 'incomings' | 'outgoings' | 'missed'
 const searchQuery = ref('')
 const filterDate = ref('')
+const filterDateInput = ref(null)
 const historyDateRange = ref(getRecentHistoryRange())
 const historyTabs = [
   { id: 'all', label: 'common.all', icon: 'history-outline' },
@@ -376,9 +380,10 @@ function clearSearchQuery() {
   searchQuery.value = ''
 }
 
-/** Bỏ chọn ngày lọc để hiển thị toàn bộ bản ghi trong 1 tháng gần nhất. */
+/** Bỏ ngày lọc và trả focus về ô ngày vì nút xóa sẽ biến mất. */
 function clearFilterDate() {
   filterDate.value = ''
+  filterDateInput.value?.focus()
 }
 
 /** Chủ động tải lại toàn bộ lịch sử cuộc gọi từ máy chủ khi bấm Làm mới hoặc Thử lại. */
@@ -572,6 +577,7 @@ const handleCallback = (call) => {
 }
 
 .history-panel {
+  container-type: inline-size;
   border: 1px solid var(--history-line);
   border-radius: 12px;
   background: #fff;
@@ -664,7 +670,8 @@ const handleCallback = (call) => {
   background: #fff;
 }
 
-.history-search:focus-within {
+.history-search:focus-within,
+.date-control:focus-within {
   border-color: #60a5fa;
   box-shadow: 0 0 0 3px #dbeafe;
 }
@@ -687,7 +694,8 @@ const handleCallback = (call) => {
 
 .date-filter-box {
   grid-area: date;
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 11rem);
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -695,13 +703,26 @@ const handleCallback = (call) => {
   font-size: 0.85rem;
 }
 
-.date-input {
+.date-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  min-height: 34px;
-  padding: 4px 8px;
-  border: 1px solid var(--history-line);
-  border-radius: 7px;
+  min-height: 40px;
+  padding: 3px 4px 3px 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
   background: #fff;
+}
+
+.date-input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 4px 4px 8px;
+  border: 0;
+  outline: 0;
+  background: transparent;
   color: var(--history-text);
   font: inherit;
 }
@@ -729,6 +750,13 @@ const handleCallback = (call) => {
   color: var(--history-blue);
 }
 
+.btn-clear-date {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #cbd5e1;
+  background: #fff;
+}
+
 .btn-refresh {
   grid-area: refresh;
   width: 38px;
@@ -737,8 +765,7 @@ const handleCallback = (call) => {
   font-size: 1rem;
 }
 
-.history-panel button:focus-visible,
-.date-input:focus-visible {
+.history-panel button:focus-visible {
   outline: 2px solid #327fdb;
   outline-offset: 2px;
 }
@@ -965,17 +992,19 @@ const handleCallback = (call) => {
   }
 }
 
+@container (max-width: 540px) {
+  .history-toolbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'search refresh' 'date date';
+    gap: 8px;
+  }
+}
+
 @media (max-width: 540px) {
   .history-tabs,
   .history-toolbar,
   .history-results {
     padding-inline: 10px;
-  }
-
-  .history-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'search refresh' 'date date';
-    gap: 8px;
   }
 
   .history-tabs button {
