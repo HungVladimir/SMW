@@ -177,6 +177,7 @@ export class ContactService {
     this.pendingSource = null
     this.extensionChecks = new Map()
     this.presenceRevisions = new Map()
+    this.presenceStatusTimes = new WeakMap()
     this.favoritesCache = null
     this.pendingFavoritesRead = null
     this.favoritesMutationVersion = 0
@@ -1145,6 +1146,40 @@ export class ContactService {
     return p.line_state === 'available' || p.state === 'available' || p.connected === true
   }
 
+  /** Đọc một lô Presence qua cùng API Chatd, giữ nguyên payload và giới hạn thời gian chờ. */
+  async _readPresenceBatch(uuids, fetch, token, signal) {
+    const host = this.authService.host.startsWith('http')
+      ? this.authService.host
+      : `https://${this.authService.host}`
+    const timeout = AbortSignal.timeout(3000)
+    const response = await fetch(
+      `${host}/api/chatd/1.0/users/presences?user_uuid=${uuids.map(encodeURIComponent).join(',')}`,
+      {
+        headers: { 'X-Auth-Token': token, Accept: 'application/json' },
+        cache: 'no-store',
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      },
+    )
+    if (!response.ok || signal?.aborted) return null
+    const { items } = await response.json()
+    if (signal?.aborted) return null
+    const records = Array.isArray(items)
+      ? items
+      : items && typeof items === 'object'
+        ? Object.entries(items).map(([uuid, presence]) => ({ uuid, ...presence }))
+        : []
+    return new Map(records.map((record) => [record?.uuid || record?.user_uuid, record]))
+  }
+
+  /** Đọc trực tiếp Presence của một người để khôi phục lời mời, không ghi đè cache WebSocket. */
+  async readContactPresence(uuid, signal) {
+    const token = this.authService.getToken()
+    // Bỏ tác vụ nếu chưa xác định được người gọi hoặc lượt đọc đã bị hủy.
+    if (!uuid || !token || signal?.aborted) return null
+    const records = await this._readPresenceBatch([uuid], createSessionFetch(), token, signal)
+    return records?.get(uuid) ?? null
+  }
+
   /** Tải trạng thái cho các UUID trong danh bạ theo lô và cập nhật nhãn trạng thái từng liên hệ. */
   async loadPresencesForContacts(
     contacts,
@@ -1159,9 +1194,6 @@ export class ContactService {
     // tạo token thay thế.
     if (!token) return contacts
 
-    const host = this.authService.host.startsWith('http')
-      ? this.authService.host
-      : `https://${this.authService.host}`
     const uuids = [...new Set(contacts.map((contact) => contact.uuid).filter(Boolean))]
     // Lượt kiểm tra trước khi gọi phải thay thế cả request nền đã bắt đầu trước đó.
     if (supersede) for (const uuid of uuids) this.presenceRevisions.set(uuid, Symbol())
@@ -1184,28 +1216,12 @@ export class ContactService {
       for (let offset = 0; offset < uuids.length; offset += DIRECTORY_PAGE_SIZE) {
         if (signal?.aborted) return contacts
         const batch = uuids.slice(offset, offset + DIRECTORY_PAGE_SIZE)
-        const timeout = AbortSignal.timeout(3000)
-        const res = await fetch(
-          `${host}/api/chatd/1.0/users/presences?user_uuid=${batch.map(encodeURIComponent).join(',')}`,
-          {
-            headers: { 'X-Auth-Token': token, Accept: 'application/json' },
-            cache: 'no-store',
-            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-          },
-        )
+        const byUuid = await this._readPresenceBatch(batch, fetch, token, signal)
         if (signal?.aborted) return contacts
-        if (!res.ok) {
+        if (!byUuid) {
           if (invalidateOnFailure) for (const uuid of batch) markUnknown(uuid)
           continue
         }
-        const data = await res.json()
-        if (signal?.aborted) return contacts
-        const items = Array.isArray(data.items)
-          ? data.items
-          : data.items && typeof data.items === 'object'
-            ? Object.entries(data.items).map(([uuid, presence]) => ({ uuid, ...presence }))
-            : []
-        const byUuid = new Map(items.map((item) => [item?.uuid || item?.user_uuid, item]))
         for (const uuid of batch) {
           // Một event hoặc request mới hơn đã cập nhật thì response này không được ghi đè.
           if (pendingRevisions.get(uuid) !== this.presenceRevisions.get(uuid)) continue
@@ -1244,14 +1260,25 @@ export class ContactService {
     })
   }
 
-  /** Ghi snapshot theo thứ tự nhận và giữ trạng thái cho những UUID thực sự cần hiển thị. */
-  storeDirectoryPresence(uuid, record, confirmsState = true) {
+  /** Trả Presence khi chính nội dung status còn mới, tránh dùng lời mời cũ vừa có event đường dây. */
+  getRecentContactPresence(uuid, maxAge) {
+    const presence = this.presences[uuid]
+    const statusTime = presence && this.presenceStatusTimes.get(presence)
+    return Number.isFinite(statusTime) && Date.now() - statusTime <= maxAge ? presence : null
+  }
+
+  /** Ghi snapshot và theo dõi riêng thời điểm nhận status và thời điểm xác nhận kết nối. */
+  storeDirectoryPresence(uuid, record, confirmsState = true, hasNewStatus = true) {
+    const previous = this.presences[uuid]
+    const statusTime = hasNewStatus ? Date.now() : this.presenceStatusTimes.get(previous)
     // Event chỉ mang nội dung status có thể cập nhật nhãn, nhưng không chứng minh kết nối mới.
     if (confirmsState) {
       this.presenceRevisions.set(uuid, Symbol())
       this.state.presenceCheckedAt[uuid] = Date.now()
     }
     this.presences[uuid] = record
+    if (typeof record.status === 'string' && Number.isFinite(statusTime))
+      this.presenceStatusTimes.set(this.presences[uuid], statusTime)
     const contact = this.state.identities.get(uuid)
     if (contact) this.applyDirectoryPresence(contact)
   }
@@ -1263,6 +1290,7 @@ export class ContactService {
       ...this.pendingPresence.keys(),
     ])
     this.pendingPresence.clear()
+    this.presenceStatusTimes = new WeakMap()
     for (const uuid of uuids) {
       this.presenceRevisions.set(uuid, Symbol())
       this.state.presenceCheckedAt[uuid] = -Infinity
@@ -1287,7 +1315,12 @@ export class ContactService {
       ) {
         delete updatedPresence.lines
       }
-      this.storeDirectoryPresence(uuid, updatedPresence, hasPresenceState(presenceRecord))
+      this.storeDirectoryPresence(
+        uuid,
+        updatedPresence,
+        hasPresenceState(presenceRecord),
+        typeof presenceRecord.status === 'string',
+      )
     }
   }
 
@@ -1300,6 +1333,7 @@ export class ContactService {
     this.hydratedMemberUuids.clear()
     this.extensionChecks.clear()
     this.presenceRevisions.clear()
+    this.presenceStatusTimes = new WeakMap()
     this.pendingSource = null
     this.pendingFavoritesRead?.controller?.abort()
     this.pendingFavoritesRead = null

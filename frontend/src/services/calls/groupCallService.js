@@ -13,6 +13,7 @@ const SKIPPABLE_PRIMARY_FAILURES = new Set([
   'TARGET_NOT_FOUND',
   'TARGET_STATUS_UNKNOWN',
 ])
+const GROUP_PRESENCE_RETRY_MS = 750
 
 /** Bỏ qua lỗi promise khi thu hồi nhánh mời bị hủy giữa chừng để không chặn dọn phiên gọi. */
 function ignoreLateInviteHangupError() {
@@ -38,6 +39,7 @@ export class GroupCallService {
     callControlApi,
     phoneAdapter,
     callToneService,
+    readHostGroupPresence,
   }) {
     Object.assign(this, {
       sdk,
@@ -47,6 +49,7 @@ export class GroupCallService {
       callControlApi,
       phoneAdapter,
       callToneService,
+      readHostGroupPresence,
     })
     this.state = createGroupCallState()
     this._adhocRetryCount = 0
@@ -64,6 +67,12 @@ export class GroupCallService {
     this.audibleGroupSipId = ''
     this._groupSnapshotId = ''
     this._groupSnapshotRevision = 0
+    this._groupSnapshotFromCache = false
+    this._groupRosterVersion = 0
+    this._groupRosterSocketSequence = 0
+    this._groupRosterSocketByUuid = new Map()
+    this._lastAppliedRosterSocketSequence = 0
+    this._groupPresenceRead = null
     this._groupSyncRequestIds = new Set()
     this._groupSyncRequestKeys = new Set()
     this._groupSyncRetryTimers = new Set()
@@ -627,6 +636,7 @@ export class GroupCallService {
     if (!isStillCurrentCall()) return false
     // Lời mời ban đầu và ADD_REQ có thể đến đồng thời; chỉ giữ một nhánh SIP cho cùng một đích.
     if (
+      !this.state.groupParticipantExtensions.includes(ext) ||
       this.pendingInviteExtensions.has(ext) ||
       this.state.secondaryCallSessions.has(ext) ||
       this.state.groupConnectedExtensions.includes(ext) ||
@@ -1359,6 +1369,68 @@ export class GroupCallService {
     return true
   }
 
+  /** Đọc Presence nền ở máy nhận, thử lại một lần nếu host chưa có danh sách dùng được. */
+  refreshIncomingGroupRoster(phase) {
+    const call = callState.activeCall || callState.incomingCall
+    // Bên gọi đi và host không nhận roster qua REST. Mỗi lần nhận/nghe chỉ mở một lượt đọc.
+    if (
+      !call ||
+      (callState.activeCall && call.direction !== 'inbound') ||
+      this.state.isGroupHost ||
+      !this.authService.isAuthenticated() ||
+      (phase !== 'reconnect' &&
+        this._groupPresenceRead?.phase === phase &&
+        this._groupPresenceRead.call === call)
+    )
+      return
+    this.cancelIncomingGroupRosterRead()
+    const session = captureSessionContext()
+    const generation = this.callService.callGeneration
+    const request = { call, phase, controller: new AbortController(), timer: null }
+    this._groupPresenceRead = request
+    const group = this
+
+    /** Giữ tác vụ trong đúng cuộc gọi và giai đoạn, kể cả khi timer chạy sau lúc người dùng cúp. */
+    function isCurrentRead() {
+      return (
+        group._groupPresenceRead === request &&
+        isSessionContextCurrent(session) &&
+        generation === group.callService.callGeneration &&
+        call === (callState.activeCall || callState.incomingCall)
+      )
+    }
+
+    /** Đọc lại sau một khoảng ngắn nếu SIP đi trước lúc host cập nhật hoặc merge ConfBridge. */
+    function retryPresenceRead() {
+      request.timer = null
+      if (isCurrentRead()) void readPresence(true)
+    }
+
+    /** Đọc roster từ Chatd, để cuộc gọi SIP tiếp tục độc lập với lỗi của request phụ này. */
+    async function readPresence(retried = false) {
+      let applied = false
+      try {
+        applied = await group.readHostGroupPresence(call, request.controller.signal)
+      } catch (error) {
+        if (retried && isCurrentRead())
+          logger.warn('CALL', 'Chưa đọc được Presence nhóm:', error.message)
+      }
+      if (!applied && !retried && isCurrentRead())
+        request.timer = setTimeout(retryPresenceRead, GROUP_PRESENCE_RETRY_MS)
+    }
+
+    void readPresence()
+  }
+
+  /** Hủy cả GET đang chờ và lần thử lại khi đổi giai đoạn hoặc dọn cuộc gọi đến. */
+  cancelIncomingGroupRosterRead() {
+    const request = this._groupPresenceRead
+    if (!request) return
+    this._groupPresenceRead = null
+    clearTimeout(request.timer)
+    request.controller.abort()
+  }
+
   /** Máy nhận yêu cầu snapshot khi incoming/accepted, tránh mất GROUP phát trước khi SIP tạo nhánh. */
   async _requestGroupStateSync(phase, retry = false) {
     const call = callState.activeCall || callState.incomingCall
@@ -1495,6 +1567,12 @@ export class GroupCallService {
     this.state.groupPendingExtensions = []
     this._groupSnapshotId = ''
     this._groupSnapshotRevision = 0
+    this._groupSnapshotFromCache = false
+    this._groupRosterVersion = 0
+    this._groupRosterSocketSequence = 0
+    this._groupRosterSocketByUuid.clear()
+    this._lastAppliedRosterSocketSequence = 0
+    this.cancelIncomingGroupRosterRead()
     this._groupSyncRequestIds.clear()
     this._groupSyncRequestKeys.clear()
     for (const timer of this._groupSyncRetryTimers) clearTimeout(timer)

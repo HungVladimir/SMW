@@ -113,7 +113,7 @@ function resolveSender(context, data) {
 }
 
 /** Tra UUID của tín hiệu nhóm hợp lệ về định dạng khi người phát chưa có trong trang hiện tại. */
-async function resolveMissingGroupSender(context, data, call) {
+async function resolveMissingGroupSender(context, data, call, rosterSequence) {
   const uuid = data.user_uuid || data.uuid
   if (
     !uuid ||
@@ -139,7 +139,8 @@ async function resolveMissingGroupSender(context, data, call) {
         (sip &&
           sip === context.callService.getSipSessionId(current?.session || current?.rawSession)))
     )
-      handleGroupPresenceSignal(context, data, true)
+      // Khi phải tra danh bạ, gói Mobile cũ có thể hoàn tất sau khi roster mới hơn đã được áp dụng.
+      handleGroupPresenceSignal(context, data, rosterSequence)
   } catch {
     // Không xác minh được người phát thì giữ nguyên quyền và trạng thái cuộc gọi.
   }
@@ -193,14 +194,20 @@ function setIncomingGroupPreview(call, participants, myExtension) {
   call.incomingGroupExtensions = participants.filter(isOtherInvitee)
 }
 
+/** Bỏ phần xem trước của lời mời vừa bị rút, trong lúc SIP tự xử lý nhánh đổ chuông. */
+function clearIncomingGroupPreview(call) {
+  call.isGroupInvitation = false
+  call.incomingGroupExtensions = []
+  call.groupPreviewFromCache = false
+}
+
 /** Bắt lại lời mời nếu Presence đến trước SIP; bản tin đã lưu chỉ được dùng cho màn nhận. */
 export function restoreIncomingGroupInvitation(context) {
   const call = callState.incomingCall
   const uuid = call?.peerUuid
-  const checkedAt = context.contactService.state.presenceCheckedAt[uuid]
   // Chỉ dùng tín hiệu sát thời điểm đổ chuông để tránh dùng lại lời mời của cuộc gọi trước.
-  if (!uuid || !Number.isFinite(checkedAt) || Date.now() - checkedAt > 3000) return
-  const data = context.contactService.presences[uuid]
+  if (!uuid) return
+  const data = context.contactService.getRecentContactPresence(uuid, 3000)
   const sender = data && resolveSender(context, data)
   if (sender?.extension !== normalizeExtension(call.number) || typeof data?.status !== 'string')
     return
@@ -209,11 +216,68 @@ export function restoreIncomingGroupInvitation(context) {
   const me = context.authService.getCurrentExtension()
   // Dùng cùng bộ kiểm tra revision với WebSocket để bản tin cũ đến sau SIP không làm mất avatar.
   if (roster?.RINGING_GROUP?.includes(me) && !roster.GROUP?.includes(me))
-    applyGroupRoster(context, data.status, tags, sender, call)
+    applyGroupRoster(context, data.status, tags, sender, call, 'cache')
+}
+
+/** Lấy Presence mới từ Chatd khi SIP hoặc thao tác nghe máy có thể đã đi trước WebSocket. */
+export async function refreshIncomingGroupInvitation(context, call, signal) {
+  const { authService, callService, contactService, groupCallService: group } = context
+  const session = captureSessionContext()
+  const generation = callService.callGeneration
+  const peer = normalizeExtension(call.number || call.extension)
+  const host = group.state.groupHostExtension || peer
+  const rosterVersion = group._groupRosterVersion
+
+  /** Chỉ cập nhật nhánh còn hiển thị trong phiên cũ, vì REST có thể trả về sau khi đã nghe/cúp. */
+  function isCurrentCall() {
+    return (
+      !signal.aborted &&
+      isSessionContextCurrent(session) &&
+      generation === callService.callGeneration &&
+      call === (callState.activeCall || callState.incomingCall)
+    )
+  }
+
+  if (!host || !authService.isAuthenticated() || !isCurrentCall()) return false
+  const knownHost = contactService.findContactByExtension(host)
+  let sender = knownHost && resolveSender(context, { uuid: knownHost.uuid })
+  if (!sender) {
+    const verifiedHost = await contactService.getOrLookupContact(host)
+    sender = verifiedHost && resolveSender(context, { uuid: verifiedHost.uuid })
+  }
+  // Máy lẻ có thể vừa được cấp cho UUID khác. Chỉ hỏi Presence của người gọi đã xác minh.
+  if (
+    !isCurrentCall() ||
+    sender?.extension !== host ||
+    (host === peer && call.peerUuid && call.peerUuid !== sender.uuid)
+  )
+    return false
+
+  const hostSequence = group._groupRosterSocketByUuid.get(sender.uuid)
+  const data = await contactService.readContactPresence(sender.uuid, signal)
+  // Cả Mobile (không có revision) và Web đều không được ghi đè gói đã nhận trong lúc chờ REST.
+  if (!isCurrentCall()) return false
+  if (group._groupRosterVersion !== rosterVersion)
+    return call === callState.incomingCall || group.state.isGroupCall
+  if (group._groupRosterSocketByUuid.get(sender.uuid) !== hostSequence) return false
+  if (typeof data?.status !== 'string' || resolveSender(context, data)?.uuid !== sender.uuid)
+    return false
+  const tags = [...data.status.matchAll(/\[(GROUP|RINGING_GROUP):([^\]]+)\]/g)]
+  // Cache sát nhau vẫn có thể chứa lời mời của cuộc trước. Chỉ gỡ phần xem trước tạm từ cache
+  // khi GET xác nhận host hiện không phát roster mời.
+  if (
+    call === callState.incomingCall &&
+    call.groupPreviewFromCache &&
+    !data.status.includes('[RINGING_GROUP:')
+  ) {
+    clearIncomingGroupPreview(call)
+    return false
+  }
+  return applyGroupRoster(context, data.status, tags, sender, call, 'rest')
 }
 
 /** Áp dụng xác nhận nhóm hoặc chỉ gắn nhãn lời mời, tùy thành viên đã ghép vào hội nghị hay chưa. */
-function applyGroupRoster(context, status, tags, sender, call) {
+function applyGroupRoster(context, status, tags, sender, call, source = 'socket') {
   const group = context.groupCallService
   const state = group.state
   const me = context.authService.getCurrentExtension()
@@ -227,17 +291,22 @@ function applyGroupRoster(context, status, tags, sender, call) {
     (call.peerUuid && peer === sender.extension && call.peerUuid !== sender.uuid) ||
     (!state.groupHostExtension && !isIncoming && call.direction !== 'inbound')
   )
-    return
+    return false
 
   const roster = readGroupRoster(tags, sender.extension)
-  if (!roster) return
+  // Khi đổ chuông hoặc phục hồi qua REST, GROUP cũ không đủ để nhận diện/hủy lời mời.
+  if (!roster || ((isIncoming || source === 'rest') && !roster.RINGING_GROUP)) return false
   const participants = roster.RINGING_GROUP || roster.GROUP
-  if (!participants.includes(me)) return
+  if (!participants) return false
+  const includesMe = participants.includes(me)
+  // Nếu host rút lời mời, giữ revision mới để gói cũ không hiện lại các avatar vừa bị gỡ.
+  if (!includesMe && !(isIncoming && call.isGroupInvitation)) return false
 
   // Mobile dùng hai tag danh sách. Snapshot Web có thêm mã nhóm, revision và ACK yêu cầu đồng bộ.
   const snapshots = [...status.matchAll(/\[GROUP_STATE:([^\]]+)\]/g)]
+  const replacesCachedSnapshot = source === 'rest' && group._groupSnapshotFromCache && includesMe
   let connected = roster.GROUP || []
-  if (status.includes('[GROUP_STATE:') && snapshots.length !== 1) return
+  if (status.includes('[GROUP_STATE:') && snapshots.length !== 1) return false
   if (snapshots.length === 1) {
     const [groupId, revisionText, connectedCsv, acknowledgement, ...unknown] =
       snapshots[0][1].split(':')
@@ -261,33 +330,64 @@ function applyGroupRoster(context, status, tags, sender, call) {
       (roster.RINGING_GROUP && roster.GROUP && connected.length !== roster.GROUP.length) ||
       (acknowledgement !== undefined && !/^[A-Za-z0-9_-]{1,80}$/.test(acknowledgement))
     )
-      return
+      return false
     const freshReply = acknowledgement && group._groupSyncRequestIds.has(acknowledgement)
-    if (group._groupSnapshotId && group._groupSnapshotId !== groupId && !freshReply) return
-    if (group._groupSnapshotId === groupId && revision <= group._groupSnapshotRevision) return
+    // Cache vừa đọc lúc INVITE có thể là phòng trước của cùng host. Chỉ REST trực tiếp hoặc ACK
+    // đồng bộ mới được thay ID đã lấy từ cache.
+    if (
+      group._groupSnapshotId &&
+      group._groupSnapshotId !== groupId &&
+      !freshReply &&
+      !replacesCachedSnapshot
+    )
+      return false
+    if (group._groupSnapshotId === groupId && revision <= group._groupSnapshotRevision) {
+      if (
+        revision === group._groupSnapshotRevision &&
+        source !== 'cache' &&
+        group._groupSnapshotFromCache
+      ) {
+        group._groupSnapshotFromCache = false
+        if (isIncoming) call.groupPreviewFromCache = false
+        group._groupRosterVersion++
+      }
+      return isIncoming && includesMe
+    }
     group._groupSnapshotId = groupId
     group._groupSnapshotRevision = revision
+    group._groupSnapshotFromCache = source === 'cache'
     if (freshReply) group._groupSyncRequestIds.delete(acknowledgement)
   } else if (group._groupSnapshotId) {
-    return // Gói legacy đến muộn không được ghi đè snapshot Web đã xác nhận.
+    if (!replacesCachedSnapshot) return false
+    group._groupSnapshotId = ''
+    group._groupSnapshotRevision = 0
+    group._groupSnapshotFromCache = false
   }
+  group._groupRosterVersion++
+  if (source === 'rest') group._lastAppliedRosterSocketSequence = group._groupRosterSocketSequence
 
   // Máy đang đổ chuông nhận danh sách mới từ cùng host cả khi người khác được mời hoặc hủy mời.
-  if (isIncoming) setIncomingGroupPreview(call, participants, me)
+  if (isIncoming) {
+    if (includesMe) {
+      setIncomingGroupPreview(call, participants, me)
+      call.groupPreviewFromCache = source === 'cache'
+    } else clearIncomingGroupPreview(call)
+    return true
+  }
   // Cặp A/B đang nói chuyện vẫn là 1–1, kể cả khi RINGING_GROUP đã có C/D.
   const isReady =
     roster.GROUP &&
     connected.includes(me) &&
     (state.isGroupCall || !roster.RINGING_GROUP || connected.length >= 3)
   if (!isReady) {
-    if (!isIncoming && !state.isGroupCall && connected.includes(me)) {
+    if (!state.isGroupCall && connected.includes(me)) {
       /** Tính pending từ cùng bản tin để cập nhật nhãn chờ ngay cả khi A/B vẫn ở màn 1–1. */
       function isPending(extension) {
         return !connected.includes(extension)
       }
       call.groupPendingExtensions = participants.filter(isPending)
     }
-    return
+    return false
   }
   state.isGroupCall = true
   state.isGroupHost = false
@@ -295,13 +395,14 @@ function applyGroupRoster(context, status, tags, sender, call) {
   state.groupParticipantExtensions = participants
   state.groupConnectedExtensions = connected
   group._syncGroupDisplayState()
+  return true
 }
 
 /**
  * Ràng buộc group signal với người phát và peer/nhóm đang hoạt động; không tự nhận chuyển quyền
  * host.
  */
-function handleGroupPresenceSignal(context, data, lookupAttempted = false) {
+function handleGroupPresenceSignal(context, data, replaySequence) {
   if (!context.authService.isAuthenticated()) return
   const currentCall = callState.activeCall || callState.incomingCall
   if (!currentCall || !context.callService.hasActiveCall() || typeof data.status !== 'string')
@@ -310,6 +411,8 @@ function handleGroupPresenceSignal(context, data, lookupAttempted = false) {
   const matches = [...data.status.matchAll(/\[(GROUP_SYNC|ADD_REQ|NOTICE|LEFT):([^\]]+)\]/g)]
   // State có thể kèm NOTICE, còn lệnh điều khiển phải đứng riêng để giữ ràng buộc vai trò.
   const hasRoster = rosterTags.length > 0
+  const group = context.groupCallService
+  let rosterSequence = replaySequence
   if (hasRoster) {
     if (
       rosterTags.length > 2 ||
@@ -317,21 +420,38 @@ function handleGroupPresenceSignal(context, data, lookupAttempted = false) {
       (matches.length && matches[0][1] !== 'NOTICE')
     )
       return
+    // Ghi nhận thứ tự từ socket trước khi tra định danh, vì hai lượt tra có thể hoàn tất ngược nhau.
+    if (rosterSequence === undefined) {
+      rosterSequence = ++group._groupRosterSocketSequence
+      const uuid = data.user_uuid || data.uuid
+      if (uuid && (!data.user_uuid || !data.uuid || data.user_uuid === data.uuid))
+        group._groupRosterSocketByUuid.set(uuid, rosterSequence)
+    }
   } else if (matches.length !== 1) return
   const sender = resolveSender(context, data)
   if (!sender) {
     const uuid = data.user_uuid || data.uuid
     const cached = context.contactService.findContactByUuid(uuid)
-    if (!lookupAttempted && (!cached || context.contactService.isPagedIdentity(cached)))
-      void resolveMissingGroupSender(context, data, currentCall)
+    if (replaySequence === undefined && (!cached || context.contactService.isPagedIdentity(cached)))
+      void resolveMissingGroupSender(context, data, currentCall, rosterSequence ?? 0)
     return
   }
   if (hasRoster) {
-    applyGroupRoster(context, data.status, rosterTags, sender, currentCall)
+    const rosterArrivedLate =
+      rosterSequence < group._lastAppliedRosterSocketSequence &&
+      !data.status.includes('[GROUP_STATE:')
+    if (!rosterArrivedLate) {
+      const appliedVersion = group._groupRosterVersion
+      applyGroupRoster(context, data.status, rosterTags, sender, currentCall)
+      if (appliedVersion !== group._groupRosterVersion)
+        group._lastAppliedRosterSocketSequence = Math.max(
+          rosterSequence,
+          group._lastAppliedRosterSocketSequence,
+        )
+    }
     if (!matches.length) return
   }
   const [, kind, payload] = matches[0]
-  const group = context.groupCallService
   const state = group.state
   const me = context.authService.getCurrentExtension()
   const peer = normalizeExtension(currentCall.number || currentCall.extension)

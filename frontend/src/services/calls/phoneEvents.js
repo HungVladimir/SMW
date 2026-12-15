@@ -149,6 +149,15 @@ function createCallIncomingHandler(callService) {
     const ext = callSession?.number || callSession?.callerNumber || callSession?.extension || ''
     logger.info('CALL', '🔔 Có cuộc gọi đến.')
 
+    const currentIncoming = callState.incomingCall
+    const sipId = callService.getSipSessionId(callSession)
+    // Một INVITE được SDK báo lại không được dựng modal mới và làm mất roster đã khôi phục.
+    if (
+      currentIncoming &&
+      (currentIncoming.rawSession === callSession ||
+        (sipId && sipId === callService.getSipSessionId(currentIncoming.rawSession)))
+    )
+      return
     // Chặn cuộc gọi đến thứ hai khi đang có activeCall hoặc incomingCall khác để tránh ghi đè nhánh hiện tại.
     if (
       callState.activeCall ||
@@ -181,12 +190,12 @@ function createCallIncomingHandler(callService) {
     }
 
     callService.restoreIncomingGroupInvitation?.()
+    callService.groupCallService.refreshIncomingGroupRoster('incoming')
     callService.groupCallService._requestGroupStateSync('incoming').catch(ignoreGroupStateSyncError)
     // Tra thêm khi thiếu liên hệ hoặc chưa có phòng ban; hồ sơ đã xác nhận trống không cần tra lại.
     if (!ext || (contact && (dept || contact.departmentState === 'empty'))) return
     const context = captureSessionContext()
     const generation = callService.callGeneration
-    const sipId = callService.getSipSessionId(callSession)
     const directory = callService.contactService
 
     /** Chỉ trả nhánh ban đầu nếu vẫn thuộc cùng phiên và cuộc gọi, kể cả sau khi nghe máy. */
@@ -306,6 +315,7 @@ function createCallAcceptedHandler(callService) {
     // Người nhận đã bấm nghe trên Web; phía gọi đi phải đợi đúng người đối thoại từ Calld.
     if (callState.activeCall.direction === 'inbound') {
       callState.activeCall.peerConfirmed = true
+      callService.groupCallService.refreshIncomingGroupRoster('accepted')
       callService.groupCallService
         ._requestGroupStateSync('accepted')
         .catch(ignoreGroupStateSyncError)

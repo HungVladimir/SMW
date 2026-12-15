@@ -504,6 +504,8 @@ Khi bấm Gọi từ một nhóm đã lưu, màn của người gọi hiển th�
 
 `GROUP_STATE` giữ mã phiên nhóm, revision và ACK đồng bộ giữa các máy Web. Web dùng `GROUP_SYNC` khi nhận cuộc gọi, khi nghe máy và khi socket kết nối lại. Host gốc mới được quay số và ghép nhánh, kể cả khi B là người bấm mời.
 
+Khi máy nhận lỡ bản tin WebSocket, `GroupCallService.refreshIncomingGroupRoster()` gọi `ContactService.readContactPresence()` để đọc Presence của UUID chủ phòng qua Chatd. Lượt đọc chạy nền khi nhận INVITE, nghe máy hoặc kết nối lại socket và thử lại tối đa một lần. `wazoEventHandler.js` bỏ kết quả thuộc cuộc gọi đã kết thúc hoặc cũ hơn WebSocket. Nếu host phát `RINGING_GROUP` mới bỏ chính máy nhận, màn gọi đến gỡ danh sách xem trước và giữ revision mới. Host Web chờ công bố `RINGING_GROUP` trước khi gửi INVITE đầu tiên của nhóm đã lưu và trước khi quay các nhánh mời thêm.
+
 ### Các nhánh được tạo và ghép ra sao
 
 1. Chuẩn hóa danh sách, loại bản thân/trùng lặp và các liên hệ không khả dụng.

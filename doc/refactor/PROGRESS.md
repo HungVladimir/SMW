@@ -1,5 +1,11 @@
 # Nhật ký refactor SmartCall Web
 
+## Khôi phục danh sách gọi nhóm khi SIP đến trước Presence
+
+- Máy nhận đọc Presence Chatd của đúng UUID chủ phòng khi nhận INVITE, nghe máy và kết nối lại WebSocket. Mỗi lượt đọc có tối đa một lần thử lại sau 750 ms. Kết quả REST đi qua cùng bộ kiểm tra máy lẻ, thành viên và revision với WebSocket.
+- Màn đổ chuông chỉ dùng `RINGING_GROUP`. Bản tin socket mới hơn có thể thêm hoặc xóa người khỏi preview, còn GET đến muộn không được đổi lại danh sách. Các lượt đọc bị hủy khi người nhận nghe, từ chối, hết giờ hoặc kết thúc cuộc gọi.
+- Host Web công bố danh sách mời của nhóm đã lưu trước cả INVITE đầu tiên. Nếu Chatd lỗi, SIP vẫn tiếp tục khi phiên và cuộc gọi còn hiệu lực.
+
 ## Đồng bộ giao diện Lịch sử cuộc gọi với Gọi điện và Danh bạ
 
 - Lịch sử dùng cùng màu nền, kiểu chữ, tab, thanh tìm kiếm và nút làm mới với Danh bạ. Mỗi dòng ưu tiên ảnh, tên và máy lẻ, tiếp theo là chiều gọi, kết quả, thời điểm và thời lượng. Nút gọi lại dùng icon điện thoại viền như thẻ liên hệ và có nhãn truy cập.

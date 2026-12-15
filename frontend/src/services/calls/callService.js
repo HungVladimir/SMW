@@ -649,6 +649,7 @@ export class CallService {
         'Không thể ghi nhận CDR cho cuộc gọi đến bị nhỡ:',
       )
       callState.incomingCall = null
+      this.groupCallService.cancelIncomingGroupRosterRead()
       this.callToneService.stopIncomingRingtone()
     }
   }
@@ -1192,6 +1193,7 @@ export class CallService {
     callState.activeCall = active
     this.groupCallService._syncGroupDisplayState()
     callState.incomingCall = null
+    this.groupCallService.cancelIncomingGroupRosterRead()
     try {
       await this.acceptSdkCall(session)
       assertSessionContext(context)
@@ -1236,8 +1238,9 @@ export class CallService {
 
   /** Kết thúc cuộc gọi không được trả lời, dọn state trước khi reject SDK để tránh phát âm báo trùng. */
   missIncomingCall(callData = null) {
-    const incoming = callData || callState.incomingCall
-    if (!incoming) return
+    const incoming = callState.incomingCall
+    // Timer của modal cũ có thể hết sau khi một lời mời khác đã mở.
+    if (!incoming || (callData && callData !== incoming)) return
 
     logger.info(
       'CALL',
@@ -1252,6 +1255,7 @@ export class CallService {
     this.currentCallSession = null
     this.phoneAdapter.stopCallAudio()
     callState.incomingCall = null
+    this.groupCallService.resetGroupState()
     this.callToneService.playCallEndedTone()
     if (session) {
       try {
@@ -1356,8 +1360,23 @@ export class CallService {
         groupParticipantExtensions:
           meta.groupParticipants || this.groupCallService.state.groupParticipantExtensions || [],
       }
-      this.callToneService.startRingbackTone()
       try {
+        if (meta.isGroupHost && this.groupCallService.initialInvites) {
+          // Cả nhánh đầu của nhóm đã lưu cũng cần danh sách mời trên Chatd trước khi gửi INVITE.
+          await this.groupCallService.broadcastGroupStateViaPresence()
+          // Người gọi có thể cúp hoặc đổi phiên trong lúc chờ Chatd. Không khởi tạo nhánh SIP muộn.
+          if (
+            !isSessionContextCurrent(context) ||
+            generation !== this.callGeneration ||
+            callState.activeCall?.callId !== localCallId
+          )
+            return rejectDial('CANCELED')
+          if (!callState.isRegistered) {
+            this.finalizeCallTermination('failed', null, true)
+            return rejectDial('SIP_NOT_READY', t('logic.calls.connectionInterrupted'))
+          }
+        }
+        this.callToneService.startRingbackTone()
         const session = await this.placeSdkCall(targetExtension)
         // Đối chiếu ID nhánh/hội nghị hiện tại; không dùng sự kiện hoặc kết quả của cuộc gọi khác
         // để đổi state.

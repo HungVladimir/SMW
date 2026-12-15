@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng khôi phục lời mời khi lỡ Presence qua WebSocket
+
+- Kiểm tra cache chỉ có `GROUP`, SIP đến trước REST mới, Mobile không phát lại WebSocket, người nhận được xác nhận sau khi nghe và người còn chờ giữ ở danh sách riêng.
+- Kiểm tra GET cũ đến sau socket, UUID sai, INVITE trùng, cache còn roster của phòng cũ, sự kiện đường dây không làm mới status, host rút lời mời, từ chối hoặc hết thời gian chờ và chuyển cuộc. Nhánh đầu của nhóm đã lưu chờ Chatd, vẫn gọi khi Chatd từ chối, bỏ quay nếu chủ nhóm đã cúp.
+- `npm --prefix frontend run check` đạt 329 test tại 31 file và bản dựng Vite. `npm --prefix frontend run format:check` và `git diff --check` đạt. Kiểm thử dùng SIP và Chatd mô phỏng, chưa gọi trực tiếp với Android trên tổng đài công ty.
+
 ## Kiểm chứng giao diện Lịch sử đồng bộ với Gọi điện và Danh bạ
 
 - Đối chiếu hai màn bằng Edge với dữ liệu mô phỏng. Kiểm tra bố cục ở 320, 390 và 1440 px, tab Gọi nhỡ, tìm theo máy lẻ, xóa từ khóa, lọc ngày, bỏ lọc và làm mới.

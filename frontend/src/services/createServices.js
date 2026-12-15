@@ -1,4 +1,8 @@
-import { handleWazoEvent, restoreIncomingGroupInvitation } from './realtime/wazoEventHandler.js'
+import {
+  handleWazoEvent,
+  refreshIncomingGroupInvitation,
+  restoreIncomingGroupInvitation,
+} from './realtime/wazoEventHandler.js'
 import { AuthService } from './auth/authService.js'
 import { ContactService } from './data/contactService.js'
 import { HistoryService } from './data/historyService.js'
@@ -34,6 +38,7 @@ export function createServices(sdk) {
     callControlApi,
     phoneAdapter,
     callToneService,
+    readHostGroupPresence,
   })
   const eventContext = {
     authService,
@@ -44,6 +49,10 @@ export function createServices(sdk) {
   /** Nhận lại tín hiệu Presence của đúng người gọi khi SIP đến sau WebSocket. */
   function restoreEarlyGroupInvitation() {
     restoreIncomingGroupInvitation(eventContext)
+  }
+  /** Đưa phản hồi REST qua cùng bộ xác minh roster của WebSocket. */
+  function readHostGroupPresence(call, signal) {
+    return refreshIncomingGroupInvitation(eventContext, call, signal)
   }
   callService.attachGroupCoordinator(groupCallService, restoreEarlyGroupInvitation)
   const eventConnection = new EventConnection({
@@ -59,6 +68,7 @@ export function createServices(sdk) {
   /** Khôi phục hội nghị và yêu cầu các view đang mở đồng bộ lại presence sau reconnect. */
   function resyncConnectedServices() {
     window.dispatchEvent(new Event('smartcall-directory-reconnect'))
+    groupCallService.refreshIncomingGroupRoster('reconnect')
     return groupCallService
       ._requestGroupStateSync('socket-' + groupCallService._createGroupSignalId())
       .catch(() => {})
