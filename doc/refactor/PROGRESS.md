@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Tìm tiếng Việt không dấu trên Android
+
+- `GET /api/v1/search` chuẩn hóa từ khóa, tên và bộ phận trong PostgreSQL để `dung` khớp `Dũng`. Email tiếp tục khớp chính xác toàn bộ địa chỉ hoặc phần trước `@`. Response giữ tên gốc có dấu.
+
 ## Icon chiều gọi trong lịch sử
 
 - Lịch sử dùng icon mũi tên xanh lá cho gọi đi, mũi tên xám đậm cho gọi đến và icon điện thoại đỏ cho cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các dấu hiệu; nhãn chữ và tiêu chí lọc giữ theo dữ liệu cuộc gọi.

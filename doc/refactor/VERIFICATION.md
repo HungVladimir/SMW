@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tìm tiếng Việt không dấu trên Android
+
+- Chạy SQL trên PostgreSQL WASM cục bộ với schema UUID dạng `varchar` và `uuid`. Kiểm tra từ khóa có dấu, không dấu, dạng tổ hợp Unicode, ký tự tìm kiếm nguyên văn, email khớp chính xác và giới hạn tenant. Ví dụ `dung` tìm được `Dũng`, kể cả khi phần trước `@` của email là tên khác.
+- Bộ test backend đạt 190 ca, gồm ca gọi `/api/v1/search` với tên và bộ phận có hoặc không dấu. `git diff --check` đạt.
+
 ## Kiểm chứng icon lịch sử
 
 - Vitest đối chiếu icon trong danh sách và ở tab Nhỡ với các bản ghi gọi đến đã nghe, gọi đi, gọi đến bị nhỡ và gọi đi bị từ chối. Tab Nhỡ chỉ giữ bản ghi khớp tiêu chí hiện hành.

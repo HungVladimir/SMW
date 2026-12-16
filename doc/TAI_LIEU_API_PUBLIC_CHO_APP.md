@@ -131,7 +131,7 @@ X-Auth-Token: <token nhận từ auth>
 `keyword` dài 1–100 ký tự, lấy từ ô tìm kiếm và encode khi ghép URL. Backend xác minh token và quyền đọc nguồn nội bộ, rồi tìm trong PostgreSQL theo tenant của phiên.
 
 - Tìm qua email cần khớp toàn bộ phần trước `@` hoặc toàn bộ địa chỉ, bỏ khoảng trắng đầu/cuối và không phân biệt hoa thường. Ví dụ `abc` và `abc@samsung.com` khớp `abc@samsung.com`. `ab` và `@samsung.com` không khớp qua email.
-- Tên, bộ phận và máy lẻ vẫn tìm theo một phần. Nếu từ khóa trùng với một trong các trường đó thì liên hệ vẫn có thể xuất hiện. UUID của chủ token luôn bị loại khỏi kết quả.
+- Tên và bộ phận tìm theo một phần, có hoặc không có dấu tiếng Việt. `dung` và `Dũng` đều tìm được tên `Nguyễn Văn Dũng`. Máy lẻ cũng tìm theo một phần. UUID của chủ token luôn bị loại khỏi kết quả.
 
 ```json
 {

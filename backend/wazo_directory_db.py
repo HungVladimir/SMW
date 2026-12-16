@@ -120,7 +120,16 @@ OFFSET (
 
 # Tìm danh bạ Android trong tenant đã xác minh, loại chủ token và chọn một máy lẻ hoạt động cho mỗi user.
 # Tham số UUID chủ token dùng kiểu của cột Wazo để hỗ trợ schema lưu định danh dạng varchar.
-SEARCH_USERS_SQL = """
+# Chuẩn hóa tên và bộ phận theo cùng quy tắc tiếng Việt với Web. Email đối chiếu nguyên văn sau khi bỏ hoa thường.
+SEARCH_USERS_SQL = r"""
+WITH search_keyword AS (
+    SELECT LOWER(TRANSLATE(
+        REGEXP_REPLACE(
+            NORMALIZE(BTRIM(REGEXP_REPLACE($3::text, '[[:space:]]+', ' ', 'g')), NFD),
+            U&'[\0300-\036F\1AB0-\1AFF\1DC0-\1DFF\20D0-\20FF\FE20-\FE2F]', '', 'g'
+        ), 'Đđ', 'dd'
+    )) AS normalized_term
+)
 SELECT DISTINCT ON (u.id)
     u.id,
     u.uuid::text AS uuid,
@@ -136,18 +145,32 @@ JOIN line_extension le ON l.id = le.line_id
 JOIN extensions e ON le.extension_id = e.id
     AND e.commented = 0
     AND BTRIM(e.exten) <> ''
+CROSS JOIN search_keyword
 WHERE u.tenant_uuid = $1
     AND u.commented = 0
     AND u.uuid <> $4
     AND (
-        u.firstname ILIKE $2
-        OR u.lastname ILIKE $2
-        OR CONCAT_WS(' ', u.firstname, u.lastname) ILIKE $2
-        OR CONCAT_WS(' ', u.lastname, u.firstname) ILIKE $2
-        OR LOWER(SPLIT_PART(BTRIM(u.email), '@', 1)) = LOWER($3)
+        LOWER(SPLIT_PART(BTRIM(u.email), '@', 1)) = LOWER($3)
         OR LOWER(BTRIM(u.email)) = LOWER($3)
-        OR u.description ILIKE $2
         OR e.exten ILIKE $2
+        -- Từ khóa chỉ có dấu kết hợp có thể thành rỗng sau chuẩn hóa; STRPOS sẽ khớp mọi tên nếu bỏ guard.
+        OR (search_keyword.normalized_term <> '' AND EXISTS (
+            SELECT 1
+            FROM (VALUES
+                (CONCAT_WS(' ', u.firstname, u.lastname)),
+                (CONCAT_WS(' ', u.lastname, u.firstname)),
+                (u.description)
+            ) AS search_fields(value)
+            WHERE STRPOS(
+                LOWER(TRANSLATE(
+                    REGEXP_REPLACE(
+                        NORMALIZE(BTRIM(REGEXP_REPLACE(COALESCE(search_fields.value, ''), '[[:space:]]+', ' ', 'g')), NFD),
+                        U&'[\0300-\036F\1AB0-\1AFF\1DC0-\1DFF\20D0-\20FF\FE20-\FE2F]', '', 'g'
+                    ), 'Đđ', 'dd'
+                )),
+                search_keyword.normalized_term
+            ) > 0
+        ))
     )
 ORDER BY u.id ASC, l.id ASC, e.id ASC;
 """.strip()
@@ -519,14 +542,14 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         records = await self._fetch_records(TENANT_MEMBERS_SQL, tenant, requested)
         return resolve_directory_rows(records, source_name=source_name)
 
-    # Tìm cho Android bằng từ khóa nguyên văn cho email và mẫu tìm một phần cho tên, bộ phận, máy lẻ.
+    # Tìm tên và bộ phận không dấu trong SQL, giữ từ khóa gốc để so email và máy lẻ.
     async def search_users(self, tenant_uuid: str, keyword: str, *, owner_uuid: str, source_name: str) -> list[dict]:
         tenant = _clean_text(tenant_uuid)
         term = _clean_text(keyword)
         # Từ khóa rỗng không được biến thành truy vấn trả toàn bộ tenant.
         if not tenant or not term:
             return []
-        # Giữ %, _ và dấu gạch chéo của đầu vào ở dạng ký tự thường trong mẫu ILIKE.
+        # Giữ %, _ và dấu gạch chéo ở dạng ký tự thường khi dùng ILIKE với máy lẻ.
         escaped_term = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         records = await self._fetch_records(SEARCH_USERS_SQL, tenant, f"%{escaped_term}%", term, owner_uuid)
         contacts = []
