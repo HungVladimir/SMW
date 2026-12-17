@@ -1,5 +1,14 @@
 # Nhật ký refactor SmartCall Web
 
+## Bố cục bàn phím và chỉ báo tải
+
+- Thẻ tra cứu máy lẻ trên bàn phím xếp tên, bộ phận và số máy thành các dòng riêng. Khu vực xem trước giữ chiều cao khi chờ tra cứu. Nút gọi nằm dưới phím `0`, nút xóa dưới phím `#`.
+- Các thông báo đang tải hoặc xử lý trong Web dùng chung `LoadingIndicator`. Icon quay trong lúc chờ và giữ hình tĩnh khi hệ thống bật tùy chọn giảm chuyển động.
+
+## Khôi phục dấu sao Gần đây sau khi tải lại trang
+
+- Màn gọi đọc Yêu thích ngay khi mở để đồng bộ dấu sao trên tab Tất cả. Trong lúc chờ chỉ nút sao tạm khóa, còn danh sách Gần đây và gọi điện dùng bình thường. Web giữ ID gốc của mục Yêu thích để đối chiếu các phản hồi xung đột.
+
 ## Đối chiếu trạng thái Yêu thích khi tổng đài trả HTTP 409
 
 - Khi thêm hoặc bỏ Yêu thích gặp `409`, Web đọc lại danh sách một lần bằng phiên đang thao tác và đối chiếu đúng nguồn cùng ID. Web chỉ đổi dấu sao khi lượt đọc xác nhận trạng thái mong muốn. Nếu chưa xác nhận được, Web giữ dấu sao và báo lỗi.

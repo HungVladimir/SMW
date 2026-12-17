@@ -37,7 +37,7 @@
     </p>
 
     <p v-if="loading && !groups.length" class="group-message" role="status">
-      {{ t('groupsUi.loading') }}
+      <LoadingIndicator>{{ t('groupsUi.loading') }}</LoadingIndicator>
     </p>
     <div v-else-if="!groups.length" class="group-empty">
       <div class="group-emblem"><UiIcon name="users" /></div>
@@ -141,7 +141,14 @@
                       size="org"
                     />
                     <span class="group-member-details">
-                      <strong>{{ groupMemberName(member) }}</strong>
+                      <strong>
+                        <LoadingIndicator
+                          v-if="busy && member.nameKey === 'groupsUi.loadingMember'"
+                        >
+                          {{ groupMemberName(member) }}
+                        </LoadingIndicator>
+                        <template v-else>{{ groupMemberName(member) }}</template>
+                      </strong>
                       <small v-if="member.number" class="group-member-meta">
                         <ContactPresenceDot :status="member.status" connectivity-only />
                         {{ t('callUi.extension', { extension: member.number }) }}
@@ -196,7 +203,8 @@
             form="saved-group-form"
             :disabled="busy || !editor.name.trim() || editor.members.length < 2"
           >
-            <UiIcon name="check" /> {{ t('groupsUi.save') }}
+            <LoadingIndicator v-if="busy" />
+            <UiIcon v-else name="check" /> {{ t('groupsUi.save') }}
           </button>
           <button
             v-else
@@ -205,7 +213,8 @@
             :disabled="busy"
             @click="confirmGroupDeletion"
           >
-            <UiIcon name="trash" /> {{ t('groupsUi.delete') }}
+            <LoadingIndicator v-if="busy" />
+            <UiIcon v-else name="trash" /> {{ t('groupsUi.delete') }}
           </button>
         </footer>
       </template>
@@ -225,6 +234,7 @@ import {
   watch,
 } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
@@ -303,6 +313,7 @@ const myExtension = computed(() => authService.getCurrentExtension())
 
 /** Hiển thị tên thật hoặc dịch nhãn trạng thái khi chưa có thông tin thành viên. */
 function groupMemberName(member) {
+  if (member.nameKey === 'groupsUi.loadingMember' && !busy.value) return t('logic.common.anonymous')
   return member.nameKey ? t(member.nameKey) : directoryContactName(member)
 }
 

@@ -6,7 +6,10 @@
         <div class="caller-details">
           <h2 v-if="isCalling && isGroupCall" class="caller-title">{{ groupTitle }}</h2>
           <p class="duration-text" :class="{ ringingText: callStatus === 'ringing' }">
-            {{ durationText }}
+            <LoadingIndicator v-if="callStatus === 'answering'">{{
+              durationText
+            }}</LoadingIndicator>
+            <template v-else>{{ durationText }}</template>
           </p>
           <TransitionGroup
             v-if="callMembers.length"
@@ -120,6 +123,7 @@
 <script setup>
 import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, onDeactivated, ref, watch } from 'vue'
 import {

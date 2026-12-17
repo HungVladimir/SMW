@@ -811,18 +811,24 @@ export class ContactService {
       return Boolean(item?.uuid && typeof item.number === 'string')
     }
 
-    /** Gắn định danh và trạng thái hiện diện trong RAM vào mục gần đây đã lưu. */
+    /** Gắn định danh, trạng thái hiện diện và dấu sao mới nhất vào mục gần đây đã lưu. */
     function hydrateRecentEntry(item) {
-      return (
-        service.findContactByUuid(item.uuid) || {
-          ...item,
-          id: item.uuid,
-          name: item.name || t('logic.common.anonymous'),
-          nameIsFallback: !item.name,
-          ...service.directoryContactStatus(item.uuid),
-          isFavorite: service.isFavorite(item.uuid),
-        }
-      )
+      const cached = service.findContactByUuid(item.uuid)
+      const isFavorite = service.isFavorite(item.uuid)
+      if (cached) {
+        // Danh sách đã tải có thể xác nhận dấu sao dù mục yêu thích thiếu máy lẻ để hợp nhất hồ sơ.
+        if (service.favoritesCache && cached.isFavorite !== isFavorite)
+          return { ...cached, isFavorite }
+        return cached
+      }
+      return {
+        ...item,
+        id: item.uuid,
+        name: item.name || t('logic.common.anonymous'),
+        nameIsFallback: !item.name,
+        ...service.directoryContactStatus(item.uuid),
+        isFavorite,
+      }
     }
 
     try {

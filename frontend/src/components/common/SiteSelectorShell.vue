@@ -10,7 +10,7 @@
     </p>
 
     <div v-if="loadingSites" class="site-selector-status" role="status">
-      {{ t('site.loading') }}
+      <LoadingIndicator>{{ t('site.loading') }}</LoadingIndicator>
     </div>
 
     <template v-else-if="visibleSites.length">
@@ -79,9 +79,11 @@
           type="button"
           class="btn-site-continue"
           :disabled="checkingTls || !selectedSiteKey"
+          :aria-busy="checkingTls"
           @click="handleContinue"
         >
-          {{ t(checkingTls ? 'site.checkingConnection' : 'site.continue') }}
+          <LoadingIndicator v-if="checkingTls">{{ t('site.checkingConnection') }}</LoadingIndicator>
+          <template v-else>{{ t('site.continue') }}</template>
         </button>
       </div>
     </template>
@@ -105,6 +107,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { authService } from '@/services/index.js'
 import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
 import { t, translateError } from '@/i18n/index.js'

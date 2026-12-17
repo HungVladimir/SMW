@@ -30,10 +30,12 @@
             size="org"
           />
           <div class="preview-info">
-            <div class="preview-header-line">
-              <span class="preview-name">{{ directoryContactName(contact) }}</span>
-              <span v-if="contact.dept" class="preview-dept-badge">{{ contact.dept }}</span>
-            </div>
+            <span class="preview-name" :title="directoryContactName(contact)">
+              {{ directoryContactName(contact) }}
+            </span>
+            <span v-if="contact.dept" class="preview-department" :title="contact.dept">
+              {{ contact.dept }}
+            </span>
             <div class="preview-meta-line">
               <ContactPresenceDot :status="contact.status" />
               <span class="preview-ext-number">{{
@@ -47,13 +49,10 @@
             <span>#</span>
           </div>
           <div class="preview-info">
-            <div class="preview-header-line">
-              <span class="preview-name">{{
-                t('callUi.extension', { extension: modelValue })
-              }}</span>
-            </div>
-            <div class="preview-meta-line">
-              <span v-if="previewMessage" class="preview-unknown-note">{{ previewMessage }}</span>
+            <span class="preview-name">{{ t('callUi.extension', { extension: modelValue }) }}</span>
+            <div v-if="previewMessage" class="preview-unknown-note" role="status">
+              <LoadingIndicator v-if="previewLoading">{{ previewMessage }}</LoadingIndicator>
+              <span v-else>{{ previewMessage }}</span>
             </div>
           </div>
         </template>
@@ -76,6 +75,7 @@
         <button
           class="btn-dial"
           :title="t('dialerUi.dial')"
+          :aria-label="t('dialerUi.dial')"
           :disabled="locked"
           @click="emit('dial')"
         >
@@ -97,6 +97,7 @@
 </template>
 <script setup>
 import { t } from '@/i18n/index.js'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
@@ -107,6 +108,7 @@ defineProps({
   modelValue: { type: String, default: '' },
   contact: { type: Object, default: null },
   previewMessage: { type: String, default: '' },
+  previewLoading: Boolean,
   locked: Boolean,
 })
 const emit = defineEmits(['update:modelValue', 'dial', 'digit', 'erase'])
@@ -178,9 +180,7 @@ const keys = [
   padding: 8px 10px;
   margin-bottom: 14px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  height: 54px;
-  min-height: 54px;
-  max-height: 54px;
+  flex: 0 0 78px;
   box-sizing: border-box;
   overflow: hidden;
   transition:
@@ -226,32 +226,26 @@ const keys = [
 .preview-info {
   flex: 1;
   min-width: 0;
-}
-
-.preview-header-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 2px;
+  display: grid;
+  gap: 2px;
 }
 
 .preview-name {
-  font-weight: 600;
-  font-size: 0.85rem;
+  font-weight: 650;
+  font-size: 0.95rem;
   color: #1e293b;
+}
+
+.preview-name,
+.preview-department {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.preview-dept-badge {
-  font-size: 0.7rem;
-  background: #e2e8f0;
+.preview-department {
+  font-size: 0.75rem;
   color: #475569;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 500;
-  white-space: nowrap;
 }
 
 .preview-meta-line {
@@ -268,15 +262,18 @@ const keys = [
 }
 
 .preview-unknown-note {
-  font-style: italic;
-  color: #94a3b8;
-  font-size: 0.72rem;
+  color: #64748b;
+  font-size: 0.75rem;
+}
+
+.keypad-grid,
+.dial-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .keypad-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
   margin-bottom: 16px;
 }
 
@@ -317,14 +314,13 @@ const keys = [
 }
 
 .dial-actions {
-  display: flex;
-  gap: 20px;
-  justify-content: center;
+  justify-items: center;
   align-items: center;
   margin-top: 6px;
 }
 
 .btn-dial {
+  grid-column: 2;
   width: 56px;
   height: 56px;
   border-radius: 50%;
@@ -360,6 +356,7 @@ const keys = [
 }
 
 .btn-clear {
+  grid-column: 3;
   width: 56px;
   height: 56px;
   border-radius: 50%;
@@ -403,6 +400,12 @@ const keys = [
   }
 }
 @media (max-width: 768px) {
+  .dialer-col {
+    width: 100%;
+    min-width: 0;
+    margin-right: 0;
+  }
+
   .dialer-box {
     padding: 16px;
     height: auto;

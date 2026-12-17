@@ -51,8 +51,13 @@
         <div
           v-if="results.loading.value && !availableAddParticipants.length"
           class="add-participant-empty"
+          role="status"
         >
-          <p>{{ showingFavorites ? t('directoryUi.loading') : t('inviteUi.loading') }}</p>
+          <p>
+            <LoadingIndicator>{{
+              showingFavorites ? t('directoryUi.loading') : t('inviteUi.loading')
+            }}</LoadingIndicator>
+          </p>
         </div>
         <div v-else-if="results.error.value" class="add-participant-empty" role="alert">
           <p>{{ results.error.value }}</p>
@@ -107,9 +112,13 @@
         <button
           class="btn-add-confirm"
           :disabled="selectedContacts.size === 0 || submitting"
+          :aria-busy="submitting"
           @click="confirmAddParticipants"
         >
-          {{ t('inviteUi.confirm', { count: selectedContacts.size }) }}
+          <LoadingIndicator v-if="submitting">{{
+            t('inviteUi.confirm', { count: selectedContacts.size })
+          }}</LoadingIndicator>
+          <span v-else>{{ t('inviteUi.confirm', { count: selectedContacts.size }) }}</span>
         </button>
       </div>
     </div>
@@ -118,6 +127,7 @@
 
 <script setup>
 import { t } from '@/i18n/index.js'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { ref, computed, watch } from 'vue'

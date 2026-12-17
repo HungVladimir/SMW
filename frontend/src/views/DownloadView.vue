@@ -9,7 +9,8 @@
       <h1 class="download-title">{{ t('brand.name') }}</h1>
 
       <div class="download-version-badge" :class="{ 'is-error': Boolean(loadError) }" role="status">
-        {{ versionBadgeText }}
+        <LoadingIndicator v-if="loading">{{ versionBadgeText }}</LoadingIndicator>
+        <template v-else>{{ versionBadgeText }}</template>
       </div>
 
       <p v-if="hasValidRelease && metaText" class="download-meta">{{ metaText }}</p>
@@ -27,7 +28,8 @@
         {{ t('downloadUi.downloadLatestButton', { version: release.versionName }) }}
       </a>
       <span v-else class="download-btn is-disabled" aria-disabled="true">
-        {{ disabledButtonText }}
+        <LoadingIndicator v-if="loading">{{ disabledButtonText }}</LoadingIndicator>
+        <template v-else>{{ disabledButtonText }}</template>
       </span>
 
       <button
@@ -51,6 +53,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { languageTag, t } from '@/i18n/index.js'
 import { fetchLatestAppRelease, formatApkFileSize } from '@/services/data/releaseService.js'
 import { logger } from '@/services/common/loggerService.js'

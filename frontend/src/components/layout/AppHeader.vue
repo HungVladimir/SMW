@@ -70,7 +70,8 @@
         :disabled="loggingOut"
         @click="$emit('logout')"
       >
-        <UiIcon name="logout-outline" class="header-btn-icon" />
+        <LoadingIndicator v-if="loggingOut" class="header-btn-icon" />
+        <UiIcon v-else name="logout-outline" class="header-btn-icon" />
         <span class="header-btn-text">{{
           loggingOut ? t('headerUi.signingOut') : t('common.signOut')
         }}</span>
@@ -82,6 +83,7 @@
 <script setup>
 import { t } from '@/i18n/index.js'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ref, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import '@/assets/shell-theme.css'

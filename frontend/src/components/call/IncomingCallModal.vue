@@ -100,7 +100,8 @@
               @click="handleAccept"
             >
               <div class="btn-pulse-wave"></div>
-              <UiIcon name="phone-outline" class="action-svg" />
+              <LoadingIndicator v-if="callData?.checkingMicrophone" class="action-svg" />
+              <UiIcon v-else name="phone-outline" class="action-svg" />
             </button>
             <span class="action-text text-accept">{{ t('incomingUi.answer') }}</span>
           </div>
@@ -138,6 +139,7 @@
 <script setup>
 import { t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { callToneService } from '@/services/audio/audioService.js'

@@ -24,7 +24,11 @@ function mapDirectoryTableRow(columnTypes, row) {
   }
   return {
     ...Object.fromEntries(columnTypes.map(readColumnEntry)),
-    id: row.relations?.source_entry_id || row.id || row.column_values?.[columnTypes.indexOf('id')],
+    id:
+      row.relations?.source_entry_id ||
+      row.source_entry_id ||
+      row.id ||
+      row.column_values?.[columnTypes.indexOf('id')],
     uuid:
       row.relations?.user_uuid || row.user_uuid || row.column_values?.[columnTypes.indexOf('uuid')],
     source: row.source || row.backend,
@@ -35,7 +39,9 @@ function mapDirectoryTableRow(columnTypes, row) {
 /** Chuẩn hóa một mục danh bạ thô của Wazo thành cấu trúc liên hệ thống nhất cho Web. */
 function mapDirectoryContactItem(item, index, { favoriteIds, defaultSource }) {
   const uuid = item.uuid || item.user_uuid || item.relations?.user_uuid || null
-  const sourceEntryId = String(item.relations?.source_entry_id || item.id || item.contact_id || '')
+  const sourceEntryId = String(
+    item.relations?.source_entry_id || item.source_entry_id || item.id || item.contact_id || '',
+  )
   const rawId = sourceEntryId || uuid || ''
   const id = uuid || rawId || `wazo-${index}`
   const firstName = (item.firstname || item.firstName || '').trim()

@@ -40,7 +40,7 @@
 
   <p v-if="error" class="incident-panel-error" role="alert">{{ error }}</p>
   <p v-else-if="loading && !history" class="incident-empty" role="status">
-    {{ t('admin.incidents.loading') }}
+    <LoadingIndicator>{{ t('admin.incidents.loading') }}</LoadingIndicator>
   </p>
   <p v-else-if="!items.length" class="incident-empty">{{ t('admin.incidents.empty') }}</p>
   <template v-else>
@@ -144,6 +144,7 @@
 </template>
 
 <script setup>
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { reactive } from 'vue'
 import { i18n, languageTag, t } from '@/i18n/index.js'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'

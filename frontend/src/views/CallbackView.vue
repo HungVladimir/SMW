@@ -4,7 +4,12 @@
       <h1>{{ t('callback.title') }}</h1>
       <LanguageSelector compact />
     </div>
-    <p role="status">{{ t(statusKey) }}</p>
+    <p role="status">
+      <LoadingIndicator v-if="working || statusKey === 'callback.checkingSession'">
+        {{ t(statusKey) }}
+      </LoadingIndicator>
+      <template v-else>{{ t(statusKey) }}</template>
+    </p>
     <dl v-if="profile">
       <dt>{{ t('callback.fullName') }}</dt>
       <dd>{{ profile.name }}</dd>
@@ -61,13 +66,15 @@
           type="button"
           class="btn-site-change-request"
           :disabled="working || submittingSiteChange || !requestedSiteKey"
+          :aria-busy="submittingSiteChange"
           @click="submitSiteChangeRequest"
         >
-          {{
-            submittingSiteChange
-              ? t('callback.sendingSiteChange')
-              : t('callback.requestSiteChange', { site: requestedSiteLabel })
-          }}
+          <LoadingIndicator v-if="submittingSiteChange">{{
+            t('callback.sendingSiteChange')
+          }}</LoadingIndicator>
+          <template v-else>{{
+            t('callback.requestSiteChange', { site: requestedSiteLabel })
+          }}</template>
         </button>
       </div>
       <div class="site-change-actions">
@@ -140,6 +147,7 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { authService } from '@/services/index.js'
 import { useCertificateTrust } from '@/composables/useCertificateTrust.js'
 import { t, translateError } from '@/i18n/index.js'

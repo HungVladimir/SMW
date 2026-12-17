@@ -33,7 +33,12 @@
         <span class="bar-name">{{
           callState.activeCall?.name || callState.activeCall?.number
         }}</span>
-        <span class="bar-duration">{{ durationText }}</span>
+        <span class="bar-duration">
+          <LoadingIndicator v-if="callState.activeCall?.status === 'answering'">{{
+            durationText
+          }}</LoadingIndicator>
+          <template v-else>{{ durationText }}</template>
+        </span>
       </div>
       <div class="bar-call-actions">
         <button
@@ -60,6 +65,7 @@
         :model-value="extension"
         :contact="matchedDialContact"
         :preview-message="dialPreviewMessage"
+        :preview-loading="dialPreviewKey === 'callsUi.previewLoading'"
         :locked="dialerLocked"
         @update:model-value="updateDialExtension"
         @digit="pressKey"
@@ -95,6 +101,7 @@
         :fallback-department="userSessionState.directoryDepartment"
         :search-query="searchTerm"
         :recent-contacts="recentContacts"
+        :favorites-loading="initialFavoritesLoading"
         :load-contacts="loadDirectoryContacts"
         :peek-contacts="peekDirectoryContacts"
         :load-departments="loadDepartments"
@@ -130,6 +137,7 @@
 
 <script setup>
 import { t, translateError } from '@/i18n/index.js'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
 import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -175,6 +183,7 @@ const { ownAudioActive, peerAudioActive } = useCallAudioActivity(
 )
 const preparingGroup = ref(false)
 const submittingInvite = ref(false)
+const initialFavoritesLoading = ref(false)
 let inviteDialogVersion = 0
 /** Hiển thị lịch sử của phiên hiện tại với tên và presence đã biết. */
 const recentContacts = computed(() => contactService.getRecentContacts())
@@ -202,6 +211,20 @@ function loadDirectoryContacts(query) {
 /** Kiểm tra nhanh RAM cache của Yêu thích/Bộ phận để đổi tab tức thì không chớp màn hình tải. */
 function peekDirectoryContacts(query) {
   return contactService.peekDirectoryContacts?.(query) || null
+}
+
+/** Nạp dấu sao khi vào màn gọi để thẻ Gần đây có trạng thái đúng trước khi cho bấm nút sao. */
+async function loadInitialFavorites() {
+  if (initialFavoritesLoading.value || peekDirectoryContacts({ tab: 'favorites' })) return
+  const context = captureSessionContext()
+  initialFavoritesLoading.value = true
+  try {
+    await contactService.listFavorites()
+  } catch {
+    // Lỗi đọc nền không cản danh bạ hoặc cuộc gọi. Người dùng vẫn có thể mở tab Yêu thích để thử lại.
+  } finally {
+    if (isSessionContextCurrent(context)) initialFavoritesLoading.value = false
+  }
 }
 
 /** Chuyển lệnh tải presence khi panel lấy lại focus hoặc khi socket mở lại. */
@@ -552,6 +575,8 @@ async function handleCallFromPanel(contact) {
 
 /** Gọi service bật/tắt yêu thích và chỉ hiện thông báo theo kết quả được server xác nhận. */
 const toggleFavorite = async (contact) => {
+  // Bỏ qua thao tác đến sớm vì dấu sao chưa phản ánh trạng thái lấy từ tổng đài.
+  if (initialFavoritesLoading.value) return
   try {
     const enabled = await contactService.toggleFavorite(contact)
     window.dispatchEvent(
@@ -709,11 +734,12 @@ function registerCallViewListeners() {
   window.addEventListener('smartcall-call-ended', onCallEnded)
 }
 
-/** Nhận từ khóa trong URL và tải danh bạ khi màn hình gọi được hiển thị. */
+/** Nhận từ khóa trong URL và nạp dấu sao khi màn hình gọi được hiển thị. */
 function activateCallsView() {
   directoryActive.value = true
   if (route.query.q) searchTerm.value = String(route.query.q)
   void authService?.ensureProfileEmail?.()
+  void loadInitialFavorites()
 }
 
 /** Hủy truy vấn tìm khi rời tab giữ bằng KeepAlive. */

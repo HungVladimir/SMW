@@ -90,8 +90,8 @@
           {{ t('common.close') }}
         </button>
         <button type="button" class="btn-primary" :disabled="saving" @click="handleSave">
-          <UiIcon name="check" />
-          {{ saving ? t('settingsUi.saving') : t('settingsUi.save') }}
+          <LoadingIndicator v-if="saving">{{ t('settingsUi.saving') }}</LoadingIndicator>
+          <template v-else><UiIcon name="check" /> {{ t('settingsUi.save') }}</template>
         </button>
       </div>
     </div>
@@ -101,6 +101,7 @@
 <script setup>
 import { t, translateError } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useMicrophoneMeter } from '../../composables/useMicrophoneMeter.js'
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { phoneAdapter } from '@/services/index.js'

@@ -63,7 +63,10 @@
           </label>
 
           <button type="submit" class="release-btn release-btn--primary" :disabled="uploading">
-            {{ t(uploading ? 'admin.releases.uploading' : 'admin.releases.uploadSubmit') }}
+            <LoadingIndicator v-if="uploading">{{
+              t('admin.releases.uploading')
+            }}</LoadingIndicator>
+            <template v-else>{{ t('admin.releases.uploadSubmit') }}</template>
           </button>
 
           <div v-if="uploading || uploadProgress > 0" class="releases-progress-wrap">
@@ -93,7 +96,12 @@
         <h3>{{ t('admin.releases.apiCardTitle') }}</h3>
 
         <div class="releases-api-box">
-          <span class="releases-api-url">{{ apiEndpoint || t('admin.releases.loading') }}</span>
+          <span class="releases-api-url">
+            <LoadingIndicator v-if="loading && !apiEndpoint">{{
+              t('admin.releases.loading')
+            }}</LoadingIndicator>
+            <template v-else>{{ apiEndpoint || t('admin.noData') }}</template>
+          </span>
           <button
             type="button"
             class="release-btn release-btn--outline release-btn--sm"
@@ -109,7 +117,9 @@
         </div>
 
         <p class="releases-preview-label">{{ t('admin.releases.jsonPreviewLabel') }}</p>
-        <pre class="releases-json-preview">{{ formattedJsonPreview }}</pre>
+        <pre
+          class="releases-json-preview"
+        ><LoadingIndicator v-if="loading && !checkUpdatePayload && !previewError">{{ t('admin.releases.loading') }}</LoadingIndicator><template v-else>{{ formattedJsonPreview }}</template></pre>
 
         <div class="releases-latest-wrap">
           <a
@@ -130,7 +140,7 @@
       <h3>{{ t('admin.releases.historyTitle') }}</h3>
 
       <p v-if="loading && !history.length" class="releases-muted-note" role="status">
-        {{ t('admin.releases.loading') }}
+        <LoadingIndicator>{{ t('admin.releases.loading') }}</LoadingIndicator>
       </p>
 
       <div v-else class="releases-table-wrap">
@@ -224,6 +234,7 @@
 <script setup>
 import { computed, ref, shallowRef, watch } from 'vue'
 import { t } from '@/i18n/index.js'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { formatApkFileSize } from '@/services/data/releaseService.js'
 
 const props = defineProps({
@@ -313,7 +324,7 @@ function buildJsonPreviewText() {
   if (props.previewError) {
     return props.previewError
   }
-  return t('admin.releases.loading')
+  return t('admin.noData')
 }
 /** Chuỗi JSON hiển thị trong khối preview của card API Check Update. */
 const formattedJsonPreview = computed(buildJsonPreviewText)

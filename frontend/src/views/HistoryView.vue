@@ -81,8 +81,7 @@
 
       <div class="history-results" :aria-busy="loading">
         <div v-if="loading" class="state-message" role="status">
-          <span class="spinner" aria-hidden="true"></span>
-          <p>{{ t('historyUi.loading') }}</p>
+          <LoadingIndicator>{{ t('historyUi.loading') }}</LoadingIndicator>
         </div>
 
         <!-- Dùng thông báo đầy đủ khi lỗi tải xảy ra trước khi có bản ghi đầu tiên. -->
@@ -187,6 +186,7 @@
 <script setup>
 import { t, translateError, languageTag } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
 import { contactService, historyService } from '@/services/index.js'
@@ -941,26 +941,6 @@ const handleCallback = (call) => {
 
 .state-message p {
   margin: 0;
-}
-
-.spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid #dbeafe;
-  border-top-color: var(--history-blue);
-  border-radius: 50%;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .spinner {
-    animation: history-spin 0.7s linear infinite;
-  }
-}
-
-@keyframes history-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .state-icon {

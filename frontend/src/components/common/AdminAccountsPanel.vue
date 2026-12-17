@@ -27,7 +27,9 @@
       </button>
     </form>
 
-    <p v-if="busy && !items.length" role="status">{{ t('admin.accounts.loading') }}</p>
+    <p v-if="busy && !items.length" role="status">
+      <LoadingIndicator>{{ t('admin.accounts.loading') }}</LoadingIndicator>
+    </p>
     <p v-else-if="!items.length" class="account-empty">{{ t('admin.accounts.empty') }}</p>
     <ul v-else class="account-list">
       <li v-for="account in items" :key="account.email" class="account-row">
@@ -74,6 +76,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { t } from '@/i18n/index.js'
 

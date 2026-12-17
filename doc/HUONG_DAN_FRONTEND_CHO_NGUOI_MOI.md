@@ -408,6 +408,8 @@ Presence là tín hiệu hiện thời, không phải khóa bảo đảm ngườ
 
 ### Đánh dấu yêu thích
 
+Khi mở màn gọi, Web tải danh sách Yêu thích để đồng bộ dấu sao của mục Gần đây ngay trên tab Tất cả. Các thẻ liên hệ và nút gọi vẫn dùng được trong lúc chờ. Nút sao chỉ thao tác sau lượt tải đầu tiên để tránh gửi lệnh ngược với trạng thái thực tế.
+
 `CallsView` gọi `ContactService.toggleFavorite()`. Service xác định nguồn và ID liên hệ, rồi gửi `PUT` để thêm hoặc `DELETE` để bỏ tại `/api/dird/0.1/directories/favorites/{source}/{contactId}`. `404` có thể dẫn tới thử nguồn khác nếu đã có định danh phù hợp. Với cả hai thao tác, `409` kích hoạt một lượt đọc `/api/dird/0.1/directories/favorites/default` để Web đối chiếu cặp nguồn và ID.
 
 Trạng thái thay đổi khi thao tác ghi thành công hoặc lượt đọc xác nhận đúng kết quả mong muốn. Nếu lượt đọc lỗi hay chưa xác nhận được, Web giữ dấu sao. `pendingFavorites` gộp các lượt bấm trùng trên cùng liên hệ. Mô hình liên hệ giữ `id`, `rawId` và `uuid` để đối chiếu ID bản ghi nguồn với UUID tài khoản.

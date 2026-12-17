@@ -3,8 +3,7 @@
     <!-- Trạng thái kiểm tra cookie quản trị lúc mới mở /admin -->
     <div v-if="checkingSession" class="admin-login-shell">
       <div class="admin-loading-card" role="status">
-        <span class="admin-spinner" aria-hidden="true"></span>
-        <span>{{ t('admin.sessionChecking') }}</span>
+        <LoadingIndicator>{{ t('admin.sessionChecking') }}</LoadingIndicator>
       </div>
     </div>
 
@@ -67,7 +66,8 @@
             :disabled="loggingOut"
             @click="handleLogout"
           >
-            <UiIcon name="logout-outline" class="admin-btn-icon" />
+            <LoadingIndicator v-if="loggingOut" class="admin-btn-icon" />
+            <UiIcon v-else name="logout-outline" class="admin-btn-icon" />
             <span>{{ t(loggingOut ? 'admin.logoutPending' : 'common.signOut') }}</span>
           </button>
           <LanguageSelector compact dark />
@@ -307,8 +307,10 @@
                   {{ t('common.cancel') }}
                 </button>
                 <button type="submit" class="admin-user-primary" :disabled="userSaving">
-                  <UiIcon v-if="!userSaving" name="check" />
-                  {{ t(userSaving ? 'admin.users.working' : 'admin.users.add') }}
+                  <LoadingIndicator v-if="userSaving">{{
+                    t('admin.users.working')
+                  }}</LoadingIndicator>
+                  <template v-else><UiIcon name="check" /> {{ t('admin.users.add') }}</template>
                 </button>
               </footer>
             </form>
@@ -335,7 +337,10 @@
                 :disabled="userSaving"
                 @click="submitAdminUserDelete"
               >
-                {{ t(userSaving ? 'admin.users.working' : 'admin.users.remove') }}
+                <LoadingIndicator v-if="userSaving">{{
+                  t('admin.users.working')
+                }}</LoadingIndicator>
+                <template v-else>{{ t('admin.users.remove') }}</template>
               </button>
             </div>
           </div>
@@ -446,7 +451,11 @@
                 :disabled="loadingApprovals || loggingOut"
                 @click="refreshApprovals()"
               >
-                <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+                <LoadingIndicator
+                  v-if="loadingApprovals && visibleApprovals.length"
+                  class="admin-btn-icon"
+                />
+                <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
               </button>
             </div>
           </div>
@@ -466,7 +475,7 @@
             class="admin-empty-box"
             role="status"
           >
-            {{ t('admin.approvalsLoading') }}
+            <LoadingIndicator>{{ t('admin.approvalsLoading') }}</LoadingIndicator>
           </div>
 
           <div v-else-if="!visibleApprovals.length" class="admin-empty-box">
@@ -508,7 +517,10 @@
                     :disabled="isApprovalSubmitting(item)"
                     @click="handleApprove(item)"
                   >
-                    {{ t(isApprovalSubmitting(item) ? 'admin.working' : 'admin.approveAction') }}
+                    <LoadingIndicator v-if="isApprovalSubmitting(item)">{{
+                      t('admin.working')
+                    }}</LoadingIndicator>
+                    <template v-else>{{ t('admin.approveAction') }}</template>
                   </button>
 
                   <template v-if="confirmingRejectKey !== getApprovalKey(item)">
@@ -633,7 +645,11 @@
                 :disabled="loadingSiteChanges || loggingOut"
                 @click="refreshSiteChanges()"
               >
-                <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+                <LoadingIndicator
+                  v-if="loadingSiteChanges && visibleSiteChanges.length"
+                  class="admin-btn-icon"
+                />
+                <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
               </button>
             </div>
           </div>
@@ -653,7 +669,7 @@
             class="admin-empty-box"
             role="status"
           >
-            {{ t('admin.siteChangesLoading') }}
+            <LoadingIndicator>{{ t('admin.siteChangesLoading') }}</LoadingIndicator>
           </div>
 
           <div v-else-if="!visibleSiteChanges.length" class="admin-empty-box">
@@ -724,13 +740,10 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="handleApproveSiteChange(item)"
                       >
-                        {{
-                          t(
-                            isSiteChangeSubmitting(item.id)
-                              ? 'admin.siteChangeSubmitting'
-                              : 'admin.confirmSiteChange',
-                          )
-                        }}
+                        <LoadingIndicator v-if="isSiteChangeSubmitting(item.id)">{{
+                          t('admin.siteChangeSubmitting')
+                        }}</LoadingIndicator>
+                        <template v-else>{{ t('admin.confirmSiteChange') }}</template>
                       </button>
                       <button
                         type="button"
@@ -758,13 +771,10 @@
                         :disabled="isSiteChangeSubmitting(item.id)"
                         @click="handleRejectSiteChange(item)"
                       >
-                        {{
-                          t(
-                            isSiteChangeSubmitting(item.id)
-                              ? 'admin.working'
-                              : 'admin.confirmReject',
-                          )
-                        }}
+                        <LoadingIndicator v-if="isSiteChangeSubmitting(item.id)">{{
+                          t('admin.working')
+                        }}</LoadingIndicator>
+                        <template v-else>{{ t('admin.confirmReject') }}</template>
                       </button>
                       <button
                         type="button"
@@ -784,13 +794,10 @@
                     :disabled="isSiteChangeSubmitting(item.id)"
                     @click="handleApproveSiteChange(item)"
                   >
-                    {{
-                      t(
-                        isSiteChangeSubmitting(item.id)
-                          ? 'admin.retrySiteChangePending'
-                          : 'admin.retrySiteChange',
-                      )
-                    }}
+                    <LoadingIndicator v-if="isSiteChangeSubmitting(item.id)">{{
+                      t('admin.retrySiteChangePending')
+                    }}</LoadingIndicator>
+                    <template v-else>{{ t('admin.retrySiteChange') }}</template>
                   </button>
                 </div>
               </div>
@@ -891,7 +898,11 @@
               :disabled="loadingReleases || uploadingRelease || Boolean(deletingReleaseId)"
               @click="loadAdminReleases(true)"
             >
-              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+              <LoadingIndicator
+                v-if="loadingReleases && releaseHistory.length"
+                class="admin-btn-icon"
+              />
+              <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
             </button>
           </div>
 
@@ -941,7 +952,8 @@
               :disabled="loadingIncidents"
               @click="reloadAdminIncidents"
             >
-              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+              <LoadingIndicator v-if="loadingIncidents && incidentHistory" class="admin-btn-icon" />
+              <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
             </button>
           </div>
           <AdminIncidentsPanel
@@ -979,7 +991,11 @@
               :disabled="adminAccountsBusy"
               @click="loadAdminAccounts"
             >
-              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+              <LoadingIndicator
+                v-if="adminAccountsBusy && adminAccounts.length"
+                class="admin-btn-icon"
+              />
+              <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
             </button>
           </div>
           <div v-if="adminAccountsError" class="admin-alert is-error" role="alert">
@@ -1009,6 +1025,7 @@ import AdminHistorySearch from '@/components/common/AdminHistorySearch.vue'
 import AdminIncidentsPanel from '@/components/common/AdminIncidentsPanel.vue'
 import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
@@ -2838,21 +2855,6 @@ onUnmounted(cleanupAdminView)
   gap: 12px;
   font-weight: 600;
   color: #334155;
-}
-
-.admin-spinner {
-  width: 18px;
-  height: 18px;
-  border: 2px solid #cbd5e1;
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  animation: admin-spin 0.8s linear infinite;
-}
-
-@keyframes admin-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 .admin-card-header {

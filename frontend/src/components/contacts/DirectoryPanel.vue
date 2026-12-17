@@ -45,9 +45,11 @@
             :aria-label="t('directoryUi.refresh')"
             :title="t('directoryUi.refresh')"
             :disabled="results.loading.value"
+            :aria-busy="results.loading.value"
             @click="refresh"
           >
-            <UiIcon name="refresh-arrow" />
+            <LoadingIndicator v-if="results.loading.value && visibleContacts.length" />
+            <UiIcon v-else name="refresh-arrow" />
           </button>
         </div>
         <div v-if="activeTab === 'favorites'" class="directory-controls directory-filters">
@@ -97,9 +99,11 @@
             >
               <option value="">
                 {{
-                  departments.length || hasUnassigned
-                    ? t('directoryUi.selectDepartment')
-                    : t('directoryUi.noDepartments')
+                  loadingDepartments && !departments.length
+                    ? t('directoryUi.loading')
+                    : departments.length || hasUnassigned
+                      ? t('directoryUi.selectDepartment')
+                      : t('directoryUi.noDepartments')
                 }}
               </option>
               <option v-for="label in departments" :key="label" :value="label">{{ label }}</option>
@@ -114,9 +118,13 @@
             :aria-label="t('directoryUi.refreshDepartments')"
             :title="t('directoryUi.refreshDepartments')"
             :disabled="loadingDepartments || results.loading.value"
+            :aria-busy="loadingDepartments || results.loading.value"
             @click="refresh"
           >
-            <UiIcon name="refresh-arrow" />
+            <LoadingIndicator
+              v-if="loadingDepartments || (results.loading.value && visibleContacts.length)"
+            />
+            <UiIcon v-else name="refresh-arrow" />
           </button>
           <p v-if="departmentError" role="alert">
             {{ translateError(departmentError, 'directoryUi.departmentLoadFailed') }}
@@ -127,7 +135,12 @@
           <p v-if="results.notice.value && activeTab !== 'department'" role="status">
             {{ results.notice.value }}
           </p>
-          <p v-if="showRecent" class="directory-caption">{{ t('directoryUi.recent') }}</p>
+          <p v-if="showRecent" class="directory-caption">
+            <LoadingIndicator v-if="favoritesLoading">{{
+              t('directoryUi.recent')
+            }}</LoadingIndicator>
+            <template v-else>{{ t('directoryUi.recent') }}</template>
+          </p>
           <p v-if="queryHint" class="panel-state-message">{{ queryHint }}</p>
           <p v-else-if="picker && !term.trim()" class="panel-state-message">
             {{ t('directoryUi.findGroupMembers') }}
@@ -135,8 +148,9 @@
           <p
             v-else-if="results.loading.value && !visibleContacts.length"
             class="panel-state-message"
+            role="status"
           >
-            {{ t('directoryUi.loading') }}
+            <LoadingIndicator>{{ t('directoryUi.loading') }}</LoadingIndicator>
           </p>
           <p
             v-else-if="!visibleContacts.length && !results.error.value"
@@ -155,6 +169,7 @@
               :is-self="!adminMode && Boolean(contact.number && contact.number === myExtension)"
               :can-invite="!adminMode && Boolean(contact.number && contact.uuid)"
               :busy="busy"
+              :favorite-disabled="favoritesLoading"
               @select="selectMember"
               @call="emit('call', $event)"
               @remember="remember"
@@ -179,6 +194,7 @@
 import { t, translateError } from '@/i18n/index.js'
 import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue'
 import ContactCard from './ContactCard.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { normalizeDirectoryText } from '@/utils/contactMapper.js'
@@ -188,6 +204,7 @@ import { logger } from '@/services/common/loggerService.js'
 const props = defineProps({
   active: Boolean,
   busy: Boolean,
+  favoritesLoading: Boolean,
   picker: Boolean,
   adminMode: Boolean,
   openGroups: Boolean,

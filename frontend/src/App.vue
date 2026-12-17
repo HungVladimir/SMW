@@ -50,7 +50,9 @@
       <div v-else-if="!showKickedModal" class="sso-redirect-card" role="status">
         <LanguageSelector class="auth-corner-language" compact />
         <img src="/app-icon.webp" :alt="t('brand.name')" class="sso-redirect-logo" />
-        <p class="sso-redirect-title">{{ t('app.redirecting') }}</p>
+        <p class="sso-redirect-title">
+          <LoadingIndicator>{{ t('app.redirecting') }}</LoadingIndicator>
+        </p>
         <p class="sso-redirect-desc">{{ t('app.redirectHelp') }}</p>
       </div>
     </div>
@@ -80,6 +82,7 @@
 
 <script setup>
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { authService, callService, contactService } from '@/services/index.js'

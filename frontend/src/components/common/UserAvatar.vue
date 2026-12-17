@@ -58,7 +58,8 @@
               @error="tryNextPreviewSize"
             />
             <p v-if="!preview.loaded" role="status">
-              {{ previewUrl ? t('avatarUi.loading') : t('avatarUi.loadFailed') }}
+              <LoadingIndicator v-if="previewUrl">{{ t('avatarUi.loading') }}</LoadingIndicator>
+              <template v-else>{{ t('avatarUi.loadFailed') }}</template>
             </p>
           </div>
         </div>
@@ -71,6 +72,7 @@
 import { t } from '@/i18n/index.js'
 import { computed, nextTick, ref, watch } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { buildAvatarUrl, getAvatarColor, getAvatarInitials } from '@/utils/avatar.js'
 import { hasAvatarFailed, markAvatarFailed } from '@/state/avatarState.js'
 

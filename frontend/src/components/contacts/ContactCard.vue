@@ -31,6 +31,7 @@
       type="button"
       class="btn-star"
       :class="{ active: contact.isFavorite }"
+      :disabled="favoriteDisabled"
       :title="contact.isFavorite ? t('contactUi.removeFavorite') : t('contactUi.addFavorite')"
       :aria-label="contact.isFavorite ? t('contactUi.removeFavorite') : t('contactUi.addFavorite')"
       @click.stop="emit('favorite', contact)"
@@ -134,6 +135,7 @@ const props = defineProps({
   isSelf: Boolean,
   canInvite: Boolean,
   busy: Boolean,
+  favoriteDisabled: Boolean,
 })
 const emit = defineEmits(['select', 'call', 'favorite', 'remember'])
 
@@ -201,9 +203,14 @@ function handleCardClick() {
   flex-shrink: 0;
 }
 
-.btn-star:hover {
+.btn-star:not(:disabled):hover {
   transform: scale(1.2);
   color: #f59e0b;
+}
+
+.btn-star:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .btn-star.active {
