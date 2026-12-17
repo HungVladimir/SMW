@@ -243,32 +243,46 @@ try (Response response = client.newCall(users).execute()) {
 
 Dùng cùng header cho `/api/v1/search` và `/api/v1/favorite/user`. Khi tạo URL search, thêm `keyword` bằng `HttpUrl.Builder.addQueryParameter()`. Nếu token hết hạn, thực hiện lại luồng đăng nhập hoặc refresh đúng theo SDK đang dùng.
 
-### Thêm vào danh bạ trên Android
+### Đối chiếu Yêu thích trên Android khi gặp HTTP 409
 
-Trong `ContactFragment`, nút **Thêm vào danh bạ** gọi `addFavoriteContact()` qua Retrofit. Lệnh `PUT /api/dird/0.1/directories/favorites/{directory}/{contact}` gửi trực tiếp tới `host` của phiên tổng đài. Dùng `source` làm `directory` và `source_entry_id` của chính nguồn đó làm `contact`. Nếu kết quả tìm kiếm chỉ có UUID người dùng hoặc ID PostgreSQL, tra bản ghi trong nguồn tổng đài để lấy đúng `source_entry_id` trước khi gửi lệnh thêm.
+Trong `ContactFragment`, nút **Thêm vào danh bạ** gọi `addFavoriteContact()` bằng `PUT`, còn nút bỏ gọi `removeFavoriteContact()` bằng `DELETE`. Cả hai gửi tới `host` của phiên tổng đài với đường dẫn `/api/dird/0.1/directories/favorites/{directory}/{contact}`. Dùng `source` làm `directory` và `source_entry_id` của chính nguồn đó làm `contact`. Nếu kết quả tìm kiếm chỉ có UUID người dùng hoặc ID PostgreSQL, tra bản ghi trong nguồn tổng đài để lấy đúng `source_entry_id` trước khi ghi.
 
-Tổng đài trả `204` khi thêm thành công và `409` khi liên hệ đã được đánh dấu yêu thích. App cần đồng bộ dấu sao và cập nhật danh sách trong cả hai trường hợp. Áp dụng nhánh `409` dưới đây trong `onResponse` của `addFavoriteContact()`.
+Với cả hai thao tác, phản hồi `2xx` xác nhận đã ghi thành công. Nếu nhận `409`, đọc lại `GET /api/v1/favorite/user` đúng một lần qua `backendBase`, dùng cùng token và đối chiếu cặp `source` + `id`. Thêm cần thấy mục trong danh sách. Bỏ cần danh sách đọc thành công, có đủ thông tin đối chiếu và mục đã biến mất.
+
+Ví dụ helper OkHttp dưới đây chạy trên luồng nền. Trong callback của `addFavoriteContact()` hoặc `removeFavoriteContact()`, chỉ gọi helper sau `409`, truyền `shouldBeFavorite` lần lượt là `true` hoặc `false`. Cập nhật dấu sao nếu helper trả `true` và phiên gọi API vẫn là phiên hiện tại. Nếu helper trả `false` hoặc ném lỗi mạng hay lỗi JSON thì giữ dấu sao và báo chưa xác nhận được thao tác.
 
 ```java
-if (!isAdded()) return;
+// Đọc một lượt để xác nhận trạng thái Yêu thích sau xung đột.
+static boolean confirmFavoriteState(OkHttpClient client, String backendBase, String token,
+        String source, String entryId, boolean shouldBeFavorite) throws IOException, JSONException {
+    Request request = new Request.Builder()
+            .url(backendBase + "/api/v1/favorite/user")
+            .header("X-Auth-Token", token)
+            .header("Cache-Control", "no-cache")
+            .build();
 
-// Khi PUT nhận 409, tổng đài xác nhận liên hệ đã có trong Yêu thích.
-if (response.isSuccessful() || response.code() == 409) {
-    contact.setFavorite(true);
-    favoriteExtSet.add(contact.getExtension());
-    adapter.updateList(displayedList);
-    String message = response.code() == 409
-            ? "Liên hệ đã có trong Danh bạ"
-            : "Đã lưu vào Danh bạ";
-    Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
-} else {
-    Toast.makeText(requireContext(),
-            "Không thể thêm vào danh bạ (" + response.code() + ")",
-            Toast.LENGTH_SHORT).show();
+    try (Response response = client.newCall(request).execute()) {
+        if (!response.isSuccessful() || response.body() == null) return false;
+
+        JSONArray favorites = new JSONObject(response.body().string()).getJSONArray("data");
+        boolean allEntriesIdentified = true;
+        for (int index = 0; index < favorites.length(); index++) {
+            JSONObject item = favorites.getJSONObject(index);
+            if (item.isNull("source") || item.isNull("id")) {
+                allEntriesIdentified = false;
+                continue;
+            }
+            String itemSource = item.getString("source");
+            String itemId = item.getString("id");
+            if (source.equals(itemSource) && entryId.equals(itemId)) return shouldBeFavorite;
+            if (itemSource.isEmpty() || itemId.isEmpty()) allEntriesIdentified = false;
+        }
+        return !shouldBeFavorite && allEntriesIdentified;
+    }
 }
 ```
 
-Khi kiểm thử, dùng một tài khoản test và gửi lại cùng lệnh `PUT` với đúng cặp `{directory}/{contact}`. Nếu lần sau trả `409`, dấu sao vẫn phải ở trạng thái đã chọn. Gọi `GET /api/v1/favorite/user` trên backend bằng token của người đang đăng nhập và kiểm tra mục tương ứng qua cặp `source` và `id`. Callback của `removeFavoriteContact()` chỉ bỏ dấu sao sau phản hồi thành công.
+Khi kiểm thử, gửi lại cùng lệnh `PUT` với một mục đã có. Nếu nhận `409`, kiểm tra lượt đọc xác nhận chỉ chạy một lần và dấu sao vẫn bật. Với `DELETE 409`, giả lập hai lượt đọc, một có mục và một đã mất mục, để kiểm tra App chỉ tắt dấu sao ở lượt thứ hai.
 
 ## 5. Cấu hình backend
 

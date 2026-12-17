@@ -87,6 +87,11 @@ function matchesFavoriteMember(contact, member, source) {
   )
 }
 
+/** Chuẩn hóa danh sách Yêu thích và giữ trống nguồn nếu tổng đài thiếu trường này. */
+function mapFavoriteContacts(data) {
+  return mapDirectoryContacts(Array.isArray(data) ? { items: data } : data, { defaultSource: '' })
+}
+
 /** Cho nhiều caller dùng chung một request nền đang bay và chỉ abort HTTP khi mọi caller đều hủy. */
 function subscribeSharedRequest(entry, clearEntry, signal) {
   signal?.throwIfAborted()
@@ -684,9 +689,7 @@ export class ContactService {
           }
           throw error
         }
-        const contacts = mapDirectoryContacts(Array.isArray(data) ? { items: data } : data, {
-          defaultSource: '',
-        })
+        const contacts = mapFavoriteContacts(data)
         if (!contacts) throw localizedError('logic.favorites.invalidList')
         await service.loadFavoriteNumbers(contacts, context, controller.signal)
         assertSessionContext(context)
@@ -920,8 +923,32 @@ export class ContactService {
     }
   }
 
-  /** Gửi lệnh thêm/bỏ yêu thích tới Dird; trả false khi nguồn báo 404 để thử nguồn hoặc định danh khác. */
-  async _sendFavoriteRequest(fetch, host, token, source, targetId, enabled) {
+  /** Đọc trạng thái mới từ Dird sau 409, chỉ xác nhận khi có đủ dữ liệu cho thao tác vừa bấm. */
+  async _confirmFavoriteState(source, targetId, enabled, context) {
+    let contacts
+    try {
+      const data = await this.requestDirectory('/directories/favorites/default', {}, context)
+      contacts = mapFavoriteContacts(data)
+    } catch {
+      // Lượt đọc thất bại không xác nhận được thay đổi. Nếu đã đổi phiên, hủy tác vụ cũ ngay.
+      assertSessionContext(context)
+      return false
+    }
+    if (!contacts) return false
+
+    /** So theo nguồn và ID gốc vì hai nguồn có thể trả cùng ID cho hai liên hệ khác nhau. */
+    function matchesTarget(contact) {
+      return contact.source === source && contact.sourceEntryId === String(targetId)
+    }
+
+    if (contacts.some(matchesTarget)) return enabled
+    // Chỉ xác nhận đã bỏ khi mọi mục trong danh sách đều có đủ dữ liệu để đối chiếu.
+    return !enabled && contacts.every((contact) => contact.source && contact.sourceEntryId)
+  }
+
+  /** Gửi lệnh thêm/bỏ yêu thích tới Dird. Nếu gặp 409, đọc một lần để xác nhận lại trạng thái. */
+  async _sendFavoriteRequest(context, host, token, source, targetId, enabled) {
+    const fetch = createSessionFetch(context)
     const result = await fetch(
       host +
         '/api/dird/0.1/directories/favorites/' +
@@ -935,8 +962,13 @@ export class ContactService {
       },
     )
     if (result.status === 404) return false
-    // Dird trả 409 cho PUT khi liên hệ đã là yêu thích. Chỉ thao tác thêm có thể dùng xác nhận này.
-    if (result.ok || (enabled && result.status === 409)) return true
+    if (result.ok) return true
+    // Cùng một mã xung đột có thể đến từ thao tác ở thiết bị khác, nên kiểm tra trạng thái thực tế.
+    if (
+      result.status === 409 &&
+      (await this._confirmFavoriteState(source, targetId, enabled, context))
+    )
+      return true
     throw localizedError('logic.favorites.writeFailed', { status: result.status })
   }
 
@@ -988,13 +1020,12 @@ export class ContactService {
     return { id: matches[0].sourceEntryId, source: matches[0].source }
   }
 
-  /** Cập nhật Yêu thích sau khi Dird xác nhận thao tác ghi hoặc mục cần thêm đã tồn tại. */
+  /** Cập nhật Yêu thích khi thao tác ghi thành công hoặc lượt đọc xác nhận trạng thái mong muốn. */
   async setContactFavorite(contact, enabled, context = captureSessionContext()) {
     const token = this.authService.getToken()
     // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc tự
     // tạo token thay thế.
     if (!token) throw localizedError('logic.auth.sessionEnded')
-    const fetch = createSessionFetch(context)
     const host = this.authService.getHostUrl()
     const id = String(contact.rawId || contact.id || contact.uuid)
     const sourceUuid = contact.directorySourceUuid
@@ -1004,7 +1035,7 @@ export class ContactService {
         contact.dirdFavoriteEntry ||
         (await this._resolveVerifiedDirdFavoriteEntry(contact, sourceUuid, context))
       const updated = await this._sendFavoriteRequest(
-        fetch,
+        context,
         host,
         token,
         entry.source,
@@ -1034,7 +1065,7 @@ export class ContactService {
       ),
     ]
     for (const source of sources) {
-      const updated = await this._sendFavoriteRequest(fetch, host, token, source, id, enabled)
+      const updated = await this._sendFavoriteRequest(context, host, token, source, id, enabled)
       if (!updated) continue
       this._commitFavoriteState(contact, enabled, source, id, null, context)
       return enabled
