@@ -22,11 +22,12 @@
   border: 2px solid color-mix(in srgb, currentColor 24%, transparent);
   border-top-color: currentColor;
   border-radius: 50%;
+  animation: loading-spin 0.75s linear infinite;
 }
 
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: reduce) {
   .spinner {
-    animation: loading-spin 0.75s linear infinite;
+    animation-duration: 1.5s;
   }
 }
 

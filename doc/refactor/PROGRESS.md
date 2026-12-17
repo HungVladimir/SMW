@@ -3,7 +3,7 @@
 ## Bố cục bàn phím và chỉ báo tải
 
 - Thẻ tra cứu máy lẻ trên bàn phím xếp tên, bộ phận và số máy thành các dòng riêng. Khu vực xem trước giữ chiều cao khi chờ tra cứu. Nút gọi nằm dưới phím `0`, nút xóa dưới phím `#`.
-- Các thông báo đang tải hoặc xử lý trong Web dùng chung `LoadingIndicator`. Icon quay trong lúc chờ và giữ hình tĩnh khi hệ thống bật tùy chọn giảm chuyển động.
+- Các thông báo đang tải hoặc xử lý trong Web dùng chung `LoadingIndicator`. Icon quay một vòng trong 0,75 giây ở chế độ thường và 1,5 giây khi hệ thống bật giảm chuyển động.
 
 ## Khôi phục dấu sao Gần đây sau khi tải lại trang
 
