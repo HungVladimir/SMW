@@ -900,8 +900,8 @@ export class ContactService {
   }
 
   /**
-   * Gộp request trùng, chỉ cập nhật yêu thích sau ACK; 404 thử nguồn đã biết, lỗi khác được trả
-   * cho UI.
+   * Gộp request trùng và chỉ cập nhật dấu sao khi Dird xác nhận trạng thái mong muốn.
+   * Nguồn trả 404 có thể được thử lại theo định danh đã biết.
    */
   async toggleFavorite(contactOrId) {
     const contact = this.findKnownContactById(contactOrId)
@@ -935,8 +935,9 @@ export class ContactService {
       },
     )
     if (result.status === 404) return false
-    if (!result.ok) throw localizedError('logic.favorites.writeFailed', { status: result.status })
-    return true
+    // Dird trả 409 cho PUT khi liên hệ đã là yêu thích. Chỉ thao tác thêm có thể dùng xác nhận này.
+    if (result.ok || (enabled && result.status === 409)) return true
+    throw localizedError('logic.favorites.writeFailed', { status: result.status })
   }
 
   /** Ghi nhận trạng thái yêu thích mới vào contact, cache định danh và danh sách hiển thị sau ACK. */
@@ -987,7 +988,7 @@ export class ContactService {
     return { id: matches[0].sourceEntryId, source: matches[0].source }
   }
 
-  /** Chỉ cập nhật trạng thái Yêu thích sau khi Dird xác nhận thao tác ghi. */
+  /** Cập nhật Yêu thích sau khi Dird xác nhận thao tác ghi hoặc mục cần thêm đã tồn tại. */
   async setContactFavorite(contact, enabled, context = captureSessionContext()) {
     const token = this.authService.getToken()
     // Thiếu token thì dừng trước khi gọi server; không gửi request bằng credential rỗng hoặc tự

@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Đồng bộ dấu sao khi liên hệ đã có trong Yêu thích
+
+- Khi Dird trả HTTP 409 cho thao tác thêm liên hệ đã có trong Yêu thích, Web đồng bộ dấu sao và danh sách với trạng thái đã lưu. Xung đột khi bỏ yêu thích vẫn báo lỗi và giữ dấu sao.
+- Tài liệu API App có đoạn Java xử lý `409` cho nút Thêm vào danh bạ trong `ContactFragment`, cùng cách kiểm thử bằng API đọc Yêu thích hiện có.
+
 ## Tìm tiếng Việt không dấu trên Android
 
 - `GET /api/v1/search` chuẩn hóa từ khóa, tên và bộ phận trong PostgreSQL để `dung` khớp `Dũng`. Email tiếp tục khớp chính xác toàn bộ địa chỉ hoặc phần trước `@`. Response giữ tên gốc có dấu.

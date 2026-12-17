@@ -243,6 +243,33 @@ try (Response response = client.newCall(users).execute()) {
 
 Dùng cùng header cho `/api/v1/search` và `/api/v1/favorite/user`. Khi tạo URL search, thêm `keyword` bằng `HttpUrl.Builder.addQueryParameter()`. Nếu token hết hạn, thực hiện lại luồng đăng nhập hoặc refresh đúng theo SDK đang dùng.
 
+### Thêm vào danh bạ trên Android
+
+Trong `ContactFragment`, nút **Thêm vào danh bạ** gọi `addFavoriteContact()` qua Retrofit. Lệnh `PUT /api/dird/0.1/directories/favorites/{directory}/{contact}` gửi trực tiếp tới `host` của phiên tổng đài. Dùng `source` làm `directory` và `source_entry_id` của chính nguồn đó làm `contact`. Nếu kết quả tìm kiếm chỉ có UUID người dùng hoặc ID PostgreSQL, tra bản ghi trong nguồn tổng đài để lấy đúng `source_entry_id` trước khi gửi lệnh thêm.
+
+Tổng đài trả `204` khi thêm thành công và `409` khi liên hệ đã được đánh dấu yêu thích. App cần đồng bộ dấu sao và cập nhật danh sách trong cả hai trường hợp. Áp dụng nhánh `409` dưới đây trong `onResponse` của `addFavoriteContact()`.
+
+```java
+if (!isAdded()) return;
+
+// Khi PUT nhận 409, tổng đài xác nhận liên hệ đã có trong Yêu thích.
+if (response.isSuccessful() || response.code() == 409) {
+    contact.setFavorite(true);
+    favoriteExtSet.add(contact.getExtension());
+    adapter.updateList(displayedList);
+    String message = response.code() == 409
+            ? "Liên hệ đã có trong Danh bạ"
+            : "Đã lưu vào Danh bạ";
+    Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
+} else {
+    Toast.makeText(requireContext(),
+            "Không thể thêm vào danh bạ (" + response.code() + ")",
+            Toast.LENGTH_SHORT).show();
+}
+```
+
+Khi kiểm thử, dùng một tài khoản test và gửi lại cùng lệnh `PUT` với đúng cặp `{directory}/{contact}`. Nếu lần sau trả `409`, dấu sao vẫn phải ở trạng thái đã chọn. Gọi `GET /api/v1/favorite/user` trên backend bằng token của người đang đăng nhập và kiểm tra mục tương ứng qua cặp `source` và `id`. Callback của `removeFavoriteContact()` chỉ bỏ dấu sao sau phản hồi thành công.
+
 ## 5. Cấu hình backend
 
 - `SMARTCALL_AUTH_AES_KEY_BASE64` nhận khóa 32 byte sau giải mã Base64. Lấy khóa từ kênh nội bộ được cấp quyền và nạp qua biến môi trường. Không đưa khóa mẫu vào Git.
