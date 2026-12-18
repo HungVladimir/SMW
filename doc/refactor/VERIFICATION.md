@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tab Thống kê Admin
+
+- 351 test frontend tại 32 file và bản dựng Vite đạt. Ca ghi hoạt động Web xác nhận SIP online thoáng qua khi lượt mở đang chờ ACK vẫn được ghi đúng một lần. Lint, kiến trúc, đủ khóa ngôn ngữ và định dạng đạt.
+- 190 test backend đạt. Kiểm tra API mô phỏng thêm các trường hợp thiếu phiên Admin, thiếu CSRF, site không khớp, lọc V1/V3, trạng thái chưa xác định và nguồn CDR tạm lỗi. Chạy SQL trên PostgreSQL WASM để kiểm tra biên ngày Việt Nam, gộp CDR theo tenant và mã cuộc, trạng thái từng người nhận, retry lượt mở và đếm online duy nhất qua hai site.
+- Preview Admin với dữ liệu mô phỏng đã kiểm tra bộ lọc Tất cả/V3, chọn ngày, lọc trạng thái, tự làm mới và dừng khi chuyển tab, cùng bố cục ở 390 px. Số liệu tổng đài thực tế và quyền đọc hai bảng CDR chưa được kiểm tra trên server công ty.
+
 ## Kiểm chứng tìm tiếng Việt không dấu trên Android
 
 - Chạy SQL trên PostgreSQL WASM cục bộ với schema UUID dạng `varchar` và `uuid`. Kiểm tra từ khóa có dấu, không dấu, dạng tổ hợp Unicode, ký tự tìm kiếm nguyên văn, email khớp chính xác và giới hạn tenant. Ví dụ `dung` tìm được `Dũng`, kể cả khi phần trước `@` của email là tên khác.

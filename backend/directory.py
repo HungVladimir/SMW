@@ -19,6 +19,7 @@ from wazo_directory_db import DirectoryDatabaseUnavailable
 SNAPSHOT_TTL = 120
 MANUAL_REFRESH_INTERVAL = 30
 PRESENCE_TTL = 15
+REGISTRATION_PRESENCE_TTL = 12
 SNAPSHOT_LIMIT = 32
 UUID_QUERY_BUDGET = 2800
 DIRECTORY_SEARCH_LIMIT = 50
@@ -277,6 +278,22 @@ def presence_state(record):
         return "online"
     if record.get("connected") is False:
         return "offline"
+    return "unknown"
+
+
+# Đếm kết nối thoại của Admin theo line trước; trạng thái bận do ứng dụng đặt không làm mất đăng ký SIP.
+def registration_presence_state(record):
+    connected_states = {"available", "talking", "holding", "ringing", "progressing"}
+    known_states = connected_states | {"unavailable", "offline"}
+    states = [line.get("state") for line in record.get("lines") or [] if isinstance(line, dict)]
+    states = [state for state in states if isinstance(state, str) and state in known_states]
+    line_state = record.get("line_state")
+    if not states and isinstance(line_state, str) and line_state in known_states:
+        states = [line_state]
+    if states:
+        return "online" if any(state in connected_states for state in states) else "offline"
+    if isinstance(record.get("connected"), bool):
+        return "online" if record["connected"] else "offline"
     return "unknown"
 
 
@@ -867,7 +884,7 @@ class Directory:
             return snapshot, "updated"
 
     # Đọc trạng thái Chatd cho trang kết quả quản trị theo site; bỏ qua an toàn nếu Chatd từ chối quyền admin.
-    async def admin_presences(self, uuids, *, site=None):
+    async def admin_presences(self, uuids, *, site=None, registration=False):
         requested = list(dict.fromkeys(str(uid) for uid in (uuids or ()) if uid))
         if not requested:
             return {}
@@ -876,7 +893,15 @@ class Directory:
         settings = self.wazo.settings
         if not (settings.wazo_admin_username and settings.wazo_admin_password and tenant_uuid):
             return {}
-        scope = ("admin-presence", tenant_uuid)
+        scope = ("admin-presence", tenant_uuid, "registration") if registration else ("admin-presence", tenant_uuid)
+        normalize_presence = registration_presence_state if registration else presence_state
+        ttl = REGISTRATION_PRESENCE_TTL if registration else PRESENCE_TTL
+        # Gộp các lượt đọc trùng cache từ nhiều cửa sổ Admin để tránh tạo đồng thời token dịch vụ.
+        async with self.lock_for(scope):
+            return await self._read_admin_presences(requested, resolved_site, scope, normalize_presence, ttl)
+
+    # Đọc từng lô UUID theo tenant và giữ các trạng thái còn hạn khi Chatd trả dữ liệu một phần.
+    async def _read_admin_presences(self, requested, resolved_site, scope, normalize_presence, ttl):
         now = monotonic()
         cache = self.presence.get(scope)
         if not isinstance(cache, dict):
@@ -918,10 +943,10 @@ class Directory:
                             continue
                         uid = record.get("uuid") or record.get("user_uuid")
                         if uid in batch:
-                            state = presence_state(record)
+                            state = normalize_presence(record)
                             results[uid] = state
                             seen_batch.add(uid)
-                            cache[uid] = (monotonic() + PRESENCE_TTL, state)
+                            cache[uid] = (monotonic() + ttl, state)
                     for uid in batch:
                         if uid not in seen_batch:
                             results.setdefault(uid, "unknown")

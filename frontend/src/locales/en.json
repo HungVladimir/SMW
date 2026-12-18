@@ -1,5 +1,30 @@
 {
   "admin": {
+    "statistics": {
+      "tab": "Statistics",
+      "sites": "Statistics sites",
+      "all": "All",
+      "refresh": "Refresh statistics",
+      "current": "Current status",
+      "checkedAt": "Checked at {time} (Vietnam time)",
+      "unknown": "Unknown",
+      "statusFilter": "Filter by status",
+      "siteUnavailable": "Site data is unavailable.",
+      "presenceFailed": "Could not refresh status. Check your connection and try again.",
+      "noSites": "Neither V1 nor V3 is configured.",
+      "empty": "No accounts match the filter.",
+      "daily": "Daily activity",
+      "date": "Select date",
+      "loading": "Loading statistics…",
+      "dailyFailed": "Could not load daily activity. Try again.",
+      "callsUnavailable": "Call logs for the selected date are unavailable.",
+      "web_visits": "Web visits",
+      "web_online": "Web users online that day",
+      "total_calls": "Total calls",
+      "outgoing_calls": "Outgoing calls",
+      "answered_calls": "Answered incoming calls",
+      "missed_calls": "Missed calls"
+    },
     "incidents": {
       "tab": "Incidents",
       "description": "Find operational errors and see how to resolve them.",

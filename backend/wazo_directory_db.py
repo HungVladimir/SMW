@@ -490,6 +490,34 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
     def pool_status(self) -> dict:
         return self._base_pool_status()
 
+    # Đếm cuộc theo conversation_id của từng tenant và lượt nhận theo từng tài khoản trong cuộc.
+    async def call_statistics(self, tenant_uuids, starts_at, ends_at):
+        rows = await self._fetch_records(
+            """WITH calls AS (
+                SELECT id, tenant_uuid, COALESCE(
+                    'conversation:' || NULLIF(BTRIM(conversation_id), ''), 'cdr:' || id::text
+                ) AS call_key
+                FROM public.call_logd_call_log
+                WHERE tenant_uuid = ANY($1::uuid[]) AND "date" >= $2 AND "date" < $3
+                  AND blocked IS NOT TRUE
+            ), participants AS (
+                SELECT c.tenant_uuid, c.call_key, p.user_uuid, p.role::text AS role,
+                       BOOL_OR(p.answered IS TRUE) AS answered,
+                       BOOL_OR(p.answered IS FALSE) AS unanswered
+                FROM calls AS c
+                JOIN public.call_logd_call_log_participant AS p ON p.call_log_id = c.id
+                WHERE p.user_uuid IS NOT NULL AND p.role IN ('source', 'destination')
+                GROUP BY c.tenant_uuid, c.call_key, p.user_uuid, p.role
+            )
+            SELECT (SELECT COUNT(DISTINCT (tenant_uuid, call_key)) FROM calls) AS total_calls,
+                   COUNT(*) FILTER (WHERE role = 'source') AS outgoing_calls,
+                   COUNT(*) FILTER (WHERE role = 'destination' AND answered) AS answered_calls,
+                   COUNT(*) FILTER (WHERE role = 'destination' AND NOT answered AND unanswered) AS missed_calls
+            FROM participants""",
+            tenant_uuids, starts_at, ends_at,
+        )
+        return dict(rows[0])
+
     # Thực thi câu truy vấn tham số hóa trên pool và chuẩn hóa lỗi DB thành DirectoryDatabaseUnavailable.
     async def _fetch_records(self, query: str, *args) -> list:
         timeout = self._pg_timeout_seconds()

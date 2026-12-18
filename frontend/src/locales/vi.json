@@ -1,5 +1,30 @@
 {
   "admin": {
+    "statistics": {
+      "tab": "Thống kê",
+      "sites": "Site thống kê",
+      "all": "Tất cả",
+      "refresh": "Làm mới thống kê",
+      "current": "Trạng thái hiện tại",
+      "checkedAt": "Kiểm tra lúc {time} (giờ Việt Nam)",
+      "unknown": "Chưa xác định",
+      "statusFilter": "Lọc theo trạng thái",
+      "siteUnavailable": "Chưa tải được dữ liệu site.",
+      "presenceFailed": "Chưa cập nhật được trạng thái. Kiểm tra kết nối rồi thử lại.",
+      "noSites": "Chưa cấu hình site V1 hoặc V3.",
+      "empty": "Không có tài khoản khớp bộ lọc.",
+      "daily": "Hoạt động trong ngày",
+      "date": "Chọn ngày",
+      "loading": "Đang tải thống kê…",
+      "dailyFailed": "Không tải được số liệu theo ngày. Vui lòng thử lại.",
+      "callsUnavailable": "Chưa đọc được nhật ký tổng đài cho ngày đã chọn.",
+      "web_visits": "Lượt truy cập Web",
+      "web_online": "Người online trên Web",
+      "total_calls": "Tổng cuộc gọi",
+      "outgoing_calls": "Cuộc gọi đi",
+      "answered_calls": "Cuộc gọi đến đã nghe",
+      "missed_calls": "Cuộc gọi nhỡ"
+    },
     "incidents": {
       "tab": "Sự cố",
       "description": "Tra cứu lỗi vận hành và xem hướng xử lý cho từng trường hợp.",

@@ -1,5 +1,6 @@
 """API Single ID của SmartCall. Chạy: python main.py hoặc uvicorn main:app --host <SMARTCALL_HOST> --port <SMARTCALL_PORT>."""
 from contextlib import asynccontextmanager
+from datetime import date, datetime
 import hashlib
 import logging
 import re
@@ -17,6 +18,9 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from admin_statistics import (
+    VIETNAM_TIME, daily_call_statistics, presence_statistics, statistics_sites,
+)
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
 from config import Settings, normalize_admin_email
@@ -98,6 +102,14 @@ class WazoSessionRequest(BaseModel):
 class ClientIncidentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     code: str = Field(min_length=1, max_length=64)
+
+
+class WebUsageRequest(BaseModel):
+    """Mã lượt mở chỉ để khử trùng; danh tính và site được backend đối chiếu."""
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+    site: Literal["v1", "v3"]
+    visit_id: UUID | None = None
+    online: bool = False
 
 
 class SiteChangeRequestBody(BaseModel):
@@ -363,6 +375,24 @@ async def report_client_incident(body: ClientIncidentRequest, request: Request):
         )
         if event is not None:
             await save_incident(request, event)
+    return Response(status_code=204)
+
+
+# Ghi hoạt động Web qua cookie Single ID và CSRF sau khi xác nhận site của tài khoản hiện tại.
+@auth_router.post("/web-usage", status_code=204)
+async def report_web_usage(body: WebUsageRequest, request: Request):
+    session = await require_session(request, csrf=True)
+    store = request.app.state.store
+    assignment = await store.get_site_assignment(session["identity"])
+    site = request.app.state.settings.site_by_key(body.site)
+    if (
+        not site or not assignment or assignment.get("status") != "active"
+        or assignment.get("site_key") != site.key or str(assignment.get("tenant_uuid")) != site.tenant_uuid
+    ):
+        fail("SITE_INVALID", "Site đã chọn không khớp với tài khoản hiện tại.", 400)
+    if body.visit_id or body.online:
+        actor_hash = hashlib.sha256(session["identity"].encode()).hexdigest()
+        await store.record_web_usage(site.key, actor_hash, str(body.visit_id or ""), body.online)
     return Response(status_code=204)
 
 
@@ -842,6 +872,35 @@ def _site_admin_summary(site) -> dict:
         "tenant_uuid": site.tenant_uuid,
         "context": site.context,
     }
+
+
+# Trả tổng theo ngày cho Admin, lấy CDR từ kết nối chỉ đọc và hoạt động Web từ schema SmartCall.
+@admin_router.get("/statistics")
+async def admin_statistics(
+    request: Request,
+    site: Literal["all", "v1", "v3"] = "all",
+    day: date | None = Query(None, alias="date"),
+):
+    await require_admin_session(request)
+    selected_day = day or datetime.now(VIETNAM_TIME).date()
+    sites = statistics_sites(request.app.state.settings, site)
+    keys = [item.key for item in sites]
+    web = await request.app.state.store.web_usage_for_day(selected_day, keys)
+    calls = await daily_call_statistics(request.app.state.directory_db, sites, selected_day)
+    return {"date": selected_day, "web": web, "calls": calls}
+
+
+# Đếm trạng thái toàn site và trả một trang liên hệ đã lọc, chỉ sau khi xác minh quyền Admin.
+@admin_router.get("/statistics/presence")
+async def admin_statistics_presence(
+    request: Request,
+    site: Literal["all", "v1", "v3"] = "all",
+    status: Literal["all", "online", "offline", "unknown"] = "all",
+    page: int = Query(1, ge=1),
+):
+    await require_admin_session(request)
+    sites = statistics_sites(request.app.state.settings, site)
+    return await presence_statistics(request.app.state.directory, sites, status, page)
 
 
 # Web Admin — yêu cầu cấp tài khoản và chuyển site

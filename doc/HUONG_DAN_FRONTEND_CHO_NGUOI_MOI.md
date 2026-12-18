@@ -4,6 +4,8 @@ Cập nhật 07/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vự
 
 Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
 
+Tab **Thống kê** ở `/admin` dùng `AdminStatisticsPanel.vue` để hiển thị bộ lọc, số liệu trong ngày và trạng thái toàn site. `useAdminStatistics.js` tải `GET /api/admin/statistics` khi đổi ngày và gọi `GET /api/admin/statistics/presence` mỗi 15 giây khi tab hiển thị. `useWebUsage.js` ghi lượt mở sau đăng nhập và ghi online khi SIP đăng ký thành công qua `POST /api/auth/web-usage`. Ngày của báo cáo theo giờ Việt Nam. Lượt mở và online theo ngày hiện tính cho Web, còn số liệu cuộc gọi và trạng thái hiện tại dùng dữ liệu tổng đài theo tenant.
+
 ## Cách đọc tài liệu
 
 Đọc các chương đầu theo thứ tự nếu bạn mới tham gia. Khi sửa một chức năng, mở chương luồng tương ứng và danh mục file ở cuối. Có thể dùng mục lục bên dưới hoặc Outline của editor để chuyển giữa các chương.

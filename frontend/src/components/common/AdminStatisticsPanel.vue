@@ -1,0 +1,386 @@
+<template>
+  <div class="statistics-filters" role="group" :aria-label="t('admin.statistics.sites')">
+    <button
+      v-for="option in siteOptions"
+      :key="option.key"
+      type="button"
+      :class="{ selected: site === option.key }"
+      :aria-pressed="site === option.key"
+      @click="$emit('site', option.key)"
+    >
+      {{ option.label }}
+    </button>
+  </div>
+
+  <section class="statistics-block">
+    <div class="statistics-heading">
+      <div>
+        <h3>{{ t('admin.statistics.daily') }}</h3>
+        <p>{{ t('admin.incidents.timeZone') }}</p>
+      </div>
+      <label class="statistics-date">
+        {{ t('admin.statistics.date') }}
+        <input type="date" :value="date" :max="getVietnamDate()" required @change="pickDate" />
+      </label>
+    </div>
+    <p v-if="dailyError" class="statistics-note" role="alert">
+      {{ t('admin.statistics.dailyFailed') }}
+    </p>
+    <p v-else-if="loadingDaily && !daily" class="statistics-note" role="status">
+      <LoadingIndicator>{{ t('admin.statistics.loading') }}</LoadingIndicator>
+    </p>
+    <template v-else-if="daily">
+      <dl class="statistics-metrics">
+        <div v-for="metric in metrics" :key="metric.key" class="statistics-metric">
+          <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
+          <dd>{{ daily[metric.group]?.[metric.key] ?? '—' }}</dd>
+        </div>
+      </dl>
+      <p v-if="!daily.calls" class="statistics-note" role="status">
+        {{ t('admin.statistics.callsUnavailable') }}
+      </p>
+    </template>
+  </section>
+
+  <section class="statistics-block">
+    <div class="statistics-heading">
+      <div>
+        <h3>{{ t('admin.statistics.current') }}</h3>
+        <p v-if="presence?.checked_at">
+          {{ t('admin.statistics.checkedAt', { time: checkedTime }) }}
+        </p>
+      </div>
+      <LoadingIndicator
+        v-if="loadingPresence"
+        role="status"
+        :aria-label="t('admin.statistics.loading')"
+      />
+    </div>
+    <p v-if="presenceError" class="statistics-note" role="alert">
+      {{ t('admin.statistics.presenceFailed') }}
+    </p>
+    <p v-else-if="presence && !presence.sites.length" class="statistics-note">
+      {{ t('admin.statistics.noSites') }}
+    </p>
+    <div v-if="presence?.sites.length" class="statistics-sites">
+      <div v-for="summary in visibleSummaries" :key="summary.key" class="statistics-site">
+        <h4>{{ summary.label }}</h4>
+        <p v-if="!summary.available" class="statistics-site-error">
+          {{ t('admin.statistics.siteUnavailable') }}
+        </p>
+        <dl v-else class="statistics-site-values">
+          <div v-for="key in presenceStatuses" :key="key">
+            <dt><span class="statistics-dot" :class="key"></span>{{ statusLabel(key) }}</dt>
+            <dd>{{ summary[key] }}</dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+
+    <template v-if="presence?.sites.some(isAvailableSummary)">
+      <div class="statistics-filters" role="group" :aria-label="t('admin.statistics.statusFilter')">
+        <button
+          v-for="key in statusOptions"
+          :key="key"
+          type="button"
+          :class="{ selected: status === key }"
+          :aria-pressed="status === key"
+          @click="$emit('status', key)"
+        >
+          {{ statusLabel(key) }}
+        </button>
+      </div>
+      <ul v-if="presence.items.length" class="statistics-people" :aria-busy="loadingPresence">
+        <li v-for="person in presence.items" :key="`${person.site}:${person.uuid}`">
+          <div>
+            <strong>{{ person.name || person.number }}</strong>
+            <small>{{ [person.department, person.number].filter(Boolean).join(' · ') }}</small>
+          </div>
+          <span class="statistics-person-site">{{ siteLabel(person.site) }}</span>
+          <span class="statistics-person-state">
+            <span class="statistics-dot" :class="person.presence"></span>
+            {{ statusLabel(person.presence) }}
+          </span>
+        </li>
+      </ul>
+      <p v-else-if="!loadingPresence" class="statistics-note">{{ t('admin.statistics.empty') }}</p>
+      <AdminHistoryPager
+        :history="presence"
+        :loading="loadingPresence"
+        @change-page="$emit('page', $event)"
+      />
+    </template>
+  </section>
+</template>
+
+<script setup>
+import { computed } from 'vue'
+import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import UiIcon from '@/components/common/UiIcon.vue'
+import { languageTag, t } from '@/i18n/index.js'
+import { getVietnamDate } from '@/utils/statisticsDate.js'
+
+const props = defineProps({
+  sites: { type: Array, required: true },
+  site: { type: String, required: true },
+  status: { type: String, required: true },
+  date: { type: String, required: true },
+  daily: { type: Object, default: null },
+  presence: { type: Object, default: null },
+  loadingDaily: Boolean,
+  loadingPresence: Boolean,
+  dailyError: Boolean,
+  presenceError: Boolean,
+})
+const emit = defineEmits(['site', 'status', 'date', 'page'])
+const presenceStatuses = ['online', 'offline', 'unknown']
+const statusOptions = ['all', ...presenceStatuses]
+const metrics = [
+  { group: 'web', key: 'web_visits', icon: 'eye' },
+  { group: 'web', key: 'web_online', icon: 'user' },
+  { group: 'calls', key: 'total_calls', icon: 'phone-outline' },
+  { group: 'calls', key: 'outgoing_calls', icon: 'call-outbound' },
+  { group: 'calls', key: 'answered_calls', icon: 'call-inbound' },
+  { group: 'calls', key: 'missed_calls', icon: 'call-missed' },
+]
+
+/** Lấy danh sách hai site thuộc báo cáo từ cấu hình đã tải cho Admin. */
+function getSiteOptions() {
+  return [{ key: 'all', label: t('admin.statistics.all') }, ...props.sites.filter(isStatisticsSite)]
+}
+const siteOptions = computed(getSiteOptions)
+
+/** Giới hạn bộ lọc vào site V1/V3 dù cổng Admin còn quản lý các tenant khác. */
+function isStatisticsSite(site) {
+  return site.key === 'v1' || site.key === 'v3'
+}
+
+/** Dùng nhãn site của hệ thống, giữ mã site nếu dữ liệu danh mục chưa tới. */
+function siteLabel(key) {
+  return siteOptions.value.find((site) => site.key === key)?.label || key.toUpperCase()
+}
+
+/** Chỉ hiển thị danh sách khi có ít nhất một danh bạ site đã đọc được. */
+function isAvailableSummary(summary) {
+  return summary.available
+}
+
+/** Cộng hai site khi cả hai khả dụng; site lỗi vẫn có thẻ riêng để nhận ra dữ liệu thiếu. */
+function summarizeSites() {
+  const summaries = props.presence?.sites || []
+  if (props.site !== 'all' || summaries.length < 2) return summaries
+  const combined = {
+    key: 'all',
+    label: t('admin.statistics.all'),
+    available: true,
+    online: 0,
+    offline: 0,
+    unknown: 0,
+  }
+  for (const summary of summaries) {
+    combined.available &&= summary.available
+    for (const status of presenceStatuses) combined[status] += summary[status]
+  }
+  return [combined, ...summaries]
+}
+const visibleSummaries = computed(summarizeSites)
+
+/** Hiển thị thời điểm kiểm tra gần nhất bằng cùng múi giờ với thống kê ngày. */
+function displayCheckedTime() {
+  if (!props.presence?.checked_at) return ''
+  return new Intl.DateTimeFormat(languageTag.value, {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    timeStyle: 'medium',
+  }).format(new Date(props.presence.checked_at))
+}
+const checkedTime = computed(displayCheckedTime)
+
+/** Dịch tên trạng thái chung cho bộ lọc và bảng kết nối. */
+function statusLabel(key) {
+  if (key === 'all' || key === 'unknown') return t(`admin.statistics.${key}`)
+  return t(`presenceUi.${key}`)
+}
+
+/** Gửi ngày hợp lệ để View tải đúng khoảng ngày đã chọn. */
+function pickDate(event) {
+  if (event.target.checkValidity()) emit('date', event.target.value)
+  else event.target.value = props.date
+}
+</script>
+
+<style scoped>
+.statistics-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.statistics-filters button,
+.statistics-date input {
+  padding: 7px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+}
+.statistics-filters button {
+  cursor: pointer;
+}
+.statistics-filters button:hover,
+.statistics-filters button.selected {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.statistics-block {
+  display: grid;
+  gap: 12px;
+  padding-top: 15px;
+  border-top: 1px solid #e2e8f0;
+}
+.statistics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.statistics-heading h3 {
+  color: #0f172a;
+  font-size: 1rem;
+}
+.statistics-heading p,
+.statistics-note,
+.statistics-site-error {
+  color: #475569;
+  font-size: 0.85rem;
+}
+.statistics-note {
+  padding: 10px;
+  background: #f8fafc;
+  border-radius: 8px;
+}
+.statistics-date {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #334155;
+  font-size: 0.85rem;
+}
+.statistics-sites,
+.statistics-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 186px), 1fr));
+  gap: 10px;
+}
+.statistics-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.statistics-site,
+.statistics-metric {
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.statistics-site h4 {
+  margin-bottom: 6px;
+  color: #0f172a;
+  font-size: 0.9rem;
+}
+.statistics-site-values {
+  display: grid;
+  gap: 4px;
+}
+.statistics-site-values div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+.statistics-site-values dt,
+.statistics-metric dt,
+.statistics-person-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #334155;
+}
+.statistics-site-values dd,
+.statistics-metric dd {
+  color: #0f172a;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.statistics-metric dt {
+  font-size: 0.85rem;
+}
+.statistics-metric dd {
+  font-size: 1.3rem;
+  margin-top: 5px;
+}
+.statistics-metric :deep(.ui-icon) {
+  flex: none;
+}
+.statistics-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b45309;
+}
+.statistics-dot.online {
+  background: #15803d;
+}
+.statistics-dot.offline {
+  background: #64748b;
+}
+.statistics-people {
+  list-style: none;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 0;
+}
+.statistics-people li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(8rem, auto);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.statistics-people li + li {
+  border-top: 1px solid #e2e8f0;
+}
+.statistics-people strong,
+.statistics-people small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.statistics-people small,
+.statistics-person-state {
+  color: #475569;
+  font-size: 0.8rem;
+}
+.statistics-person-site {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #eaf2ff;
+  color: #1e40af;
+  font-size: 0.8rem;
+}
+@media (max-width: 560px) {
+  .statistics-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .statistics-people li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  .statistics-person-state {
+    grid-column: 1 / -1;
+  }
+}
+</style>

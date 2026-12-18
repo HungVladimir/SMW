@@ -510,6 +510,20 @@ export class AuthService {
     }
   }
 
+  /** Ghi lượt mở và đăng ký thoại của phiên Web bằng cookie Single ID và CSRF hiện hành. */
+  async recordWebUsage(body, signal) {
+    const csrf = this.singleIdCsrf || (await requestSingleId('user_info', { signal })).csrf_token
+    if (!csrf) return false
+    await requestSingleId('web-usage', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': csrf },
+      body: JSON.stringify(body),
+      signal,
+      keepalive: true,
+    })
+    return true
+  }
+
   /** Gửi yêu cầu chuyển site lên hàng chờ quản trị với phiên Single ID hiện hành. */
   async requestSiteChange(toSite, reason = '', csrfToken = '') {
     let csrf = csrfToken || this.singleIdCsrf

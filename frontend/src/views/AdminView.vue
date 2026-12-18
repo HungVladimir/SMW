@@ -151,6 +151,19 @@
             <span>{{ t('admin.incidents.tab') }}</span>
           </button>
           <button
+            id="admin-tab-statistics"
+            type="button"
+            role="tab"
+            class="admin-main-tab"
+            :class="{ active: activeMainTab === 'statistics' }"
+            :aria-selected="activeMainTab === 'statistics'"
+            aria-controls="admin-statistics-panel"
+            @click="selectMainTab('statistics')"
+          >
+            <UiIcon name="history-outline" class="admin-tab-icon" />
+            <span>{{ t('admin.statistics.tab') }}</span>
+          </button>
+          <button
             v-if="adminUser.role === 'super_admin'"
             id="admin-tab-accounts"
             type="button"
@@ -972,6 +985,46 @@
         </section>
 
         <section
+          v-if="activeMainTab === 'statistics'"
+          id="admin-statistics-panel"
+          class="admin-section"
+          role="tabpanel"
+          aria-labelledby="admin-tab-statistics"
+        >
+          <div class="admin-section-header admin-section-header-row">
+            <div>
+              <h2>{{ t('admin.statistics.tab') }}</h2>
+            </div>
+            <button
+              type="button"
+              class="admin-approval-refresh"
+              :title="t('admin.statistics.refresh')"
+              :aria-label="t('admin.statistics.refresh')"
+              :disabled="loadingStatisticsPresence || loadingDailyStatistics"
+              @click="refreshStatistics"
+            >
+              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+            </button>
+          </div>
+          <AdminStatisticsPanel
+            :sites="adminSites"
+            :site="statisticsSite"
+            :status="statisticsStatus"
+            :date="statisticsDate"
+            :daily="dailyStatistics"
+            :presence="statisticsPresence"
+            :loading-daily="loadingDailyStatistics"
+            :loading-presence="loadingStatisticsPresence"
+            :daily-error="dailyStatisticsError"
+            :presence-error="statisticsPresenceError"
+            @site="selectStatisticsSite"
+            @status="selectStatisticsStatus"
+            @date="selectStatisticsDate"
+            @page="loadStatisticsPresence"
+          />
+        </section>
+
+        <section
           v-if="activeMainTab === 'accounts' && adminUser.role === 'super_admin'"
           id="admin-accounts-panel"
           class="admin-section"
@@ -1024,11 +1077,13 @@ import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import AdminHistorySearch from '@/components/common/AdminHistorySearch.vue'
 import AdminIncidentsPanel from '@/components/common/AdminIncidentsPanel.vue'
 import AdminReleasesPanel from '@/components/common/AdminReleasesPanel.vue'
+import AdminStatisticsPanel from '@/components/common/AdminStatisticsPanel.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
+import { useAdminStatistics } from '@/composables/useAdminStatistics.js'
 import { i18n, languageTag, t, translateError } from '@/i18n/index.js'
 import {
   approveAdminRegistration,
@@ -1084,6 +1139,28 @@ const loggingOut = ref(false)
 const loginError = ref(null)
 const consoleError = ref(null)
 const activeMainTab = ref('search')
+
+/** Chỉ tải tab Thống kê trong phiên đã qua xác thực Admin. */
+function isStatisticsTabActive() {
+  return Boolean(adminUser.value && activeMainTab.value === 'statistics')
+}
+
+const {
+  site: statisticsSite,
+  date: statisticsDate,
+  status: statisticsStatus,
+  daily: dailyStatistics,
+  presence: statisticsPresence,
+  loadingDaily: loadingDailyStatistics,
+  loadingPresence: loadingStatisticsPresence,
+  dailyError: dailyStatisticsError,
+  presenceError: statisticsPresenceError,
+  refresh: refreshStatistics,
+  selectSite: selectStatisticsSite,
+  selectDate: selectStatisticsDate,
+  selectStatus: selectStatisticsStatus,
+  loadPresence: loadStatisticsPresence,
+} = useAdminStatistics(isStatisticsTabActive, handleAdminUnauthorized)
 
 const adminSites = ref([])
 const selectedDirectorySite = ref('')

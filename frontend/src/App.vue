@@ -95,6 +95,7 @@ import SettingsModal from '@/components/common/SettingsModal.vue'
 import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
+import { useWebUsage } from '@/composables/useWebUsage.js'
 import { t } from '@/i18n/index.js'
 import { isWazoUserUuid, resolveCallParticipantName } from '@/utils/contactMapper.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
@@ -243,6 +244,13 @@ function checkStandalonePage() {
 }
 /** Phân biệt nhóm route công khai/quản trị độc lập với các màn hình nội bộ cần phiên Wazo. */
 const isStandalonePage = computed(checkStandalonePage)
+
+/** Chỉ đo lượt Web sau khi mở được giao diện gọi, bỏ qua Admin và màn chọn site. */
+function canRecordWebUsage() {
+  return isLoggedIn.value && !isStandalonePage.value && !showSiteSelector.value
+}
+
+useWebUsage(canRecordWebUsage, authService)
 
 /** Kiểm tra App đang ở trạng thái chưa đăng nhập trên route cần bảo vệ và chưa bị thu hồi. */
 function isUnauthenticatedProtectedView() {

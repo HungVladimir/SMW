@@ -172,6 +172,32 @@ class Store:
         key = self.key("client_incident", f"{identity_hash}:{code}")
         return bool(await self.redis.set(key, "1", nx=True, ex=60))
 
+    # Ghi một lượt mở tài liệu và cờ online theo ngày Việt Nam; retry không tạo thêm bản ghi.
+    async def record_web_usage(self, site_key, actor_hash, visit_id, online):
+        await self.pg.execute(
+            f"""INSERT INTO {self.pg.schema}.web_usage_events (
+                event_date, site_key, actor_hash, event_kind, visit_id
+            )
+            SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
+                   $1, $2, event_kind, visit_id
+            FROM (VALUES ('visit', $3::text, $3::text <> ''), ('online', '', $4::boolean))
+                AS events(event_kind, visit_id, enabled)
+            WHERE enabled
+            ON CONFLICT DO NOTHING""",
+            site_key, actor_hash, visit_id, online,
+        )
+
+    # Cộng lượt mở và khử trùng tài khoản online giữa các site được chọn trong cùng một ngày.
+    async def web_usage_for_day(self, day, site_keys):
+        return dict(await self.pg.fetchrow(
+            f"""SELECT
+                COUNT(*) FILTER (WHERE event_kind = 'visit') AS web_visits,
+                COUNT(DISTINCT actor_hash) FILTER (WHERE event_kind = 'online') AS web_online
+            FROM {self.pg.schema}.web_usage_events
+            WHERE event_date = $1 AND site_key = ANY($2::text[])""",
+            day, site_keys,
+        ))
+
     # Khởi tạo bảng log khi dùng lần đầu, độc lập với giao dịch khởi tạo schema nghiệp vụ bắt buộc.
     async def _ensure_incident_schema(self):
         if self._incident_schema_ready:

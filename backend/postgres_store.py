@@ -225,6 +225,17 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
             created_at TEXT NOT NULL
         )""".strip(),
         f"CREATE INDEX IF NOT EXISTS app_releases_created_at ON {valid_schema}.app_releases (created_at DESC, id DESC)",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.web_usage_events (
+            event_date DATE NOT NULL,
+            site_key TEXT NOT NULL,
+            actor_hash TEXT NOT NULL,
+            event_kind TEXT NOT NULL CHECK (event_kind IN ('visit', 'online')),
+            visit_id TEXT NOT NULL,
+            PRIMARY KEY (event_date, site_key, actor_hash, event_kind, visit_id)
+        )""".strip(),
+        f"""CREATE UNIQUE INDEX IF NOT EXISTS web_usage_visit_once
+            ON {valid_schema}.web_usage_events (site_key, actor_hash, visit_id)
+            WHERE event_kind = 'visit'""".strip(),
     )
 
 

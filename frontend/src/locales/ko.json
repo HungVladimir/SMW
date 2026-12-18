@@ -1,5 +1,30 @@
 {
   "admin": {
+    "statistics": {
+      "tab": "통계",
+      "sites": "통계 사이트",
+      "all": "전체",
+      "refresh": "통계 새로 고침",
+      "current": "현재 접속 상태",
+      "checkedAt": "{time}에 확인함 (베트남 시간)",
+      "unknown": "확인되지 않음",
+      "statusFilter": "상태 필터",
+      "siteUnavailable": "사이트 데이터를 불러올 수 없습니다.",
+      "presenceFailed": "상태를 새로 고칠 수 없습니다. 연결을 확인하고 다시 시도하세요.",
+      "noSites": "V1 또는 V3 사이트가 구성되지 않았습니다.",
+      "empty": "필터에 해당하는 계정이 없습니다.",
+      "daily": "일별 활동",
+      "date": "날짜 선택",
+      "loading": "통계를 불러오는 중…",
+      "dailyFailed": "일별 활동을 불러올 수 없습니다. 다시 시도하세요.",
+      "callsUnavailable": "선택한 날짜의 통화 기록을 불러올 수 없습니다.",
+      "web_visits": "웹 방문 횟수",
+      "web_online": "해당 일자 웹 접속 사용자",
+      "total_calls": "전체 통화",
+      "outgoing_calls": "발신 통화",
+      "answered_calls": "응답한 수신 통화",
+      "missed_calls": "부재중 통화"
+    },
     "incidents": {
       "tab": "오류 기록",
       "description": "운영 오류를 조회하고 각 문제의 해결 방법을 확인합니다.",

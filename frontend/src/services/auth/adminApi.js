@@ -43,6 +43,18 @@ export function fetchAdminIncidents({ page, days, site, category, q }, signal) {
   return requestAdmin('/incidents?' + params, { signal })
 }
 
+/** Đọc chỉ số theo ngày và site qua phiên quản trị. */
+export function fetchAdminStatistics({ site, date }, signal) {
+  return requestAdmin('/statistics?' + new URLSearchParams({ site, date }), { signal })
+}
+
+/** Đọc bộ đếm trạng thái toàn site và trang người dùng đã lọc. */
+export function fetchAdminStatisticsPresence({ site, status, page }, signal) {
+  return requestAdmin('/statistics/presence?' + new URLSearchParams({ site, status, page }), {
+    signal,
+  })
+}
+
 /** Thêm tài khoản quản trị theo email hoặc local-part. Backend chuẩn hóa và kiểm tra role. */
 export function createAdminAccount(account) {
   return requestAdmin('/accounts', { method: 'POST', csrf: true, body: account })

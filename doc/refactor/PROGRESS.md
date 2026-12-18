@@ -1,5 +1,11 @@
 # Nhật ký refactor SmartCall Web
 
+## Thống kê V1/V3 trong Admin
+
+- Tab Thống kê dùng chung bộ lọc Tất cả, V1, V3. Phần trạng thái hiện tại lấy danh bạ và đăng ký thoại toàn site, giữ riêng trạng thái chưa xác định, hỗ trợ lọc/phân trang và tự làm mới mỗi 15 giây khi tab đang hiển thị. API chỉ trả số liệu cho phiên Admin còn quyền.
+- Lượt mở Web và người online theo ngày dùng bảng `smartcall.web_usage_events`, tạo khi backend khởi động. Mỗi tài liệu Web có một mã lượt mở để xử lý retry. Online được ghi ngay khi SIP đăng ký và tính một lần mỗi tài khoản mỗi ngày, kể cả khi tổng hợp cả hai site. Ngày tính theo giờ Việt Nam.
+- Thống kê cuộc gọi đọc `public.call_logd_call_log` và bảng người tham gia qua kết nối PostgreSQL chỉ đọc. CDR gộp theo tenant và `conversation_id`, dùng ID dòng khi cuộc không có mã, và xác định nhỡ theo trạng thái riêng của người nhận. Các trường tổng đài bao gồm cả Web và Android. Lượt mở và online trong ngày hiện đo Web.
+
 ## Bố cục bàn phím và chỉ báo tải
 
 - Ô máy lẻ chỉ giữ chữ số `0–9` khi gõ hoặc dán. Phím `*` và `#` giữ vị trí trên lưới để các nút bên dưới thẳng hàng và được khóa ở màn nhập máy lẻ.
