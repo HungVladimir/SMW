@@ -10,6 +10,6 @@ export const APP_BRAND = Object.freeze({
   webTitle: APP_BRAND_NAME,
   settingsVersion: `• ${APP_BRAND_NAME}`,
   mark: 'S',
-  developmentTeam: 'AI Transformation Part',
+  developmentTeam: 'MES GROUP',
   developmentUnit: 'SDV',
 })

@@ -2,7 +2,7 @@
 
 ## Nhãn đơn vị phát triển ở thanh bên
 
-- Thêm vạch xanh bên trái khối Phát triển bởi. Ô SDV giữ khung và nằm cùng hàng với tên đội AI Transformation Part trên màn hình desktop.
+- Khối Phát triển bởi có vạch xanh bên trái và ô SDV nằm cùng hàng với tên đội MES GROUP. Thanh điều hướng ẩn khối này khi cửa sổ rộng từ 768 px trở xuống.
 
 ## Lịch sử cuộc gọi trong 7 ngày
 
