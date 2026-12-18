@@ -19,8 +19,10 @@
     <div class="sidebar-footer">
       <div class="dev-credits">
         <span class="credits-label">{{ t('navigationUi.creditsLabel') }}</span>
-        <span class="credits-unit">{{ APP_BRAND.developmentUnit }}</span>
-        <strong class="dept-line">{{ APP_BRAND.developmentTeam }}</strong>
+        <div class="credits-team">
+          <strong class="dept-line">{{ APP_BRAND.developmentTeam }}</strong>
+          <span class="credits-unit">{{ APP_BRAND.developmentUnit }}</span>
+        </div>
       </div>
     </div>
   </aside>
@@ -90,16 +92,22 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .sidebar-footer {
-  padding: 14px 18px;
+  padding: 14px 12px;
   border-top: 1px solid var(--shell-divider);
   font-size: 0.72rem;
 }
 
 .dev-credits {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  padding-inline-start: 9px;
+  border-inline-start: 3px solid var(--shell-accent);
+}
+
+.credits-team {
+  display: flex;
   align-items: center;
-  gap: 5px 8px;
+  gap: 6px;
 }
 
 .credits-label {
@@ -108,6 +116,7 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .credits-unit {
+  flex: none;
   padding: 2px 5px;
   border: 1px solid #6388bc;
   border-radius: 4px;
@@ -120,9 +129,8 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .dept-line {
-  grid-column: 1 / -1;
   color: var(--shell-text);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 650;
   line-height: 1.35;
 }

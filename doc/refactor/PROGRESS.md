@@ -1,5 +1,9 @@
 # Nhật ký refactor SmartCall Web
 
+## Nhãn đơn vị phát triển ở thanh bên
+
+- Thêm vạch xanh bên trái khối Phát triển bởi. Ô SDV giữ khung và nằm cùng hàng với tên đội AI Transformation Part trên màn hình desktop.
+
 ## Lịch sử cuộc gọi trong 7 ngày
 
 - Web hiển thị tối đa 50 cuộc gọi trong hôm nay và 6 ngày trước theo giờ trình duyệt. Tìm kiếm và các tab theo loại cuộc gọi áp dụng cùng phạm vi.
