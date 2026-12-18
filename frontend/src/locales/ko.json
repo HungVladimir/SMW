@@ -797,7 +797,7 @@
   },
   "navigationUi": {
     "calls": "통화 및 연락처",
-    "credits": "AI 전환 부서",
+    "creditsLabel": "개발",
     "groups": "그룹 통화",
     "history": "통화 기록"
   },

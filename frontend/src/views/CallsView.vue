@@ -512,8 +512,8 @@ function updateDialExtension(value) {
 
 /** Nhập phím số trước khi gọi và phát tiếng phản hồi cục bộ sau khi cập nhật ô nhập. */
 function pressKey(key) {
-  // Kiểm tra lại trạng thái vì người dùng có thể bấm ngay trước khi Vue cập nhật disabled.
-  if (dialerLocked.value) return
+  // Sự kiện đến sát lúc khóa bàn phím hoặc mang ký hiệu phím không được thêm vào máy lẻ.
+  if (dialerLocked.value || !/^[0-9]$/.test(key)) return
   if (extension.value.length < 8) {
     extension.value += key
     logger.info('UI', `Bấm phím [${key}] trên bàn phím số (Số hiện tại: ${extension.value})`)

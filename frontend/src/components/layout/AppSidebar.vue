@@ -18,7 +18,9 @@
 
     <div class="sidebar-footer">
       <div class="dev-credits">
-        <div class="dept-line">{{ t('navigationUi.credits') }}</div>
+        <span class="credits-label">{{ t('navigationUi.creditsLabel') }}</span>
+        <span class="credits-unit">{{ APP_BRAND.developmentUnit }}</span>
+        <strong class="dept-line">{{ APP_BRAND.developmentTeam }}</strong>
       </div>
     </div>
   </aside>
@@ -26,7 +28,7 @@
 
 <script setup>
 import '@/assets/shell-theme.css'
-import { t } from '@/i18n/index.js'
+import { APP_BRAND, t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 </script>
 
@@ -88,30 +90,41 @@ import UiIcon from '@/components/common/UiIcon.vue'
 }
 
 .sidebar-footer {
-  padding: 10px 12px;
+  padding: 14px 18px;
   border-top: 1px solid var(--shell-divider);
   font-size: 0.72rem;
-  background: var(--shell-header-bg);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .dev-credits {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 8px;
+}
+
+.credits-label {
+  color: var(--shell-muted-text);
+  line-height: 1.3;
+}
+
+.credits-unit {
+  padding: 2px 5px;
+  border: 1px solid #6388bc;
+  border-radius: 4px;
+  background: #2c4567;
+  color: #bfdbfe;
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
 }
 
 .dept-line {
-  color: var(--shell-accent);
-  font-size: 0.69rem;
-  font-weight: 600;
-  margin-top: 1px;
-  letter-spacing: 0.2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  grid-column: 1 / -1;
+  color: var(--shell-text);
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.35;
 }
 
 @media (max-width: 768px) {

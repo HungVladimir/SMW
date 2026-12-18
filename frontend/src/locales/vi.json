@@ -797,7 +797,7 @@
   },
   "navigationUi": {
     "calls": "Gọi điện & Danh bạ",
-    "credits": "AI Transformation Part",
+    "creditsLabel": "Phát triển bởi",
     "groups": "Gọi nhóm",
     "history": "Lịch sử cuộc gọi"
   },

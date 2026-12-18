@@ -797,7 +797,7 @@
   },
   "navigationUi": {
     "calls": "Calls & Directory",
-    "credits": "AI Transformation Part",
+    "creditsLabel": "Developed by",
     "groups": "Group calls",
     "history": "Call history"
   },

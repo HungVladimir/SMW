@@ -2,6 +2,8 @@
 
 ## Bố cục bàn phím và chỉ báo tải
 
+- Ô máy lẻ chỉ giữ chữ số `0–9` khi gõ hoặc dán. Phím `*` và `#` giữ vị trí trên lưới để các nút bên dưới thẳng hàng và được khóa ở màn nhập máy lẻ.
+- Thanh bên desktop hiển thị nhãn đơn vị phát triển theo ngôn ngữ, nhãn xanh `SDV` và tên đội `AI Transformation Part` màu sáng ở dòng dưới. Nội dung đội và đơn vị lấy từ cấu hình thương hiệu.
 - Thẻ tra cứu máy lẻ trên bàn phím xếp tên, bộ phận và số máy thành các dòng riêng. Khu vực xem trước giữ chiều cao khi chờ tra cứu. Nút gọi nằm dưới phím `0`, nút xóa dưới phím `#`.
 - Các thông báo đang tải hoặc xử lý trong Web dùng chung `LoadingIndicator`. Icon quay một vòng trong 0,75 giây ở chế độ thường và 1,5 giây khi hệ thống bật giảm chuyển động.
 

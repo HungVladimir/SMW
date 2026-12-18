@@ -5,11 +5,11 @@
         <input
           :value="modelValue"
           :disabled="locked"
-          @input="emit('update:modelValue', $event.target.value)"
+          @input="emitNumericInput"
           type="tel"
+          inputmode="numeric"
           :placeholder="t('dialerUi.enterExtension')"
           :aria-label="t('dialerUi.enterExtensionLabel')"
-          maxlength="8"
           @keyup.enter="emit('dial')"
         />
       </div>
@@ -63,7 +63,7 @@
           v-for="key in keys"
           :key="key.num"
           class="key-btn"
-          :disabled="locked"
+          :disabled="locked || key.disabled"
           @click="emit('digit', key.num)"
         >
           <span class="num">{{ key.num }}</span>
@@ -122,10 +122,24 @@ const keys = [
   { num: '7', sub: 'PQRS' },
   { num: '8', sub: 'TUV' },
   { num: '9', sub: 'WXYZ' },
-  { num: '*', sub: '' },
-  { num: '0', sub: '+' },
-  { num: '#', sub: '' },
+  { num: '*', disabled: true },
+  { num: '0', sub: '' },
+  { num: '#', disabled: true },
 ]
+
+/** Lọc chữ và ký hiệu khi gõ hoặc dán, giữ tối đa tám chữ số và vị trí con trỏ. */
+function emitNumericInput(event) {
+  const input = event.target
+  const rawValue = input.value
+  const value = rawValue.replace(/[^0-9]/g, '').slice(0, 8)
+  // Sửa trực tiếp ô nhập vì Vue không render lại nếu giá trị sau lọc trùng với số cũ.
+  if (rawValue !== value) {
+    const caret = rawValue.slice(0, input.selectionStart).replace(/[^0-9]/g, '').length
+    input.value = value
+    input.setSelectionRange(caret, caret)
+  }
+  emit('update:modelValue', value)
+}
 </script>
 <style scoped>
 .dialer-col {
