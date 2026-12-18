@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng khoảng ngày và file Excel thống kê
+
+- Chạy SQL trên PostgreSQL WASM để kiểm tra biên 00:00 Việt Nam, lọc theo site, tổng online khử trùng giữa các ngày, gộp CDR nhóm và cuộc không có dữ liệu người tham gia. Bộ test backend 190 ca và bộ test frontend 351 ca đạt, cùng lint, kiến trúc, đối chiếu từ điển, định dạng và bản dựng Vite.
+- Mở Admin mô phỏng trên Edge, chọn V3 và khoảng ba ngày. Kiểm tra nút xuất giữ bộ lọc đang áp dụng nếu ngày nháp chưa được gửi. File tải xuống mở được bằng openpyxl, gồm đúng ba ngày, bảy cột lịch sử, kiểu ngày và kiểu số, không có danh sách tài khoản. Giao diện ở 390 px không tràn khung.
+
 ## Kiểm chứng tab Thống kê Admin
 
 - 351 test frontend tại 32 file và bản dựng Vite đạt. Ca ghi hoạt động Web xác nhận SIP online thoáng qua khi lượt mở đang chờ ACK vẫn được ghi đúng một lần. Lint, kiến trúc, đủ khóa ngôn ngữ và định dạng đạt.

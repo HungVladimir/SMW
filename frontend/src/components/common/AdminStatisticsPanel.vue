@@ -18,11 +18,38 @@
         <h3>{{ t('admin.statistics.daily') }}</h3>
         <p>{{ t('admin.incidents.timeZone') }}</p>
       </div>
-      <label class="statistics-date">
-        {{ t('admin.statistics.date') }}
-        <input type="date" :value="date" :max="getVietnamDate()" required @change="pickDate" />
-      </label>
+      <form class="statistics-range" @submit.prevent="applyFilters">
+        <label class="statistics-date">
+          {{ t('admin.statistics.fromDate') }}
+          <input v-model="draft.from" type="date" :max="getVietnamDate()" required />
+        </label>
+        <label class="statistics-date">
+          {{ t('admin.statistics.toDate') }}
+          <input
+            v-model="draft.to"
+            type="date"
+            :min="draft.from"
+            :max="getVietnamDate()"
+            required
+          />
+        </label>
+        <button type="submit" class="statistics-action primary" :disabled="loadingDaily">
+          {{ t('admin.incidents.apply') }}
+        </button>
+        <button
+          type="button"
+          class="statistics-action"
+          :disabled="!daily?.days?.length || loadingDaily || dailyError || exporting"
+          @click="$emit('export', siteLabel(daily.site))"
+        >
+          <LoadingIndicator v-if="exporting" />
+          {{ t('admin.statistics.export') }}
+        </button>
+      </form>
     </div>
+    <p v-if="invalidRange || exportError" class="statistics-note" role="alert">
+      {{ t(invalidRange ? 'admin.statistics.rangeInvalid' : 'admin.statistics.exportFailed') }}
+    </p>
     <p v-if="dailyError" class="statistics-note" role="alert">
       {{ t('admin.statistics.dailyFailed') }}
     </p>
@@ -30,6 +57,14 @@
       <LoadingIndicator>{{ t('admin.statistics.loading') }}</LoadingIndicator>
     </p>
     <template v-else-if="daily">
+      <p class="statistics-period">
+        {{
+          t('admin.statistics.reportRange', {
+            from: displayDate(daily.from),
+            to: displayDate(daily.to),
+          })
+        }}
+      </p>
       <dl class="statistics-metrics">
         <div v-for="metric in metrics" :key="metric.key" class="statistics-metric">
           <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
@@ -39,6 +74,26 @@
       <p v-if="!daily.calls" class="statistics-note" role="status">
         {{ t('admin.statistics.callsUnavailable') }}
       </p>
+      <div v-if="daily.days.length > 1" class="statistics-table-scroll">
+        <table class="statistics-table">
+          <thead>
+            <tr>
+              <th scope="col">{{ t('admin.statistics.day') }}</th>
+              <th v-for="metric in metrics" :key="metric.key" scope="col">
+                {{ t(`admin.statistics.${metric.key}`) }}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="day in daily.days" :key="day.date">
+              <th scope="row">{{ displayDate(day.date) }}</th>
+              <td v-for="metric in metrics" :key="metric.key">
+                {{ day[metric.group]?.[metric.key] ?? '—' }}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </template>
   </section>
 
@@ -114,36 +169,33 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { languageTag, t } from '@/i18n/index.js'
-import { getVietnamDate } from '@/utils/statisticsDate.js'
+import { formatStatisticsDate, getVietnamDate } from '@/utils/statisticsDate.js'
+import { statisticsMetrics as metrics } from '@/utils/statisticsMetrics.js'
 
 const props = defineProps({
   sites: { type: Array, required: true },
   site: { type: String, required: true },
   status: { type: String, required: true },
-  date: { type: String, required: true },
+  range: { type: Object, required: true },
   daily: { type: Object, default: null },
   presence: { type: Object, default: null },
   loadingDaily: Boolean,
   loadingPresence: Boolean,
   dailyError: Boolean,
   presenceError: Boolean,
+  exporting: Boolean,
+  exportError: Boolean,
 })
-const emit = defineEmits(['site', 'status', 'date', 'page'])
+const emit = defineEmits(['site', 'status', 'apply-range', 'export', 'page'])
+const draft = reactive({ ...props.range })
+const invalidRange = ref(false)
 const presenceStatuses = ['online', 'offline', 'unknown']
 const statusOptions = ['all', ...presenceStatuses]
-const metrics = [
-  { group: 'web', key: 'web_visits', icon: 'eye' },
-  { group: 'web', key: 'web_online', icon: 'user' },
-  { group: 'calls', key: 'total_calls', icon: 'phone-outline' },
-  { group: 'calls', key: 'outgoing_calls', icon: 'call-outbound' },
-  { group: 'calls', key: 'answered_calls', icon: 'call-inbound' },
-  { group: 'calls', key: 'missed_calls', icon: 'call-missed' },
-]
 
 /** Lấy danh sách hai site thuộc báo cáo từ cấu hình đã tải cho Admin. */
 function getSiteOptions() {
@@ -202,10 +254,16 @@ function statusLabel(key) {
   return t(`presenceUi.${key}`)
 }
 
-/** Gửi ngày hợp lệ để View tải đúng khoảng ngày đã chọn. */
-function pickDate(event) {
-  if (event.target.checkValidity()) emit('date', event.target.value)
-  else event.target.value = props.date
+/** Giữ cách hiển thị ngày của Admin và file báo cáo nhất quán. */
+function displayDate(day) {
+  return formatStatisticsDate(day, languageTag.value)
+}
+
+/** Kiểm tra giới hạn khoảng đã chọn trước khi View tải dữ liệu. */
+function applyFilters() {
+  const elapsedDays = (Date.parse(draft.to) - Date.parse(draft.from)) / 86400000
+  invalidRange.value = !Number.isFinite(elapsedDays) || elapsedDays < 0 || elapsedDays >= 366
+  if (!invalidRange.value) emit('apply-range', { ...draft })
 }
 </script>
 
@@ -216,6 +274,7 @@ function pickDate(event) {
   gap: 6px;
 }
 .statistics-filters button,
+.statistics-action,
 .statistics-date input {
   padding: 7px 12px;
   border: 1px solid #cbd5e1;
@@ -226,6 +285,55 @@ function pickDate(event) {
 }
 .statistics-filters button {
   cursor: pointer;
+}
+.statistics-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.statistics-action {
+  cursor: pointer;
+}
+.statistics-action.primary {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+.statistics-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.statistics-period {
+  font-size: 0.85rem;
+  color: #475569;
+}
+.statistics-table-scroll {
+  overflow: auto;
+  max-height: 24rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.statistics-table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  color: #334155;
+  font-size: 0.83rem;
+}
+.statistics-table th,
+.statistics-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: right;
+}
+.statistics-table th:first-child {
+  text-align: left;
+}
+.statistics-table thead th {
+  position: sticky;
+  top: 0;
+  background: #f1f5f9;
 }
 .statistics-filters button:hover,
 .statistics-filters button.selected {

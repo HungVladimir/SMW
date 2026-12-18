@@ -187,16 +187,18 @@ class Store:
             site_key, actor_hash, visit_id, online,
         )
 
-    # Cộng lượt mở và khử trùng tài khoản online giữa các site được chọn trong cùng một ngày.
-    async def web_usage_for_day(self, day, site_keys):
-        return dict(await self.pg.fetchrow(
-            f"""SELECT
+    # Trả số từng ngày và dòng tổng; tổng online khử trùng tài khoản trong toàn khoảng và giữa các site.
+    async def web_usage_in_range(self, start_day, end_day, site_keys):
+        rows = await self.pg.fetch(
+            f"""SELECT event_date AS date,
                 COUNT(*) FILTER (WHERE event_kind = 'visit') AS web_visits,
                 COUNT(DISTINCT actor_hash) FILTER (WHERE event_kind = 'online') AS web_online
             FROM {self.pg.schema}.web_usage_events
-            WHERE event_date = $1 AND site_key = ANY($2::text[])""",
-            day, site_keys,
-        ))
+            WHERE event_date BETWEEN $1 AND $2 AND site_key = ANY($3::text[])
+            GROUP BY GROUPING SETS ((event_date), ())""",
+            start_day, end_day, site_keys,
+        )
+        return [dict(row) for row in rows]
 
     # Khởi tạo bảng log khi dùng lần đầu, độc lập với giao dịch khởi tạo schema nghiệp vụ bắt buộc.
     async def _ensure_incident_schema(self):

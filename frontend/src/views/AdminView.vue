@@ -1010,16 +1010,19 @@
             :sites="adminSites"
             :site="statisticsSite"
             :status="statisticsStatus"
-            :date="statisticsDate"
+            :range="statisticsRange"
             :daily="dailyStatistics"
             :presence="statisticsPresence"
             :loading-daily="loadingDailyStatistics"
             :loading-presence="loadingStatisticsPresence"
             :daily-error="dailyStatisticsError"
             :presence-error="statisticsPresenceError"
+            :exporting="exportingStatistics"
+            :export-error="statisticsExportError"
             @site="selectStatisticsSite"
             @status="selectStatisticsStatus"
-            @date="selectStatisticsDate"
+            @apply-range="applyStatisticsRange"
+            @export="exportStatistics"
             @page="loadStatisticsPresence"
           />
         </section>
@@ -1147,7 +1150,7 @@ function isStatisticsTabActive() {
 
 const {
   site: statisticsSite,
-  date: statisticsDate,
+  range: statisticsRange,
   status: statisticsStatus,
   daily: dailyStatistics,
   presence: statisticsPresence,
@@ -1155,9 +1158,12 @@ const {
   loadingPresence: loadingStatisticsPresence,
   dailyError: dailyStatisticsError,
   presenceError: statisticsPresenceError,
+  exporting: exportingStatistics,
+  exportError: statisticsExportError,
   refresh: refreshStatistics,
   selectSite: selectStatisticsSite,
-  selectDate: selectStatisticsDate,
+  applyRange: applyStatisticsRange,
+  exportReport: exportStatistics,
   selectStatus: selectStatisticsStatus,
   loadPresence: loadStatisticsPresence,
 } = useAdminStatistics(isStatisticsTabActive, handleAdminUnauthorized)

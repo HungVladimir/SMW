@@ -43,9 +43,9 @@ export function fetchAdminIncidents({ page, days, site, category, q }, signal) {
   return requestAdmin('/incidents?' + params, { signal })
 }
 
-/** Đọc chỉ số theo ngày và site qua phiên quản trị. */
-export function fetchAdminStatistics({ site, date }, signal) {
-  return requestAdmin('/statistics?' + new URLSearchParams({ site, date }), { signal })
+/** Đọc chỉ số từng ngày và tổng của khoảng đã áp dụng qua phiên quản trị. */
+export function fetchAdminStatistics({ site, from, to }, signal) {
+  return requestAdmin('/statistics?' + new URLSearchParams({ site, from, to }), { signal })
 }
 
 /** Đọc bộ đếm trạng thái toàn site và trang người dùng đã lọc. */

@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Lọc khoảng ngày và xuất Excel trong Admin
+
+- Phần hoạt động dùng bộ lọc Từ ngày và Đến ngày, tính cả ngày cuối theo giờ Việt Nam. Mỗi kỳ tối đa 366 ngày. Màn hình hiển thị tổng kỳ và số liệu từng ngày khi chọn nhiều ngày. Tổng người online khử trùng theo tài khoản trong kỳ.
+- Excel lấy đúng dữ liệu đã tải với site và khoảng ngày đã áp dụng. File `.xlsx` gồm mỗi ngày một dòng, có ngày, lượt truy cập Web, người online trên Web theo ngày và các chỉ số cuộc gọi. Tình trạng hiện tại và danh sách tài khoản chỉ dùng trong giao diện Admin. Nếu CDR tạm không truy cập được, các ô cuộc gọi để trống và file ghi rõ nguồn thiếu dữ liệu.
+
 ## Thống kê V1/V3 trong Admin
 
 - Tab Thống kê dùng chung bộ lọc Tất cả, V1, V3. Phần trạng thái hiện tại lấy danh bạ và đăng ký thoại toàn site, giữ riêng trạng thái chưa xác định, hỗ trợ lọc/phân trang và tự làm mới mỗi 15 giây khi tab đang hiển thị. API chỉ trả số liệu cho phiên Admin còn quyền.

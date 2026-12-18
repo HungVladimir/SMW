@@ -490,33 +490,39 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
     def pool_status(self) -> dict:
         return self._base_pool_status()
 
-    # Đếm cuộc theo conversation_id của từng tenant và lượt nhận theo từng tài khoản trong cuộc.
+    # Đếm cuộc theo conversation_id của từng tenant và tổng hợp lượt nhận theo từng ngày Việt Nam.
     async def call_statistics(self, tenant_uuids, starts_at, ends_at):
         rows = await self._fetch_records(
             """WITH calls AS (
-                SELECT id, tenant_uuid, COALESCE(
+                SELECT id, tenant_uuid, ("date" AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS date, COALESCE(
                     'conversation:' || NULLIF(BTRIM(conversation_id), ''), 'cdr:' || id::text
                 ) AS call_key
                 FROM public.call_logd_call_log
                 WHERE tenant_uuid = ANY($1::uuid[]) AND "date" >= $2 AND "date" < $3
                   AND blocked IS NOT TRUE
+            ), call_counts AS (
+                SELECT date, COUNT(DISTINCT (tenant_uuid, call_key)) AS total_calls
+                FROM calls GROUP BY date
             ), participants AS (
-                SELECT c.tenant_uuid, c.call_key, p.user_uuid, p.role::text AS role,
+                SELECT c.date, c.tenant_uuid, c.call_key, p.user_uuid, p.role::text AS role,
                        BOOL_OR(p.answered IS TRUE) AS answered,
                        BOOL_OR(p.answered IS FALSE) AS unanswered
                 FROM calls AS c
                 JOIN public.call_logd_call_log_participant AS p ON p.call_log_id = c.id
                 WHERE p.user_uuid IS NOT NULL AND p.role IN ('source', 'destination')
-                GROUP BY c.tenant_uuid, c.call_key, p.user_uuid, p.role
+                GROUP BY c.date, c.tenant_uuid, c.call_key, p.user_uuid, p.role
+            ), participant_counts AS (
+                SELECT date, COUNT(*) FILTER (WHERE role = 'source') AS outgoing_calls,
+                       COUNT(*) FILTER (WHERE role = 'destination' AND answered) AS answered_calls,
+                       COUNT(*) FILTER (WHERE role = 'destination' AND NOT answered AND unanswered) AS missed_calls
+                FROM participants GROUP BY date
             )
-            SELECT (SELECT COUNT(DISTINCT (tenant_uuid, call_key)) FROM calls) AS total_calls,
-                   COUNT(*) FILTER (WHERE role = 'source') AS outgoing_calls,
-                   COUNT(*) FILTER (WHERE role = 'destination' AND answered) AS answered_calls,
-                   COUNT(*) FILTER (WHERE role = 'destination' AND NOT answered AND unanswered) AS missed_calls
-            FROM participants""",
+            SELECT c.date, c.total_calls, COALESCE(p.outgoing_calls, 0) AS outgoing_calls,
+                   COALESCE(p.answered_calls, 0) AS answered_calls, COALESCE(p.missed_calls, 0) AS missed_calls
+            FROM call_counts AS c LEFT JOIN participant_counts AS p ON p.date = c.date""",
             tenant_uuids, starts_at, ends_at,
         )
-        return dict(rows[0])
+        return [dict(row) for row in rows]
 
     # Thực thi câu truy vấn tham số hóa trên pool và chuẩn hóa lỗi DB thành DirectoryDatabaseUnavailable.
     async def _fetch_records(self, query: str, *args) -> list:

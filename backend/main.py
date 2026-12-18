@@ -1,6 +1,6 @@
 """API Single ID của SmartCall. Chạy: python main.py hoặc uvicorn main:app --host <SMARTCALL_HOST> --port <SMARTCALL_PORT>."""
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import date
 import hashlib
 import logging
 import re
@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from admin_statistics import (
-    VIETNAM_TIME, daily_call_statistics, presence_statistics, statistics_sites,
+    activity_statistics, presence_statistics, statistics_range, statistics_sites,
 )
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
@@ -880,14 +880,13 @@ async def admin_statistics(
     request: Request,
     site: Literal["all", "v1", "v3"] = "all",
     day: date | None = Query(None, alias="date"),
+    start_day: date | None = Query(None, alias="from"),
+    end_day: date | None = Query(None, alias="to"),
 ):
     await require_admin_session(request)
-    selected_day = day or datetime.now(VIETNAM_TIME).date()
+    start, end = statistics_range(day, start_day, end_day)
     sites = statistics_sites(request.app.state.settings, site)
-    keys = [item.key for item in sites]
-    web = await request.app.state.store.web_usage_for_day(selected_day, keys)
-    calls = await daily_call_statistics(request.app.state.directory_db, sites, selected_day)
-    return {"date": selected_day, "web": web, "calls": calls}
+    return await activity_statistics(request.app.state.store, request.app.state.directory_db, sites, site, start, end)
 
 
 # Đếm trạng thái toàn site và trả một trang liên hệ đã lọc, chỉ sau khi xác minh quyền Admin.

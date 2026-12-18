@@ -5,7 +5,8 @@ import { getVietnamDate } from '@/utils/statisticsDate.js'
 /** Quản lý hai nguồn dữ liệu độc lập của Admin và chỉ làm mới trạng thái khi tab đang mở. */
 export function useAdminStatistics(isActive, handleUnauthorized) {
   const site = ref('all')
-  const date = ref(getVietnamDate())
+  const today = getVietnamDate()
+  const range = ref({ from: today, to: today })
   const status = ref('all')
   const daily = ref(null)
   const presence = ref(null)
@@ -13,6 +14,8 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   const loadingPresence = ref(false)
   const dailyError = ref(false)
   const presenceError = ref(false)
+  const exporting = ref(false)
+  const exportError = ref(false)
   let dailyRequest = null
   let presenceRequest = null
   let timer = null
@@ -25,11 +28,23 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     loadingDaily.value = true
     dailyError.value = false
     try {
+      const filters = { site: site.value, ...range.value }
       const result = await fetchAdminStatistics(
-        { site: site.value, date: date.value },
+        filters,
         AbortSignal.any([request.signal, AbortSignal.timeout(25000)]),
       )
-      if (dailyRequest === request && isActive()) daily.value = result
+      if (dailyRequest !== request || !isActive()) return
+      // Chỉ nhận kết quả có đúng bộ lọc đã áp dụng, kể cả khi backend đang chạy phiên bản cũ.
+      if (
+        result?.site !== filters.site ||
+        result.from !== filters.from ||
+        result.to !== filters.to ||
+        !Array.isArray(result.days)
+      ) {
+        dailyError.value = true
+        return
+      }
+      daily.value = result
     } catch (error) {
       if (dailyRequest === request && isActive() && !handleUnauthorized(error))
         dailyError.value = true
@@ -68,6 +83,7 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
 
   /** Tải lại cả hai phần khi người quản trị bấm nút làm mới. */
   function refresh() {
+    exportError.value = false
     void loadDaily()
     void loadPresence(presence.value?.page || 1)
   }
@@ -82,12 +98,30 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     refresh()
   }
 
-  /** Lịch chỉ đổi số liệu trong ngày; trạng thái hiện tại tiếp tục cập nhật riêng. */
-  function selectDate(value) {
-    if (!value || value === date.value) return
-    date.value = value
+  /** Chỉ đổi kỳ sau khi người dùng áp dụng; trạng thái hiện tại tiếp tục chạy độc lập. */
+  function applyRange(value) {
+    range.value = value
     daily.value = null
+    exportError.value = false
     void loadDaily()
+  }
+
+  /** Xuất đúng phản hồi đang hiển thị, kể cả khi bộ lọc nháp chưa được áp dụng. */
+  async function exportReport(siteLabel) {
+    const report = daily.value
+    if (!report?.days?.length || loadingDaily.value || dailyError.value || exporting.value) return
+    exporting.value = true
+    exportError.value = false
+    try {
+      const { buildStatisticsWorkbook, downloadStatisticsWorkbook } =
+        await import('@/services/data/statisticsExport.js')
+      const blob = await buildStatisticsWorkbook(report, siteLabel)
+      if (isActive() && daily.value === report) downloadStatisticsWorkbook(blob, report)
+    } catch {
+      if (isActive() && daily.value === report) exportError.value = true
+    } finally {
+      exporting.value = false
+    }
   }
 
   /** Đổi bộ lọc danh sách mà vẫn giữ tổng trạng thái toàn site trong lúc chờ phản hồi. */
@@ -121,6 +155,7 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     presence.value = null
     dailyError.value = false
     presenceError.value = false
+    exportError.value = false
   }
 
   /** Mở nguồn dữ liệu khi vào tab và đóng khi chuyển sang chức năng Admin khác. */
@@ -139,7 +174,7 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
 
   return {
     site,
-    date,
+    range,
     status,
     daily,
     presence,
@@ -147,9 +182,12 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     loadingPresence,
     dailyError,
     presenceError,
+    exporting,
+    exportError,
     refresh,
     selectSite,
-    selectDate,
+    applyRange,
+    exportReport,
     selectStatus,
     loadPresence,
   }
