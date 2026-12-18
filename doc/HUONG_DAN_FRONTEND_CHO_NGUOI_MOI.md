@@ -1,10 +1,10 @@
 # Hướng dẫn frontend từ đầu đến cuối cho người mới
 
-Cập nhật 07/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vực (V1 / V3) → Kiểm tra TLS → Single ID SSO** (chi tiết cấu hình và API đa site xem [Hướng dẫn đa site V1 / V3](HUONG_DAN_DA_SITE_V1_V3.md)); `frontend/src/` gồm **60 module Web** (`.js`/`.vue`, cộng 3 file từ điển `locales/*.json`) và bộ kiểm thử frontend đạt **264 test** trên **30 file** Vitest. Trạng thái Không làm phiền (`dnd`) và icon `'status-busy'` đã được gỡ bỏ hoàn toàn khỏi thanh trạng thái và danh bạ; bổ sung trang công khai `/download` (`DownloadView.vue`) cùng tab quản lý phát hành APK (`AdminReleasesPanel.vue`) trong `/admin`. Lịch sử cuộc gọi giới hạn phạm vi 1 tháng gần nhất và độ dài máy lẻ tìm kiếm (4/5 số) đọc động theo site đang đăng nhập. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
+Cập nhật 07/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vực (V1 / V3) → Kiểm tra TLS → Single ID SSO** (chi tiết cấu hình và API đa site xem [Hướng dẫn đa site V1 / V3](HUONG_DAN_DA_SITE_V1_V3.md)); `frontend/src/` gồm **60 module Web** (`.js`/`.vue`, cộng 3 file từ điển `locales/*.json`) và bộ kiểm thử frontend đạt **264 test** trên **30 file** Vitest. Trạng thái Không làm phiền (`dnd`) và icon `'status-busy'` đã được gỡ bỏ hoàn toàn khỏi thanh trạng thái và danh bạ; bổ sung trang công khai `/download` (`DownloadView.vue`) cùng tab quản lý phát hành APK (`AdminReleasesPanel.vue`) trong `/admin`. Lịch sử cuộc gọi giới hạn phạm vi 7 ngày gần nhất và độ dài máy lẻ tìm kiếm (4/5 số) đọc động theo site đang đăng nhập. [Luồng danh bạ và nhóm gọi](refactor/KE_HOACH_DANH_BA_VA_NHOM_GOI.md).
 
 Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
 
-Tab **Thống kê** ở `/admin` dùng `AdminStatisticsPanel.vue` để hiển thị số liệu theo khoảng ngày đã áp dụng và trạng thái toàn site. `useAdminStatistics.js` gọi `GET /api/admin/statistics` với `from`, `to` và `site`. Nút Xuất Excel dùng lại kết quả này và chỉ lấy các chỉ số hoạt động. `GET /api/admin/statistics/presence` chạy mỗi 15 giây khi tab hiển thị. `useWebUsage.js` ghi lượt mở sau đăng nhập và ghi online khi SIP đăng ký thành công qua `POST /api/auth/web-usage`. Ngày của báo cáo theo giờ Việt Nam. Lượt mở và online theo ngày hiện tính cho Web, còn số liệu cuộc gọi và trạng thái hiện tại dùng dữ liệu tổng đài theo tenant.
+Tab **Thống kê** ở `/admin` dùng `AdminStatisticsPanel.vue` để hiển thị số liệu theo khoảng ngày đã áp dụng và trạng thái toàn site. `useAdminStatistics.js` gọi `GET /api/admin/statistics` với `from`, `to` và `site`. Nút **Sao chép bảng** dùng kết quả của site và khoảng ngày đã áp dụng. Mở Excel, chọn ô đầu tiên rồi dán để nhận các chỉ số hoạt động theo từng cột. `GET /api/admin/statistics/presence` chạy mỗi 15 giây khi tab hiển thị. `useWebUsage.js` ghi lượt mở sau đăng nhập và ghi online khi SIP đăng ký thành công qua `POST /api/auth/web-usage`. Ngày của báo cáo theo giờ Việt Nam. Lượt mở và online theo ngày hiện tính cho Web, còn số liệu cuộc gọi và trạng thái hiện tại dùng dữ liệu tổng đài theo tenant.
 
 ## Cách đọc tài liệu
 
@@ -561,11 +561,11 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 `HistoryView.vue` dùng cùng kiểu tab, ô tìm kiếm, nút làm mới và nút gọi lại như Danh bạ. Hàng lịch sử ưu tiên thông tin liên hệ, hiển thị kèm chiều gọi, kết quả, thời điểm và thời lượng. Icon xanh lá chỉ gọi đi, xám đậm chỉ gọi đến và icon điện thoại đỏ chỉ cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các dấu hiệu này. Ở màn hình hẹp, các chi tiết cuộc gọi xuống dòng dưới thông tin liên hệ.
 
-### Xem lịch sử trong phạm vi 1 tháng
+### Xem lịch sử trong phạm vi 7 ngày
 
-`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ tab: 'all', forceRefresh, withinOneMonth: true })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Trong `finally`, view kiểm tra `if (request === historyRequest)` trước khi đặt `loading.value = false` để phản hồi cũ không tắt spinner của lượt tải mới hơn.
+`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory()` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ forceRefresh })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Trong `finally`, view kiểm tra `if (request === historyRequest)` trước khi đặt `loading.value = false` để phản hồi cũ không tắt spinner của lượt tải mới hơn.
 
-Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc&from=...` (với `from` từ `getRecentHistoryRange()` có kẹp ngày cuối tháng, ví dụ `2026-03-31` → `2026-02-28`). `isRecordWithinRange()` và bộ lọc `:min`/`:max` trên `input[type="date"]` của `HistoryView` áp dụng thống nhất mốc 1 tháng gần nhất cho danh sách, bộ đếm tab (`ALL`, `INCOMINGS`, `OUTGOINGS`, `MISSED`) và tìm kiếm.
+Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc&from=...` với `from` là 00:00 của ngày cách hôm nay 6 ngày theo giờ trình duyệt. Service dùng cùng phạm vi để lọc CDR từ máy chủ và RAM. Màn Lịch sử cập nhật lại danh sách khi qua nửa đêm. Ô tìm kiếm và các tab Tất cả, Gọi đến, Gọi đi, Gọi nhỡ dùng tập dữ liệu 7 ngày này.
 
 `mapCallHistoryRecord` nhận từng CDR và máy lẻ hiện tại để xác định chiều. Với cuộc gọi `internal`, nguồn trùng máy lẻ của mình được coi là `outbound`; nếu không là `inbound`.
 
@@ -776,7 +776,7 @@ Nếu server chưa có trường, sửa giao diện không tự tạo ra dữ li
 
 ### Bài thực hành ba là theo dấu lỗi tải Lịch sử cuộc gọi
 
-Mở `HistoryView.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory(..., { withinOneMonth: true })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi gán `state.loadFailure` qua `resolveHistoryLoadMessage()` để `loadError` dịch động, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `HistoryView.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
+Mở `HistoryView.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory({ forceRefresh })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi gán `state.loadFailure` qua `resolveHistoryLoadMessage()` để `loadError` dịch động, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `HistoryView.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
 
 ### Khi sửa lỗi hãy trả lời sáu câu hỏi
 
@@ -849,7 +849,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [services/createServices.js](../frontend/src/services/createServices.js) | Tạo service và nối dependency/lifecycle/hook socket tại một nơi | Thêm dependency hoặc tạo fixture kiểm thử |
 | [services/data/callGroupsService.js](../frontend/src/services/data/callGroupsService.js) | CRUD nhóm gọi cá nhân qua `/api/call-groups` | Sửa lưu/tải/xóa nhóm gọi |
 | [services/data/contactService.js](../frontend/src/services/data/contactService.js) | Danh bạ backend `/api/directory/*`, Dird, Chatd presence (đã bỏ `dnd`), yêu thích và hydrate UUID | Sửa nguồn danh bạ, presence hoặc favorite |
-| [services/data/historyService.js](../frontend/src/services/data/historyService.js) | Call-logd CDR (phạm vi 1 tháng `from`), ánh xạ CDR, thông báo lỗi và cache RAM tạm | Sửa lịch sử cuộc gọi |
+| [services/data/historyService.js](../frontend/src/services/data/historyService.js) | Call-logd CDR (phạm vi 7 ngày `from`), ánh xạ CDR, thông báo lỗi và cache RAM tạm | Sửa lịch sử cuộc gọi |
 | [services/data/releaseService.js](../frontend/src/services/data/releaseService.js) | Gọi endpoint công khai `GET /api/v1/check-update`, chuẩn hóa 10 trường JSON và định dạng kích thước APK | Sửa kiểm tra phiên bản APK mới nhất |
 | [services/index.js](../frontend/src/services/index.js) | Lắp SDK thật vào bộ service và export instance | View lấy service từ đây; nghiệp vụ không import ngược file này |
 | [services/realtime/wazoEventHandler.js](../frontend/src/services/realtime/wazoEventHandler.js) | Phân loại envelope WebSocket; xử lý presence, tín hiệu nhóm và ID hội nghị | Tìm `GROUP`/`ADD_REQ`/`LEFT`/`NOTICE`/`conference_deleted` |
@@ -923,7 +923,7 @@ Bộ test frontend hiện gồm **30 file Vitest** (**264 test**): 13 file trong
 | `unit/outgoing-calls.test.js`, `unit/session-group-cleanup.test.js`, `unit/group-presence-security.test.js`, `unit/latest-fixes.test.js` | Chặn số/status (kiểm chứng đã bỏ DND), khóa quay số, hội nghị, thu hồi/cleanup nhóm, âm phím và `IncomingCallModal` |
 | `unit/authentication-security.test.js`, `unit/single-id.test.js`, `components/single-id-callback.test.js`, `components/session-revocation.test.js` | SSO callback, chứng chỉ TLS, cross-tab `client_id`, chờ `logout()`, gate SDK và thu hồi phiên |
 | `unit/paged-directory.test.js`, `unit/department-description.test.js`, `unit/directory-access-recovery.test.js`, `unit/ux-caches.test.js`, `unit/avatar.test.js`, `unit/mappers.test.js` | Tìm kiếm/phân trang danh bạ, `description`, phục hồi quyền nguồn, cache UX, `UserAvatar` và mapper CDR/contact |
-| `unit/history-enrichment.test.js`, `components/history-avatars.test.js` | Lịch sử 1 tháng (`from`), lỗi Call-Logd, guard spinner, `app-toast`, làm giàu `(!email \|\| !dept)` và avatar lịch sử |
+| `unit/history-enrichment.test.js`, `components/history-avatars.test.js` | Lịch sử 7 ngày (`from`), lỗi Call-Logd, guard spinner, `app-toast`, làm giàu `(!email \|\| !dept)` và avatar lịch sử |
 | `components/calls-layout.test.js`, `components/dialer-contact-preview.test.js`, `components/directory-page-contract.test.js`, `components/paged-directory.test.js`, `components/presentation.test.js` | Layout màn gọi, preview số bấm, `DirectoryPanel`, `AddParticipantModal`, `DialerPanel`, `UiIcon` và `ContactCard` |
 | `components/call-groups-draft.test.js`, `components/call-groups-flow.test.js`, `components/feature-views.test.js`, `components/admin-approval.test.js`, `components/admin-releases.test.js` | Nhóm gọi cá nhân, `AppHeader` xác nhận presence (chỉ `available`/`away`), `SettingsModal`, luồng quản trị `/admin` (không còn nút Single ID thủ công), `AdminReleasesPanel` (upload XHR/xóa inline) và trang công khai `/download` (`DownloadView`) |
 
@@ -1019,7 +1019,7 @@ Không cần đọc logger, mic meter, mapper và toàn bộ gọi nhóm trong n
 - Đổi giao diện nút cúp: `ActiveCallPanel`. Đổi việc cúp: `CallsView.hangupCall` rồi `CallService.hangupCurrentCall`.
 - Đổi quy tắc tải/debounce danh bạ: `useDirectoryResults`. Đổi response Dird/backend: `contactMapper`. Đổi endpoint: `contactService`.
 - Sửa nhóm gọi đã lưu: `CallGroupsView` → `callGroupsService.saveCallGroup` → `smartCallApi.requestSmartCall`.
-- Lỗi tải lịch sử hoặc lọc 1 tháng: `HistoryView.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `resolveHistoryLoadMessage()` / `loadError`.
+- Lỗi tải lịch sử hoặc phạm vi 7 ngày: `HistoryView.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `resolveHistoryLoadMessage()` / `loadError`.
 - Hội nghị bị kết thúc nhầm: `wazoEventHandler` → kiểm tra conference ID/`call_id` → `CallService`; không sửa cách hiển thị danh sách thành viên.
 - Dữ liệu phiên A hiện ở tài khoản B: xem `logout`/`sessionScope` và nơi commit sau `await`; không sửa bằng cách ẩn card trên UI.
 

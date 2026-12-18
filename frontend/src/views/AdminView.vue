@@ -1017,12 +1017,12 @@
             :loading-presence="loadingStatisticsPresence"
             :daily-error="dailyStatisticsError"
             :presence-error="statisticsPresenceError"
-            :exporting="exportingStatistics"
-            :export-error="statisticsExportError"
+            :copying="copyingStatistics"
+            :copy-error="statisticsCopyError"
             @site="selectStatisticsSite"
             @status="selectStatisticsStatus"
             @apply-range="applyStatisticsRange"
-            @export="exportStatistics"
+            @copy="handleCopyStatistics"
             @page="loadStatisticsPresence"
           />
         </section>
@@ -1158,15 +1158,23 @@ const {
   loadingPresence: loadingStatisticsPresence,
   dailyError: dailyStatisticsError,
   presenceError: statisticsPresenceError,
-  exporting: exportingStatistics,
-  exportError: statisticsExportError,
+  copying: copyingStatistics,
+  copyError: statisticsCopyError,
   refresh: refreshStatistics,
   selectSite: selectStatisticsSite,
   applyRange: applyStatisticsRange,
-  exportReport: exportStatistics,
+  copyReport: copyStatistics,
   selectStatus: selectStatisticsStatus,
   loadPresence: loadStatisticsPresence,
 } = useAdminStatistics(isStatisticsTabActive, handleAdminUnauthorized)
+
+/** Chỉ hiện toast sau khi trình duyệt xác nhận đã sao chép đúng báo cáo của phiên Admin. */
+async function handleCopyStatistics() {
+  const sessionEpoch = adminSessionEpoch
+  if ((await copyStatistics()) && isCurrentAdminSession(sessionEpoch)) {
+    showAdminSuccess('admin.statistics.copySuccess')
+  }
+}
 
 const adminSites = ref([])
 const selectedDirectorySite = ref('')

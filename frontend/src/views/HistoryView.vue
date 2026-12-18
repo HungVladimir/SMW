@@ -42,32 +42,6 @@
           </button>
         </div>
 
-        <div class="date-filter-box">
-          <label for="history-filter-date">{{ t('historyUi.dateFilter') }}</label>
-          <div class="date-control">
-            <input
-              id="history-filter-date"
-              ref="filterDateInput"
-              v-model="filterDate"
-              type="date"
-              class="date-input"
-              :min="historyDateRange.minDate"
-              :max="historyDateRange.maxDate"
-              :title="t('historyUi.dateRange', displayDateRange)"
-            />
-            <button
-              v-if="filterDate"
-              type="button"
-              class="btn-clear-filter btn-clear-date"
-              :aria-label="t('historyUi.clearDate')"
-              :title="t('historyUi.clearDate')"
-              @click="clearFilterDate"
-            >
-              <UiIcon name="close" width="16" height="16" />
-            </button>
-          </div>
-        </div>
-
         <button
           type="button"
           class="btn-refresh"
@@ -106,8 +80,7 @@
 
           <div v-if="filteredCalls.length === 0" class="state-message">
             <UiIcon name="history-outline" class="state-icon" />
-            <p v-if="isFilterDateOutOfRange">{{ t('historyUi.outOfRange', displayDateRange) }}</p>
-            <p v-else>{{ t('historyUi.empty') }}</p>
+            <p>{{ t('historyUi.empty') }}</p>
           </div>
 
           <ul v-else class="history-list" role="list">
@@ -190,7 +163,6 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
 import { contactService, historyService } from '@/services/index.js'
-import { getRecentHistoryRange, isRecordWithinRange } from '@/services/data/historyService.js'
 import { logger } from '@/services/common/loggerService.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
@@ -203,9 +175,6 @@ const loading = ref(false)
 const loadError = ref(null)
 const currentTab = ref('all') // 'all' | 'incomings' | 'outgoings' | 'missed'
 const searchQuery = ref('')
-const filterDate = ref('')
-const filterDateInput = ref(null)
-const historyDateRange = ref(getRecentHistoryRange())
 const historyCallIcons = {
   inbound: { name: 'call-inbound', class: 'history-icon-inbound' },
   outbound: { name: 'call-outbound', class: 'history-icon-outbound' },
@@ -220,30 +189,18 @@ const historyTabs = [
 
 const calls = ref([])
 
-/** Định dạng ngày lọc theo ngôn ngữ hiện tại, giữ nguyên giá trị ISO dùng cho bộ lọc. */
-const dateFormatter = computed(
-  () => new Intl.DateTimeFormat(languageTag.value, { dateStyle: 'short' }),
-)
-
 /** Hiển thị thời điểm gọi theo ngày giờ địa phương và ngôn ngữ hiện tại. */
 const timestampFormatter = computed(
   () => new Intl.DateTimeFormat(languageTag.value, { dateStyle: 'short', timeStyle: 'medium' }),
 )
 
-/** Định dạng chuỗi ngày hoặc thời điểm cục bộ; giữ giá trị gốc nếu bản ghi không phân tích được. */
+/** Định dạng thời điểm cục bộ của CDR; giữ giá trị gốc nếu không phân tích được. */
 function formatHistoryDate(value) {
   if (!value) return ''
-  const hasTime = value.length > 10
-  const date = new Date(hasTime ? value.replace(' ', 'T') : value + 'T00:00:00')
+  const date = new Date(value.length > 10 ? value.replace(' ', 'T') : `${value}T00:00:00`)
   if (Number.isNaN(date.getTime())) return value
-  return (hasTime ? timestampFormatter : dateFormatter).value.format(date)
+  return timestampFormatter.value.format(date)
 }
-
-/** Cung cấp hai mốc ngày hiển thị trong hướng dẫn lọc lịch sử. */
-const displayDateRange = computed(() => ({
-  start: formatHistoryDate(historyDateRange.value.minDate),
-  end: formatHistoryDate(historyDateRange.value.maxDate),
-}))
 
 /**
  * Chỉ đối chiếu liên hệ đã hydrate cho bản ghi CDR khi UUID khớp và máy lẻ hiện tại trên
@@ -312,6 +269,7 @@ function historyAvatarEmail(call) {
 
 let historyRequest = 0
 let callbackLaunchSequence = 0
+let historyDayTimer
 
 /** Rút trích peerUuid hợp lệ của bản ghi CDR phục vụ tra cứu bộ phận và email còn thiếu. */
 function extractCallPeerUuid(call) {
@@ -331,27 +289,19 @@ const hydrateHistoryContacts = async (list, request, context) => {
   }
 }
 
-/** Nạp nhật ký CDR trong 1 tháng gần nhất từ HistoryService, hỗ trợ hiển thị tạm và bỏ kết quả muộn. */
+/** Nạp lịch sử 7 ngày, hiển thị ngay bản ghi RAM còn trong phạm vi và bỏ kết quả đến muộn. */
 const fetchHistory = async (force = false) => {
   const request = ++historyRequest
   const context = captureSessionContext()
-  historyDateRange.value = getRecentHistoryRange()
   loadError.value = null
 
-  // Optimistic rendering: nạp ngay dữ liệu trong RAM thuộc phạm vi 1 tháng nếu danh sách trống.
-  if (calls.value.length === 0) {
-    calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
-  }
+  calls.value = historyService.getLocalHistory()
   // Bật spinner khi người dùng bấm làm mới hoặc chưa có dữ liệu nào.
   if (force || calls.value.length === 0) {
     loading.value = true
   }
   try {
-    const list = await historyService.getHistory({
-      tab: 'all',
-      forceRefresh: force,
-      withinOneMonth: true,
-    })
+    const list = await historyService.getHistory({ forceRefresh: force })
     // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
     // muộn sau hủy/đổi phiên.
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
@@ -364,7 +314,7 @@ const fetchHistory = async (force = false) => {
     if (err?.name === 'StaleSessionError') return
     logger.error('API', 'Lỗi khi tải lịch sử cuộc gọi:', err)
     if (force) {
-      calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
+      calls.value = historyService.getLocalHistory()
     }
     loadError.value = err
   } finally {
@@ -381,29 +331,35 @@ function clearSearchQuery() {
   searchQuery.value = ''
 }
 
-/** Bỏ ngày lọc và trả focus về ô ngày vì nút xóa sẽ biến mất. */
-function clearFilterDate() {
-  filterDate.value = ''
-  filterDateInput.value?.focus()
-}
-
-/** Chủ động tải lại toàn bộ lịch sử cuộc gọi từ máy chủ khi bấm Làm mới hoặc Thử lại. */
+/** Chủ động tải lại lịch sử trong 7 ngày từ máy chủ khi bấm Làm mới hoặc Thử lại. */
 function retryFetchHistory() {
   fetchHistory(true)
 }
 
 /** Tải lại dữ liệu hiển thị khi service phát sự kiện CDR vừa thay đổi. */
-const onCdrUpdated = (event) => {
-  if (event?.detail) {
-    calls.value = historyService.getLocalHistory({ tab: 'all', withinOneMonth: true })
-  }
+function onCdrUpdated() {
   fetchHistory(false)
+}
+
+/** Hẹn đọc lại RAM vào đầu ngày tiếp theo để bản ghi quá 7 ngày tự rời danh sách đang mở. */
+function scheduleHistoryDayRollover() {
+  const now = new Date()
+  const nextDay = new Date(now)
+  nextDay.setHours(24, 0, 0, 0)
+  historyDayTimer = window.setTimeout(refreshHistoryAfterMidnight, nextDay - now)
+}
+
+/** Áp dụng mốc ngày mới cho danh sách đang mở và hẹn lần cập nhật tiếp theo. */
+function refreshHistoryAfterMidnight() {
+  calls.value = historyService.getLocalHistory()
+  scheduleHistoryDayRollover()
 }
 
 /** Nạp lịch sử ban đầu và đăng ký lắng nghe sự kiện cập nhật CDR khi mount. */
 function registerHistoryLifecycle() {
   fetchHistory(false)
   window.addEventListener('smartcall-cdr-updated', onCdrUpdated)
+  scheduleHistoryDayRollover()
 }
 
 /** Làm mới danh sách khi màn lịch sử được KeepAlive mở lại. */
@@ -415,6 +371,7 @@ function refreshHistoryOnActivate() {
 function disposeHistoryLifecycle() {
   historyRequest += 1
   window.removeEventListener('smartcall-cdr-updated', onCdrUpdated)
+  window.clearTimeout(historyDayTimer)
 }
 
 onMounted(registerHistoryLifecycle)
@@ -442,60 +399,28 @@ function getHistoryCallIcon(call) {
   return isInboundCall(call) ? historyCallIcons.inbound : historyCallIcons.outbound
 }
 
-/** Kiểm tra ngày lọc người dùng nhập có nằm ngoài phạm vi 1 tháng gần nhất hay không. */
-function computeIsFilterDateOutOfRange() {
-  if (!filterDate.value) return false
-  return (
-    filterDate.value < historyDateRange.value.minDate ||
-    filterDate.value > historyDateRange.value.maxDate
-  )
+/** Lọc lịch sử 7 ngày theo từ khóa để danh sách và số đếm tab dùng cùng một tập bản ghi. */
+function computeSearchFilteredCalls() {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  if (!keyword) return calls.value
+
+  /** Khớp từ khóa với tên liên hệ, số máy lẻ hoặc bộ phận đã chuẩn hóa. */
+  function matchesHistorySearch(call) {
+    return (
+      historyName(call).toLowerCase().includes(keyword) ||
+      Boolean(call.extension && call.extension.includes(keyword)) ||
+      historyDepartment(call).toLowerCase().includes(keyword)
+    )
+  }
+  return calls.value.filter(matchesHistorySearch)
 }
 
-/** Cho biết ngày lọc hiện tại có vượt quá giới hạn 1 tháng được hỗ trợ hay không. */
-const isFilterDateOutOfRange = computed(computeIsFilterDateOutOfRange)
+/** Danh sách CDR đã qua tìm kiếm, dùng chung cho bảng và các bộ đếm tab. */
+const searchFilteredCalls = computed(computeSearchFilteredCalls)
 
-/**
- * Lọc CDR trong phạm vi 1 tháng gần nhất, theo ngày và từ khóa trước khi tính tab/số đếm để
- * danh sách và thống kê dùng cùng một tập dữ liệu.
- */
-function computeDateFilteredCalls() {
-  const range = historyDateRange.value
-  /** Chỉ giữ bản ghi phát sinh trong 1 tháng gần nhất để đồng bộ giới hạn tìm kiếm. */
-  function isWithinOneMonth(call) {
-    return isRecordWithinRange(call, range)
-  }
-  let list = calls.value.filter(isWithinOneMonth)
-
-  if (filterDate.value) {
-    // Ngày chọn vượt ngoài cửa sổ 1 tháng không được phép lọc nên trả về tập rỗng.
-    if (isFilterDateOutOfRange.value) return []
-    /** Giữ lại các bản ghi khớp ngày được chọn theo tiền tố ISO date. */
-    function matchesSelectedDate(call) {
-      return Boolean(call.date && call.date.startsWith(filterDate.value))
-    }
-    list = list.filter(matchesSelectedDate)
-  }
-  if (searchQuery.value.trim()) {
-    const q = searchQuery.value.toLowerCase().trim()
-    /** Khớp từ khóa với tên liên hệ, số máy lẻ hoặc bộ phận đã chuẩn hóa. */
-    function matchesHistorySearch(call) {
-      return (
-        historyName(call).toLowerCase().includes(q) ||
-        Boolean(call.extension && call.extension.includes(q)) ||
-        historyDepartment(call).toLowerCase().includes(q)
-      )
-    }
-    list = list.filter(matchesHistorySearch)
-  }
-  return list
-}
-
-/** Danh sách CDR đã qua lọc ngày và từ khóa tìm kiếm dùng chung cho bảng và các bộ đếm tab. */
-const dateFilteredCalls = computed(computeDateFilteredCalls)
-
-/** Đếm số lượng cuộc gọi theo từng tab trên đúng tập dữ liệu đã lọc ngày/từ khóa. */
+/** Đếm số lượng cuộc gọi theo từng tab trên tập dữ liệu khớp từ khóa. */
 function computeCallCounts() {
-  const list = dateFilteredCalls.value
+  const list = searchFilteredCalls.value
   return {
     all: list.length,
     incomings: list.filter(isInboundCall).length,
@@ -509,7 +434,7 @@ const counts = computed(computeCallCounts)
 
 /** Lọc tiếp danh sách CDR theo tab đang chọn (tất cả, gọi đến, gọi đi hoặc gọi nhỡ). */
 function computeFilteredCalls() {
-  const list = dateFilteredCalls.value
+  const list = searchFilteredCalls.value
   if (currentTab.value === 'incomings') return list.filter(isInboundCall)
   if (currentTab.value === 'outgoings') return list.filter(isOutboundCall)
   if (currentTab.value === 'missed') return list.filter(isMissedCall)
@@ -656,8 +581,7 @@ const handleCallback = (call) => {
 
 .history-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: 'search date refresh';
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 14px 16px 10px;
@@ -665,7 +589,6 @@ const handleCallback = (call) => {
 }
 
 .history-search {
-  grid-area: search;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -677,8 +600,7 @@ const handleCallback = (call) => {
   background: #fff;
 }
 
-.history-search:focus-within,
-.date-control:focus-within {
+.history-search:focus-within {
   border-color: #60a5fa;
   box-shadow: 0 0 0 3px #dbeafe;
 }
@@ -697,41 +619,6 @@ const handleCallback = (call) => {
 
 .history-search input::-webkit-search-cancel-button {
   display: none;
-}
-
-.date-filter-box {
-  grid-area: date;
-  display: grid;
-  grid-template-columns: max-content minmax(0, 11rem);
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--history-muted);
-  font-size: 0.85rem;
-}
-
-.date-control {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  min-height: 40px;
-  padding: 3px 4px 3px 0;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-}
-
-.date-input {
-  width: 100%;
-  min-width: 0;
-  padding: 4px 4px 4px 8px;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--history-text);
-  font: inherit;
 }
 
 .btn-clear-filter,
@@ -757,15 +644,7 @@ const handleCallback = (call) => {
   color: var(--history-blue);
 }
 
-.btn-clear-date {
-  width: 28px;
-  height: 28px;
-  border: 1px solid #cbd5e1;
-  background: #fff;
-}
-
 .btn-refresh {
-  grid-area: refresh;
   width: 38px;
   height: 38px;
   border-radius: 50%;
@@ -997,8 +876,6 @@ const handleCallback = (call) => {
 
 @container (max-width: 540px) {
   .history-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'search refresh' 'date date';
     gap: 8px;
   }
 }

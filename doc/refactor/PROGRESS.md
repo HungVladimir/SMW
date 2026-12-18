@@ -1,9 +1,14 @@
 # Nhật ký refactor SmartCall Web
 
-## Lọc khoảng ngày và xuất Excel trong Admin
+## Lịch sử cuộc gọi trong 7 ngày
+
+- Web hiển thị tối đa 50 cuộc gọi trong hôm nay và 6 ngày trước theo giờ trình duyệt. Tìm kiếm và các tab theo loại cuộc gọi áp dụng cùng phạm vi.
+- `HistoryService` gửi mốc đầu ngày qua `from` khi đọc Call-Logd, đồng thời lọc lịch sử trong RAM. Màn Lịch sử bỏ ô chọn ngày và tự cập nhật phạm vi khi qua nửa đêm.
+
+## Lọc khoảng ngày và sao chép bảng thống kê trong Admin
 
 - Phần hoạt động dùng bộ lọc Từ ngày và Đến ngày, tính cả ngày cuối theo giờ Việt Nam. Mỗi kỳ tối đa 366 ngày. Màn hình hiển thị tổng kỳ và số liệu từng ngày khi chọn nhiều ngày. Tổng người online khử trùng theo tài khoản trong kỳ.
-- Excel lấy đúng dữ liệu đã tải với site và khoảng ngày đã áp dụng. File `.xlsx` gồm mỗi ngày một dòng, có ngày, lượt truy cập Web, người online trên Web theo ngày và các chỉ số cuộc gọi. Tình trạng hiện tại và danh sách tài khoản chỉ dùng trong giao diện Admin. Nếu CDR tạm không truy cập được, các ô cuộc gọi để trống và file ghi rõ nguồn thiếu dữ liệu.
+- Nút **Sao chép bảng** dùng dữ liệu đã tải theo site và khoảng ngày đã áp dụng. Văn bản ngăn cột bằng tab để dán vào Excel. Bảng gồm tiêu đề cột và mỗi ngày một dòng với site, ngày, lượt truy cập Web, người online trên Web trong ngày và các chỉ số cuộc gọi. Trạng thái hiện tại và danh sách tài khoản chỉ dùng trong giao diện Admin. Các ô cuộc gọi để trống khi chưa đọc được CDR.
 
 ## Thống kê V1/V3 trong Admin
 

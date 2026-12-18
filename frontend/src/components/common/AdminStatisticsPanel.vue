@@ -39,16 +39,19 @@
         <button
           type="button"
           class="statistics-action"
-          :disabled="!daily?.days?.length || loadingDaily || dailyError || exporting"
-          @click="$emit('export', siteLabel(daily.site))"
+          :disabled="!daily?.days?.length || loadingDaily || dailyError || copying"
+          @click="$emit('copy')"
         >
-          <LoadingIndicator v-if="exporting" />
-          {{ t('admin.statistics.export') }}
+          <LoadingIndicator v-if="copying" />
+          {{ t('admin.statistics.copy') }}
         </button>
       </form>
     </div>
-    <p v-if="invalidRange || exportError" class="statistics-note" role="alert">
-      {{ t(invalidRange ? 'admin.statistics.rangeInvalid' : 'admin.statistics.exportFailed') }}
+    <p v-if="copyError" class="statistics-note" role="alert">
+      {{ t('admin.statistics.copyFailed') }}
+    </p>
+    <p v-if="invalidRange" class="statistics-note" role="alert">
+      {{ t('admin.statistics.rangeInvalid') }}
     </p>
     <p v-if="dailyError" class="statistics-note" role="alert">
       {{ t('admin.statistics.dailyFailed') }}
@@ -188,10 +191,10 @@ const props = defineProps({
   loadingPresence: Boolean,
   dailyError: Boolean,
   presenceError: Boolean,
-  exporting: Boolean,
-  exportError: Boolean,
+  copying: Boolean,
+  copyError: Boolean,
 })
-const emit = defineEmits(['site', 'status', 'apply-range', 'export', 'page'])
+const emit = defineEmits(['site', 'status', 'apply-range', 'copy', 'page'])
 const draft = reactive({ ...props.range })
 const invalidRange = ref(false)
 const presenceStatuses = ['online', 'offline', 'unknown']
@@ -254,7 +257,7 @@ function statusLabel(key) {
   return t(`presenceUi.${key}`)
 }
 
-/** Giữ cách hiển thị ngày của Admin và file báo cáo nhất quán. */
+/** Hiển thị ngày báo cáo theo ngôn ngữ của Admin và giữ nguyên ngày theo múi giờ Việt Nam. */
 function displayDate(day) {
   return formatStatisticsDate(day, languageTag.value)
 }

@@ -1,4 +1,4 @@
-// Danh sách chỉ số dùng chung cho giao diện và file Excel, chỉ gồm hoạt động trong kỳ.
+// Danh sách chỉ số hoạt động trong kỳ dùng chung cho giao diện và bảng sao chép.
 export const statisticsMetrics = [
   { group: 'web', key: 'web_visits', icon: 'eye' },
   { group: 'web', key: 'web_online', icon: 'user' },

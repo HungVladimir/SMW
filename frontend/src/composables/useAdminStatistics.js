@@ -1,6 +1,23 @@
 import { onUnmounted, ref, watch } from 'vue'
+import { t } from '@/i18n/index.js'
 import { fetchAdminStatistics, fetchAdminStatisticsPresence } from '@/services/auth/adminApi.js'
 import { getVietnamDate } from '@/utils/statisticsDate.js'
+import { statisticsMetrics } from '@/utils/statisticsMetrics.js'
+
+/** Tạo bảng tab cho Excel, mỗi ngày một dòng và giữ ô trống khi thiếu số liệu tổng đài. */
+function buildStatisticsClipboardText(report) {
+  const siteLabel = report.site === 'all' ? t('admin.statistics.all') : report.site.toUpperCase()
+  const header = [t('admin.statistics.sites'), t('admin.statistics.day')]
+  for (const { key } of statisticsMetrics) header.push(t(`admin.statistics.${key}`))
+
+  const lines = [header.join('\t')]
+  for (const day of report.days) {
+    const cells = [siteLabel, day.date]
+    for (const { group, key } of statisticsMetrics) cells.push(day[group]?.[key] ?? '')
+    lines.push(cells.join('\t'))
+  }
+  return lines.join('\r\n')
+}
 
 /** Quản lý hai nguồn dữ liệu độc lập của Admin và chỉ làm mới trạng thái khi tab đang mở. */
 export function useAdminStatistics(isActive, handleUnauthorized) {
@@ -14,8 +31,8 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   const loadingPresence = ref(false)
   const dailyError = ref(false)
   const presenceError = ref(false)
-  const exporting = ref(false)
-  const exportError = ref(false)
+  const copying = ref(false)
+  const copyError = ref(false)
   let dailyRequest = null
   let presenceRequest = null
   let timer = null
@@ -83,7 +100,7 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
 
   /** Tải lại cả hai phần khi người quản trị bấm nút làm mới. */
   function refresh() {
-    exportError.value = false
+    copyError.value = false
     void loadDaily()
     void loadPresence(presence.value?.page || 1)
   }
@@ -102,26 +119,38 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   function applyRange(value) {
     range.value = value
     daily.value = null
-    exportError.value = false
+    copyError.value = false
     void loadDaily()
   }
 
-  /** Xuất đúng phản hồi đang hiển thị, kể cả khi bộ lọc nháp chưa được áp dụng. */
-  async function exportReport(siteLabel) {
+  /** Sao chép số liệu của kỳ đã tải và chỉ xác nhận khi bảng đó vẫn đang hiển thị. */
+  async function copyReport() {
     const report = daily.value
-    if (!report?.days?.length || loadingDaily.value || dailyError.value || exporting.value) return
-    exporting.value = true
-    exportError.value = false
+    // Báo cáo cũ có thể còn trong RAM khi bấm làm mới. Chờ kỳ hiện tại tải thành công rồi mới copy.
+    if (
+      !isActive() ||
+      !report?.days.length ||
+      loadingDaily.value ||
+      dailyError.value ||
+      copying.value
+    )
+      return false
+    copying.value = true
+    copyError.value = false
+    let copied = false
     try {
-      const { buildStatisticsWorkbook, downloadStatisticsWorkbook } =
-        await import('@/services/data/statisticsExport.js')
-      const blob = await buildStatisticsWorkbook(report, siteLabel)
-      if (isActive() && daily.value === report) downloadStatisticsWorkbook(blob, report)
+      await navigator.clipboard.writeText(buildStatisticsClipboardText(report))
+      copied = true
     } catch {
-      if (isActive() && daily.value === report) exportError.value = true
+      // Trình duyệt có thể chặn clipboard hoặc không cung cấp API trên kết nối hiện tại.
     } finally {
-      exporting.value = false
+      copying.value = false
     }
+    // Kết quả clipboard có thể đến sau khi người dùng đổi kỳ, làm mới hoặc rời tab Thống kê.
+    if (!isActive() || daily.value !== report || loadingDaily.value || dailyError.value)
+      return false
+    copyError.value = !copied
+    return copied
   }
 
   /** Đổi bộ lọc danh sách mà vẫn giữ tổng trạng thái toàn site trong lúc chờ phản hồi. */
@@ -155,7 +184,7 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     presence.value = null
     dailyError.value = false
     presenceError.value = false
-    exportError.value = false
+    copyError.value = false
   }
 
   /** Mở nguồn dữ liệu khi vào tab và đóng khi chuyển sang chức năng Admin khác. */
@@ -182,12 +211,12 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     loadingPresence,
     dailyError,
     presenceError,
-    exporting,
-    exportError,
+    copying,
+    copyError,
     refresh,
     selectSite,
     applyRange,
-    exportReport,
+    copyReport,
     selectStatus,
     loadPresence,
   }

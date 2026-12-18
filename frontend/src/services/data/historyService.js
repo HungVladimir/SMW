@@ -27,22 +27,18 @@ function formatLocalTimestamp(date) {
   return `${formatLocalDate(date)} ${padTwoDigits(date.getHours())}:${padTwoDigits(date.getMinutes())}:${padTwoDigits(date.getSeconds())}`
 }
 
-/**
- * Tính mốc đầu và cuối của khoảng 1 tháng gần nhất (từ 00:00:00 giờ máy khách của cùng ngày
- * tháng trước, tự kẹp về cuối tháng nếu tháng trước có ít ngày hơn).
- */
+/** Tính khoảng 7 ngày lịch gồm hôm nay và 6 ngày trước theo giờ máy khách. */
 export function getRecentHistoryRange(referenceDate = new Date()) {
   const today = new Date(referenceDate)
-  const targetYear = today.getFullYear()
-  const targetMonth = today.getMonth() - 1
-  const lastDayOfTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate()
-  const startDay = Math.min(today.getDate(), lastDayOfTargetMonth)
-  const rangeStart = new Date(targetYear, targetMonth, startDay, 0, 0, 0, 0)
+  today.setHours(0, 0, 0, 0)
+  const rangeStart = new Date(today)
+  rangeStart.setDate(today.getDate() - 6)
+  const tomorrow = new Date(today)
+  tomorrow.setDate(today.getDate() + 1)
   return {
-    minDate: formatLocalDate(rangeStart),
-    maxDate: formatLocalDate(today),
     fromIso: rangeStart.toISOString(),
     cutoffMs: rangeStart.getTime(),
+    endMs: tomorrow.getTime(),
   }
 }
 
@@ -52,47 +48,6 @@ function parseRecordTimestamp(dateText) {
   if (!text) return Number.NaN
   const normalized = /^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00:00` : text.replace(' ', 'T')
   return new Date(normalized).getTime()
-}
-
-/** Kiểm tra bản ghi CDR có nằm từ mốc thời gian cho phép (mặc định 1 tháng gần nhất) trở lại đây. */
-export function isRecordWithinRange(record, range = getRecentHistoryRange()) {
-  if (!range) return true
-  const timestamp = parseRecordTimestamp(record?.date)
-  if (Number.isFinite(timestamp)) {
-    return timestamp >= range.cutoffMs
-  }
-  return false
-}
-
-/** Chuẩn hóa tham số `from` tùy chọn thành chuỗi thời điểm ISO hợp lệ để gửi lên Call-Logd. */
-function resolveFromParameter(from, withinOneMonth) {
-  if (from instanceof Date) {
-    return Number.isNaN(from.getTime()) ? '' : from.toISOString()
-  }
-  if (typeof from === 'string' && from.trim()) {
-    return from.trim()
-  }
-  if (withinOneMonth) {
-    return getRecentHistoryRange().fromIso
-  }
-  return ''
-}
-
-/** Tạo mốc lọc client-side tương ứng với tham số `from` hoặc chế độ 1 tháng gần nhất. */
-function resolveFilterRange(fromParameter, withinOneMonth) {
-  if (fromParameter) {
-    const parsed = new Date(fromParameter)
-    if (!Number.isNaN(parsed.getTime())) {
-      return {
-        minDate: formatLocalDate(parsed),
-        cutoffMs: parsed.getTime(),
-      }
-    }
-  }
-  if (withinOneMonth) {
-    return getRecentHistoryRange()
-  }
-  return null
 }
 
 /** Xác định khóa và tham số hiển thị từ lỗi mạng hoặc mã HTTP của Wazo Call-Logd. */
@@ -166,7 +121,7 @@ export class HistoryService {
     this._fetchingHistoryPromise = null
     this._fetchingFrom = ''
     try {
-      return await this.getHistory({ limit: DEFAULT_HISTORY_LIMIT, forceRefresh: true })
+      return await this.getHistory({ forceRefresh: true })
     } catch {
       // reload() được AuthService gọi nền không await; lỗi đã được ghi nhận trong state.loadFailure.
       return this.localHistory || []
@@ -236,30 +191,19 @@ export class HistoryService {
     return `${padTwoDigits(mins)}:${padTwoDigits(secs)}`
   }
 
-  /** Đọc cache RAM theo tab hiện tại (và tùy chọn giới hạn 1 tháng gần nhất) mà không gọi HTTP. */
-  getLocalHistory({ tab = 'all', withinOneMonth = false } = {}) {
-    if (!this.localHistory) {
-      this.localHistory = []
-    }
-    const range = withinOneMonth ? getRecentHistoryRange() : null
-    return this._filterList(this.localHistory, tab, range).slice(0, DEFAULT_HISTORY_LIMIT)
+  /** Đọc tối đa 50 bản ghi của tab trong 7 ngày gần nhất từ RAM mà không gọi HTTP. */
+  getLocalHistory({ tab = 'all' } = {}) {
+    return this._filterList(this.localHistory, tab).slice(0, DEFAULT_HISTORY_LIMIT)
   }
 
   /**
    * Tải CDR, chuẩn hóa theo máy lẻ hiện tại và ghép bản ghi RAM; chỉ request mới nhất được cập
    * nhật cache và thông báo lỗi ra caller khi máy chủ/mạng gặp sự cố.
    */
-  async getHistory({
-    tab = 'all',
-    limit = DEFAULT_HISTORY_LIMIT,
-    forceRefresh = false,
-    from = '',
-    withinOneMonth = false,
-  } = {}) {
+  async getHistory({ tab = 'all', limit = DEFAULT_HISTORY_LIMIT, forceRefresh = false } = {}) {
     const sessionContext = captureSessionContext()
     const fetch = createSessionFetch(sessionContext)
-    const effectiveFrom = resolveFromParameter(from, withinOneMonth)
-    const filterRange = resolveFilterRange(effectiveFrom, withinOneMonth)
+    const { fromIso } = getRecentHistoryRange()
 
     if (forceRefresh) {
       // Hủy tham chiếu request nền cũ để gọi lại server ngay, nhưng giữ nguyên localHistory hiện
@@ -268,19 +212,18 @@ export class HistoryService {
       this._fetchingFrom = ''
     }
 
-    // Chỉ dùng lại request đang bay khi cùng bộ lọc thời gian `from` để tránh màn Lịch sử nhận
-    // nhầm tập bản ghi không giới hạn từ lượt khởi động nền.
-    if (this._fetchingHistoryPromise && this._fetchingFrom === effectiveFrom) {
+    // Chỉ dùng lại request có cùng mốc đầu ngày vì cửa sổ thay đổi khi qua nửa đêm.
+    if (this._fetchingHistoryPromise && this._fetchingFrom === fromIso) {
       const merged = await this._fetchingHistoryPromise
-      return this._filterList(merged, tab, filterRange).slice(0, limit)
+      return this._filterList(merged, tab).slice(0, limit)
     }
 
     const requestGeneration = ++this.historyGeneration
-    this._fetchingFrom = effectiveFrom
+    this._fetchingFrom = fromIso
     this._fetchingHistoryPromise = this._fetchAndMergeHistory({
       limit,
       forceRefresh,
-      from: effectiveFrom,
+      from: fromIso,
       sessionContext,
       requestGeneration,
       fetch,
@@ -288,7 +231,7 @@ export class HistoryService {
 
     const list = await this._fetchingHistoryPromise
     // Giới hạn cả sau khi ghép CDR tạm trong RAM, vì danh sách có thể dài hơn phản hồi Call-Logd.
-    return this._filterList(list, tab, filterRange).slice(0, limit)
+    return this._filterList(list, tab).slice(0, limit)
   }
 
   /**
@@ -298,7 +241,7 @@ export class HistoryService {
   async _fetchAndMergeHistory({
     limit,
     forceRefresh,
-    from = '',
+    from,
     sessionContext,
     requestGeneration,
     fetch,
@@ -320,10 +263,8 @@ export class HistoryService {
         limit: String(limit),
         order: 'start',
         direction: 'desc',
+        from,
       })
-      if (from) {
-        params.set('from', from)
-      }
       const url = `${host}/api/call-logd/1.0/users/me/cdr?${params}`
       const res = await fetch(url, {
         headers: {
@@ -423,14 +364,16 @@ export class HistoryService {
     return merged
   }
 
-  /** Lọc danh sách CDR theo khoảng thời gian (nếu có) và tab hiện tại. */
-  _filterList(list, tab, range = null) {
+  /** Lọc CDR theo mốc 7 ngày hiện tại và tab, kể cả bản ghi còn trong RAM từ ngày trước. */
+  _filterList(list, tab) {
     if (!Array.isArray(list)) return []
-    /** Giữ lại các bản ghi nằm từ mốc thời gian cho phép trở lại đây. */
+    const { cutoffMs, endMs } = getRecentHistoryRange()
+    /** Giữ CDR từ đầu ngày thứ 7 đến trước ngày mai và bỏ ngày không hợp lệ. */
     function matchesRange(record) {
-      return isRecordWithinRange(record, range)
+      const timestamp = parseRecordTimestamp(record?.date)
+      return timestamp >= cutoffMs && timestamp < endMs
     }
-    const scopedList = range ? list.filter(matchesRange) : list
+    const scopedList = list.filter(matchesRange)
     if (tab === 'inbound' || tab === 'incomings') {
       return scopedList.filter(isInboundRecord)
     }
