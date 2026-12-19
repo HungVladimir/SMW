@@ -1,5 +1,12 @@
 # Nhật ký refactor SmartCall Web
 
+## Chốt và nén thống kê theo ngày
+
+- Mốc online từ Web và tổng đài dùng chung khóa ngày Việt Nam, site và tài khoản. Cờ nguồn Web được giữ để API vẫn trả đúng các số liệu cũ.
+- Backend chốt dữ liệu ngày đã qua vào `usage_daily`, một dòng mỗi site/ngày có hoạt động. Dòng này lưu tổng lượt Web, lượt đăng nhập Android và bitmap tài khoản. `usage_account_slots` giữ vị trí cố định của mỗi tài khoản giữa các ngày và site. `usage_web_visit_receipts` giữ mã lượt mở trong 7 ngày để lần gửi lại sát lúc chốt không tăng số.
+- Tác vụ nền chốt theo lô trong giao dịch PostgreSQL. Nếu bước ghi tổng hợp lỗi, dữ liệu chi tiết được giữ nguyên. API đọc cả dữ liệu chi tiết và tổng hợp trong cùng một truy vấn, gộp bitmap để tính đúng số người qua nhiều ngày hoặc site. Sự kiện đến trễ được đọc ngay và cộng vào ngày tương ứng ở lượt chốt tiếp theo.
+- Ngày hiện tại tiếp tục đọc dữ liệu chi tiết. Nút Làm mới đọc lại báo cáo theo ngày, còn chu kỳ trạng thái hiện tại chạy riêng như trước. Khi triển khai cần cập nhật cả cụm backend cùng đợt để tiến trình đọc thống kê đều hỗ trợ dữ liệu đã chốt.
+
 ## Tổng tài khoản hiện tại theo tenant
 
 - Thống kê Admin xếp 8 thẻ thành hai hàng trên desktop. Thẻ **Tổng tài khoản hiện tại** đếm trực tiếp tài khoản đã tạo trong tenant V1, V3 hoặc cả hai, kể cả tài khoản chưa có máy lẻ hoặc đã bị khóa. Khoảng ngày, phân trang và bộ lọc trạng thái online/offline không ảnh hưởng đến thẻ này.

@@ -240,6 +240,25 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         f"""ALTER TABLE {valid_schema}.web_usage_events
             ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'web'""".strip(),
         f"ALTER TABLE {valid_schema}.web_usage_events ADD COLUMN IF NOT EXISTS account_hash TEXT",
+        f"ALTER TABLE {valid_schema}.web_usage_events ADD COLUMN IF NOT EXISTS web_seen BOOLEAN NOT NULL DEFAULT FALSE",
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.usage_account_slots (
+            account_key TEXT PRIMARY KEY,
+            slot INTEGER GENERATED ALWAYS AS IDENTITY UNIQUE
+        )""".strip(),
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.usage_daily (
+            event_date DATE NOT NULL,
+            site_key TEXT NOT NULL,
+            web_visits BIGINT NOT NULL,
+            android_logins BIGINT NOT NULL,
+            online_bitmap BYTEA NOT NULL,
+            web_bitmap BYTEA NOT NULL,
+            PRIMARY KEY (event_date, site_key)
+        )""".strip(),
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.usage_web_visit_receipts (
+            visit_key BYTEA PRIMARY KEY,
+            event_date DATE NOT NULL
+        )""".strip(),
+        f"CREATE INDEX IF NOT EXISTS usage_web_visit_receipts_date ON {valid_schema}.usage_web_visit_receipts (event_date)",
     )
 
 

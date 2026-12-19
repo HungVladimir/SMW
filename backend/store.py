@@ -20,6 +20,7 @@ from postgres_store import (
     normalize_pg_identity,
     split_identity,
 )
+from usage_rollups import read_usage_range
 
 ADMIN_HISTORY_PAGE_SIZE = 20
 
@@ -182,15 +183,33 @@ class Store:
     # Ghi một lượt mở tài liệu và cờ online theo ngày Việt Nam; retry không tạo thêm bản ghi.
     async def record_web_usage(self, site_key, actor_hash, visit_id, online, account_hash):
         await self.pg.execute(
-            f"""INSERT INTO {self.pg.schema}.web_usage_events (
-                event_date, site_key, actor_hash, event_kind, visit_id, account_hash
+            f"""WITH receipt AS (
+                INSERT INTO {self.pg.schema}.usage_web_visit_receipts (visit_key, event_date)
+                SELECT sha256(convert_to($1::text || ':' || $2::text || ':' || $3::text, 'UTF8')),
+                       (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+                WHERE $3 <> '' AND NOT EXISTS (
+                    SELECT 1 FROM {self.pg.schema}.web_usage_events
+                    WHERE site_key = $1 AND actor_hash = $2 AND visit_id = $3 AND event_kind = 'visit'
+                )
+                ON CONFLICT DO NOTHING
+                RETURNING event_date
+            ), visit AS (
+                INSERT INTO {self.pg.schema}.web_usage_events (
+                    event_date, site_key, actor_hash, event_kind, visit_id, account_hash
+                )
+                SELECT event_date, $1, $2, 'visit', $3, $5::text
+                FROM receipt
+                ON CONFLICT DO NOTHING
+            )
+            INSERT INTO {self.pg.schema}.web_usage_events AS saved (
+                event_date, site_key, actor_hash, event_kind, visit_id, account_hash, web_seen
             )
             SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
-                   $1, $2, event_kind, visit_id, $5
-            FROM (VALUES ('visit', $3::text, $3::text <> ''), ('online', '', $4::boolean))
-                AS events(event_kind, visit_id, enabled)
-            WHERE enabled
-            ON CONFLICT DO NOTHING""",
+                   $1, 'online:' || COALESCE($5, $2), 'online', '', COALESCE($5, $2), TRUE
+            WHERE $4::boolean
+            ON CONFLICT (event_date, site_key, actor_hash, event_kind, visit_id)
+            DO UPDATE SET web_seen = TRUE
+            WHERE NOT saved.web_seen""",
             site_key, actor_hash, visit_id, online, account_hash,
         )
 
@@ -210,7 +229,7 @@ class Store:
             f"""INSERT INTO {self.pg.schema}.web_usage_events (
                 event_date, site_key, actor_hash, event_kind, visit_id, platform, account_hash
             )
-            SELECT $1, $2, 'pbx:' || account_hash, 'online', '', 'pbx', account_hash
+            SELECT $1, $2, 'online:' || account_hash, 'online', '', 'pbx', account_hash
             FROM unnest($3::text[]) AS accounts(account_hash)
             ON CONFLICT DO NOTHING""",
             event_date, site_key, account_hashes,
@@ -218,31 +237,7 @@ class Store:
 
     # Đếm hoạt động từng ngày và cả kỳ, khử trùng online theo tài khoản qua Web, Android và các site.
     async def usage_in_range(self, start_day, end_day, site_keys):
-        rows = await self.pg.fetch(
-            f"""WITH legacy_web_accounts AS (
-                SELECT encode(sha256(convert_to(identity, 'UTF8')), 'hex') AS actor_hash,
-                       encode(sha256(convert_to(email, 'UTF8')), 'hex') AS account_hash
-                FROM {self.pg.schema}.user_site_assignments
-                WHERE email <> ''
-            ), activity AS (
-                SELECT events.event_date, events.event_kind, events.platform,
-                       COALESCE(events.account_hash, legacy.account_hash, events.actor_hash) AS account_hash
-                FROM {self.pg.schema}.web_usage_events AS events
-                LEFT JOIN legacy_web_accounts AS legacy
-                  ON events.platform = 'web' AND events.event_kind = 'online'
-                 AND events.account_hash IS NULL AND events.actor_hash = legacy.actor_hash
-                WHERE events.event_date BETWEEN $1 AND $2 AND events.site_key = ANY($3::text[])
-            )
-            SELECT event_date AS date,
-                COUNT(*) FILTER (WHERE platform = 'web' AND event_kind = 'visit') AS web_visits,
-                COUNT(DISTINCT account_hash) FILTER (WHERE platform = 'web' AND event_kind = 'online') AS web_online,
-                COUNT(*) FILTER (WHERE platform = 'android' AND event_kind = 'visit') AS android_logins,
-                COUNT(DISTINCT account_hash) FILTER (WHERE event_kind = 'online') AS users_online
-            FROM activity
-            GROUP BY GROUPING SETS ((event_date), ())""",
-            start_day, end_day, site_keys,
-        )
-        return [dict(row) for row in rows]
+        return await read_usage_range(self.pg, start_day, end_day, site_keys)
 
     # Khởi tạo bảng log khi dùng lần đầu, độc lập với giao dịch khởi tạo schema nghiệp vụ bắt buộc.
     async def _ensure_incident_schema(self):

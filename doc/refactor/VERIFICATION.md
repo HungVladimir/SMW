@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng chốt thống kê theo ngày
+
+- Chạy các câu SQL của backend trên PostgreSQL WASM cục bộ. Đối chiếu báo cáo trước và sau khi chốt cho ngày hiện tại, ngày cũ, từng site và cả hai site. Kiểm tra gộp mốc Web/SIP, gửi lại mã lượt mở, sự kiện đến trễ và giữ dữ liệu chi tiết khi ghi tổng hợp thất bại.
+- Bộ kiểm thử backend 194 ca và frontend 352 ca đạt. Lint, kiến trúc, i18n, bản dựng Vite và `git diff --check` đạt. Chưa chạy tác vụ chốt trên DB công ty.
+
 ## Kiểm chứng khoảng ngày và file Excel thống kê
 
 - Chạy SQL trên PostgreSQL WASM để kiểm tra biên 00:00 Việt Nam, lọc theo site, tổng online khử trùng giữa các ngày, gộp CDR nhóm và cuộc không có dữ liệu người tham gia. Bộ test backend 190 ca và bộ test frontend 351 ca đạt, cùng lint, kiến trúc, đối chiếu từ điển, định dạng và bản dựng Vite.

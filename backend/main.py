@@ -56,6 +56,7 @@ from store import (
     usage_account_hash,
 )
 from usage_listener import SipUsageListener
+from usage_rollups import usage_compaction_worker
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
@@ -1564,7 +1565,8 @@ async def lifespan(app: FastAPI):
                 logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
 
             usage_listener.start(statistics_sites(settings, "all"))
-            yield
+            async with usage_compaction_worker(app.state.store.pg):
+                yield
         finally:
             try:
                 await usage_listener.close()
