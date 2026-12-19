@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng xác minh hồ sơ Lịch sử và biểu tượng điện thoại
+
+- Mô phỏng tài khoản rời site khi CDR vẫn còn, mở lại tab qua `KeepAlive` và bấm Làm mới. Kiểm tra hồ sơ giữ nguyên khi `/members` lỗi mạng, sau đó ẩn tên, ảnh và bộ phận khi `/members` trả lô hợp lệ không chứa UUID cũ. Danh sách Lịch sử vẫn giữ máy lẻ và cache danh bạ dùng chung vẫn còn hồ sơ cũ.
+- Kiểm tra các dấu hiệu điện thoại trong nhiều dạng phản hồi Chatd, cùng trường hợp ngoại tuyến và thiếu Presence. Kiểm tra giao diện Admin chỉ gắn biểu tượng cho dòng có tín hiệu điện thoại và đang trực tuyến.
+- Bộ kiểm thử cục bộ đạt 195 ca backend và 353 ca frontend. Lint, kiến trúc, i18n, định dạng, bản dựng Vite và `git diff --check` đạt. Chưa đối chiếu tín hiệu điện thoại từ phiên Admin trên tổng đài công ty.
+
 ## Kiểm chứng chốt thống kê theo ngày
 
 - Chạy các câu SQL của backend trên PostgreSQL WASM cục bộ. Đối chiếu báo cáo trước và sau khi chốt cho ngày hiện tại, ngày cũ, từng site và cả hai site. Kiểm tra gộp mốc Web/SIP, gửi lại mã lượt mở, sự kiện đến trễ và giữ dữ liệu chi tiết khi ghi tổng hợp thất bại.

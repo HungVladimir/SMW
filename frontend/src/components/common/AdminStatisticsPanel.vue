@@ -151,7 +151,10 @@
       <ul v-if="presence.items.length" class="statistics-people" :aria-busy="loadingPresence">
         <li v-for="person in presence.items" :key="`${person.site}:${person.uuid}`">
           <div>
-            <strong>{{ person.name || person.number }}</strong>
+            <strong>
+              <span>{{ person.name || person.number }}</span>
+              <MobileOnlineBadge v-if="person.presence === 'online' && person.mobile_online" />
+            </strong>
             <small>{{ [person.department, person.number].filter(Boolean).join(' · ') }}</small>
           </div>
           <span class="statistics-person-site">{{ siteLabel(person.site) }}</span>
@@ -175,6 +178,7 @@
 import { computed, reactive, ref } from 'vue'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import MobileOnlineBadge from '@/components/common/MobileOnlineBadge.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { languageTag, t } from '@/i18n/index.js'
 import { formatStatisticsDate, getVietnamDate } from '@/utils/statisticsDate.js'
@@ -477,7 +481,12 @@ function applyFilters() {
 .statistics-people li + li {
   border-top: 1px solid #e2e8f0;
 }
-.statistics-people strong,
+.statistics-people strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
 .statistics-people small {
   display: block;
   overflow-wrap: anywhere;

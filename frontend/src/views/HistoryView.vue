@@ -160,7 +160,7 @@
 import { t, translateError, languageTag } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { ref, computed, onMounted, onUnmounted, onActivated } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { useRouter } from 'vue-router'
 import { contactService, historyService } from '@/services/index.js'
 import { logger } from '@/services/common/loggerService.js'
@@ -188,6 +188,7 @@ const historyTabs = [
 ]
 
 const calls = ref([])
+const historyProfiles = shallowRef(new Map())
 
 /** Hiển thị thời điểm gọi theo ngày giờ địa phương và ngôn ngữ hiện tại. */
 const timestampFormatter = computed(
@@ -202,13 +203,16 @@ function formatHistoryDate(value) {
   return timestampFormatter.value.format(date)
 }
 
-/**
- * Chỉ đối chiếu liên hệ đã hydrate cho bản ghi CDR khi UUID khớp và máy lẻ hiện tại trên
- * danh bạ không trỏ sang số khác với số ghi trên bản ghi (tránh hiển thị ảnh/tên người khác).
- */
+/** Ưu tiên kết quả đã xác minh. UUID bị bỏ khỏi danh bạ trả null và không rơi về cache cũ. */
+function findHistoryPeer(uuid) {
+  if (historyProfiles.value.has(uuid)) return historyProfiles.value.get(uuid)
+  return contactService.findContactByUuid(uuid)
+}
+
+/** Chỉ dùng hồ sơ cùng UUID và máy lẻ để tránh gắn tên, ảnh sai khi số máy đã đổi chủ. */
 function resolveMatchedHistoryContact(call) {
   if (!call?.peerUuid) return null
-  const contact = contactService.findContactByUuid(call.peerUuid)
+  const contact = findHistoryPeer(call.peerUuid)
   if (!contact) return null
   const cdrExtension = normalizeExtension(call.extension)
   const contactExtension = normalizeExtension(contact.number)
@@ -270,36 +274,82 @@ function historyAvatarEmail(call) {
 let historyRequest = 0
 let callbackLaunchSequence = 0
 let historyDayTimer
+let historyActive = false
+let historyProfileSession = null
+let historyProfileRequest = null
+let verifyAllHistoryProfiles = false
 
 /** Rút trích peerUuid hợp lệ của bản ghi CDR phục vụ tra cứu bộ phận và email còn thiếu. */
 function extractCallPeerUuid(call) {
   return isWazoUserUuid(call.peerUuid) ? String(call.peerUuid).trim() : ''
 }
 
-/** Đưa UUID hợp lệ cho danh bạ để bổ sung hồ sơ còn thiếu, giữ nguyên định danh trên CDR. */
-const hydrateHistoryContacts = async (list, request, context) => {
-  const peerUuids = list.map(extractCallPeerUuid).filter(Boolean)
-  if (!peerUuids.length) return
+/** Đọc theo lô tối đa 50 UUID của CDR. Chỉ đánh dấu thiếu hồ sơ khi danh bạ đã phản hồi hợp lệ. */
+async function verifyHistoryContacts(list, request, context) {
+  const peerUuids = [...new Set(list.map(extractCallPeerUuid).filter(Boolean))]
+  const profiles = historyProfiles.value
+
+  /** Khi CDR nền cập nhật, chỉ bù UUID chưa xác minh. Mở tab hoặc bấm làm mới thì kiểm tra cả lô. */
+  function shouldVerifyPeer(uuid) {
+    return verifyAllHistoryProfiles || !profiles.has(uuid)
+  }
+
+  const requestedUuids = peerUuids.filter(shouldVerifyPeer)
+  if (!requestedUuids.length) {
+    verifyAllHistoryProfiles = false
+    return
+  }
+
+  const controller = new AbortController()
+  historyProfileRequest = controller
   try {
-    await contactService.hydrateContactsByUuid(peerUuids)
-    if (request !== historyRequest || !isSessionContextCurrent(context)) return
-  } catch (err) {
-    // Giữ lịch sử cuộc gọi đang hiển thị nếu nguồn danh bạ tạm thời chưa phản hồi.
-    logger.warn('API', 'Chưa bổ sung được hồ sơ cho lịch sử cuộc gọi:', err)
+    const contacts = await contactService.readPublishedMembers(
+      requestedUuids,
+      context,
+      controller.signal,
+    )
+    // Phản hồi cũ có thể chứa hồ sơ đã chuyển site; chỉ lượt đang hiển thị được ghi kết quả.
+    if (
+      controller.signal.aborted ||
+      request !== historyRequest ||
+      !isSessionContextCurrent(context)
+    )
+      return
+    const updatedProfiles = new Map()
+    for (const uuid of peerUuids) {
+      if (profiles.has(uuid)) updatedProfiles.set(uuid, profiles.get(uuid))
+    }
+    for (const uuid of requestedUuids) updatedProfiles.set(uuid, null)
+    for (const contact of contacts) updatedProfiles.set(contact.uuid, contact)
+    historyProfiles.value = updatedProfiles
+  } catch (error) {
+    // Lỗi mạng hoặc quyền không xác nhận hồ sơ đã mất. Giữ kết quả của lần đọc thành công gần nhất.
+    if (!controller.signal.aborted && isSessionContextCurrent(context))
+      logger.warn('API', 'Chưa xác minh được hồ sơ cho lịch sử cuộc gọi:', error)
+  } finally {
+    if (historyProfileRequest === controller) {
+      historyProfileRequest = null
+      verifyAllHistoryProfiles = false
+    }
   }
 }
 
 /** Nạp lịch sử 7 ngày, hiển thị ngay bản ghi RAM còn trong phạm vi và bỏ kết quả đến muộn. */
-const fetchHistory = async (force = false) => {
+async function fetchHistory({ force = false, verifyProfiles = false } = {}) {
   const request = ++historyRequest
   const context = captureSessionContext()
+  // Không dùng hồ sơ của lượt đăng nhập cũ nếu Vue vẫn đang giữ view trong bộ nhớ.
+  if (!historyProfileSession || !isSessionContextCurrent(historyProfileSession)) {
+    historyProfileSession = context
+    historyProfiles.value = new Map()
+  }
+  historyProfileRequest?.abort()
+  historyProfileRequest = null
+  verifyAllHistoryProfiles ||= verifyProfiles
   loadError.value = null
 
   calls.value = historyService.getLocalHistory()
-  // Bật spinner khi người dùng bấm làm mới hoặc chưa có dữ liệu nào.
-  if (force || calls.value.length === 0) {
-    loading.value = true
-  }
+  loading.value = force || calls.value.length === 0
   try {
     const list = await historyService.getHistory({ forceRefresh: force })
     // Chỉ tác vụ/callback còn thuộc đúng phiên và đúng thế hệ được dùng kết quả; bỏ dữ liệu đến
@@ -307,7 +357,7 @@ const fetchHistory = async (force = false) => {
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
     loadError.value = null
     calls.value = [...list]
-    void hydrateHistoryContacts(list, request, context)
+    void verifyHistoryContacts(list, request, context)
   } catch (err) {
     // Bỏ qua lỗi của request cũ đã bị thay thế hoặc thuộc phiên đăng nhập trước.
     if (request !== historyRequest || !isSessionContextCurrent(context)) return
@@ -331,14 +381,14 @@ function clearSearchQuery() {
   searchQuery.value = ''
 }
 
-/** Chủ động tải lại lịch sử trong 7 ngày từ máy chủ khi bấm Làm mới hoặc Thử lại. */
+/** Làm mới cả CDR và hồ sơ của người trong lịch sử khi bấm Làm mới hoặc Thử lại. */
 function retryFetchHistory() {
-  fetchHistory(true)
+  void fetchHistory({ force: true, verifyProfiles: true })
 }
 
 /** Tải lại dữ liệu hiển thị khi service phát sự kiện CDR vừa thay đổi. */
 function onCdrUpdated() {
-  fetchHistory(false)
+  void fetchHistory()
 }
 
 /** Hẹn đọc lại RAM vào đầu ngày tiếp theo để bản ghi quá 7 ngày tự rời danh sách đang mở. */
@@ -355,28 +405,31 @@ function refreshHistoryAfterMidnight() {
   scheduleHistoryDayRollover()
 }
 
-/** Nạp lịch sử ban đầu và đăng ký lắng nghe sự kiện cập nhật CDR khi mount. */
-function registerHistoryLifecycle() {
-  fetchHistory(false)
+/** Tải lại khi mở tab. Vue có thể gọi cả mounted và activated ở lần đầu nên chỉ đăng ký một lượt. */
+function activateHistory() {
+  if (historyActive) return
+  historyActive = true
+  void fetchHistory({ verifyProfiles: true })
   window.addEventListener('smartcall-cdr-updated', onCdrUpdated)
   scheduleHistoryDayRollover()
 }
 
-/** Làm mới danh sách khi màn lịch sử được KeepAlive mở lại. */
-function refreshHistoryOnActivate() {
-  fetchHistory(false)
-}
-
-/** Hủy mọi yêu cầu chờ và gỡ listener khi component bị unmount. */
-function disposeHistoryLifecycle() {
+/** Dừng cập nhật nền khi rời tab và hủy việc xác minh hồ sơ chưa xong. */
+function deactivateHistory() {
+  if (!historyActive) return
+  historyActive = false
   historyRequest += 1
+  historyProfileRequest?.abort()
+  historyProfileRequest = null
+  verifyAllHistoryProfiles = false
   window.removeEventListener('smartcall-cdr-updated', onCdrUpdated)
   window.clearTimeout(historyDayTimer)
 }
 
-onMounted(registerHistoryLifecycle)
-onActivated(refreshHistoryOnActivate)
-onUnmounted(disposeHistoryLifecycle)
+onMounted(activateHistory)
+onActivated(activateHistory)
+onDeactivated(deactivateHistory)
+onUnmounted(deactivateHistory)
 
 /** Kiểm tra bản ghi CDR có hướng gọi đến hay không. */
 function isInboundCall(call) {
@@ -459,13 +512,13 @@ const handleCallback = (call) => {
     )
     return
   }
-  const cachedPeer = call.peerUuid ? contactService.findContactByUuid(call.peerUuid) : null
+  const peer = call.peerUuid ? findHistoryPeer(call.peerUuid) : null
   const cdrExtension = normalizeExtension(call.extension)
-  const cachedExtension = normalizeExtension(cachedPeer?.number)
+  const currentExtension = normalizeExtension(peer?.number)
   // Nếu UUID lưu trên CDR hiện đang gắn với số máy lẻ khác hẳn số cần gọi lại thì bỏ
   // expectedUuid cũ để CallService tra lại chủ sở hữu hiện tại trước khi quay số.
   const keepExpectedUuid = Boolean(
-    call.peerUuid && (!cdrExtension || !cachedExtension || cdrExtension === cachedExtension),
+    call.peerUuid && (!cdrExtension || !currentExtension || cdrExtension === currentExtension),
   )
   callbackLaunchSequence += 1
   router.push({

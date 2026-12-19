@@ -563,7 +563,7 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 ### Xem lịch sử trong phạm vi 7 ngày
 
-`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory()` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ forceRefresh })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Trong `finally`, view kiểm tra `if (request === historyRequest)` trước khi đặt `loading.value = false` để phản hồi cũ không tắt spinner của lượt tải mới hơn.
+`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory()` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ forceRefresh })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Màn hình tải lại khi được mở trong `KeepAlive`, hủy xác minh hồ sơ khi rời tab và kiểm tra thế hệ request trước khi cập nhật giao diện.
 
 Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc&from=...` với `from` là 00:00 của ngày cách hôm nay 6 ngày theo giờ trình duyệt. Service dùng cùng phạm vi để lọc CDR từ máy chủ và RAM. Màn Lịch sử cập nhật lại danh sách khi qua nửa đêm. Ô tìm kiếm và các tab Tất cả, Gọi đến, Gọi đi, Gọi nhỡ dùng tập dữ liệu 7 ngày này.
 
@@ -584,7 +584,7 @@ Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&directi
 }
 ```
 
-UI nhận model có `date`, `name`, `extension`, `peerUuid`, `isInternalPeer`, `dept`, `direction`, `status`, `answered`. `HistoryView` gọi `contactService.hydrateContactsByUuid()` để bổ sung tên, email hoặc bộ phận còn thiếu. Với cuộc gọi nội bộ chưa khớp hồ sơ theo UUID và máy lẻ, giao diện dùng số máy của bản ghi, kèm biểu tượng cuộc gọi. Khi hồ sơ hợp lệ đã có, giao diện hiện tên chuẩn và ảnh từ danh bạ. Số ngoài vẫn có thể dùng tên trên CDR.
+UI nhận model có `date`, `name`, `extension`, `peerUuid`, `isInternalPeer`, `dept`, `direction`, `status`, `answered`. Khi mở tab hoặc bấm Làm mới, `HistoryView.verifyHistoryContacts()` nhờ `contactService.readPublishedMembers()` xác minh một lô UUID đang hiển thị qua `/api/directory/members`. Kết quả thành công ghi vào `historyProfiles` của riêng màn hình. Nếu UUID vắng mặt hoặc máy lẻ đã đổi, hàng nội bộ chỉ hiện máy lẻ trên CDR. Nếu truy vấn hồ sơ lỗi, view giữ thông tin đang có. Số ngoài vẫn có thể dùng tên trên CDR.
 
 Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` phân giải khóa thông báo qua `resolveHistoryLoadMessage()` + `localizedError()`, lưu vào `state.loadFailure` (để `historyService.loadError` dịch động qua `translateError()`) và ném lỗi để `HistoryView` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
 

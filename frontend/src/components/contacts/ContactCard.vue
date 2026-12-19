@@ -52,18 +52,14 @@
           <strong class="contact-name" :title="displayName">
             {{ displayName }}
             <span v-if="isSelf" class="self-badge">({{ t('callUi.you') }})</span>
-            <span
-              v-if="
-                contact.isMobileApp &&
-                contact.status !== 'offline' &&
-                contact.status !== 'unavailable'
-              "
-              class="mobile-phone-badge"
-              :title="t('contactUi.mobileOnline')"
-            >
-              <UiIcon name="mobile" class="phone-svg-icon" width="13" height="13" />
-            </span>
           </strong>
+          <MobileOnlineBadge
+            v-if="
+              contact.isMobileApp &&
+              contact.status !== 'offline' &&
+              contact.status !== 'unavailable'
+            "
+          />
         </div>
       </div>
       <div class="meta-row-sub">
@@ -120,6 +116,7 @@
 
 <script setup>
 import { t } from '@/i18n/index.js'
+import MobileOnlineBadge from '@/components/common/MobileOnlineBadge.vue'
 import { computed } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
@@ -275,19 +272,6 @@ function handleCardClick() {
   border-radius: 4px;
   padding: 0 4px;
   margin-left: 4px;
-  vertical-align: middle;
-}
-
-.mobile-phone-badge {
-  display: inline-flex;
-  align-items: center;
-  vertical-align: middle;
-  margin-left: 5px;
-  color: #10b981;
-}
-
-:deep(.phone-svg-icon) {
-  display: inline-block;
   vertical-align: middle;
 }
 

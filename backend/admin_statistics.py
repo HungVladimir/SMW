@@ -100,10 +100,11 @@ async def site_presence(directory, site):
     except (DirectoryDatabaseUnavailable, HTTPException):
         return {**summary, "available": False}, []
     contacts = {row["uuid"]: row for row in snapshot.rows if row.get("uuid")}
-    states = await directory.admin_presences(contacts, site=site, registration=True)
+    presences = await directory.admin_presences(contacts, site=site, registration=True)
     items = []
     for user_uuid, row in contacts.items():
-        status = states.get(user_uuid, "unknown")
+        presence = presences.get(user_uuid, {})
+        status = presence.get("presence", "unknown")
         summary[status] += 1
         contact = public_contact(row)
         items.append({
@@ -113,6 +114,7 @@ async def site_presence(directory, site):
             "number": contact["number"],
             "department": contact["department"],
             "presence": status,
+            "mobile_online": presence.get("mobile_online", False),
         })
     return {**summary, "available": True}, items
 

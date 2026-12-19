@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Làm mới hồ sơ trong Lịch sử và biểu tượng điện thoại
+
+- Khi mở Lịch sử hoặc bấm Làm mới, màn hình đọc lại hồ sơ cho các UUID đang hiển thị theo lô trong site của phiên hiện tại. UUID không còn trong danh bạ chỉ hiện máy lẻ của CDR. Kết quả xác minh thuộc màn Lịch sử và không xóa dữ liệu trong cache danh bạ dùng chung.
+- Danh bạ và danh sách trạng thái trong Thống kê Admin dùng cùng biểu tượng điện thoại viền xanh dương. Admin giữ lại cờ `mobile_online` trong phản hồi Presence. Trạng thái online chưa nhận diện được điện thoại vẫn hiển thị chấm trạng thái như trước.
+
 ## Chốt và nén thống kê theo ngày
 
 - Mốc online từ Web và tổng đài dùng chung khóa ngày Việt Nam, site và tài khoản. Cờ nguồn Web được giữ để API vẫn trả đúng các số liệu cũ.

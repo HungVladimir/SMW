@@ -297,6 +297,20 @@ def registration_presence_state(record, *, allow_connected=True):
     return "unknown"
 
 
+# Giữ dấu hiệu điện thoại từ cùng phản hồi Chatd mà danh bạ Web đang sử dụng.
+def registration_presence_details(record):
+    state = registration_presence_state(record)
+    status_text = str(record.get("status") or "").lower()
+    lines = record.get("lines")
+    mobile_line = isinstance(lines, list) and any(
+        line.get("mobile") for line in lines if isinstance(line, dict)
+    )
+    return {
+        "presence": state,
+        "mobile_online": state == "online" and bool(record.get("mobile") or mobile_line or "android" in status_text),
+    }
+
+
 # Chỉ dùng trạng thái đường thoại để thống kê SIP, bỏ cờ kết nối của ứng dụng.
 def sip_registration_state(record):
     return registration_presence_state(record, allow_connected=False)
@@ -908,7 +922,7 @@ class Directory:
             ttl = 0
         elif registration:
             scope += ("registration",)
-            normalize_presence = registration_presence_state
+            normalize_presence = registration_presence_details
             ttl = REGISTRATION_PRESENCE_TTL
         # Gộp các lượt đọc trùng cache từ nhiều cửa sổ Admin để tránh tạo đồng thời token dịch vụ.
         async with self.lock_for(scope):
@@ -963,7 +977,8 @@ class Directory:
                             cache[uid] = (monotonic() + ttl, state)
                     for uid in batch:
                         if uid not in seen_batch:
-                            results.setdefault(uid, "unknown")
+                            # Dùng cùng kiểu phản hồi khi Chatd bỏ sót một UUID trong lô.
+                            results.setdefault(uid, normalize_presence({}))
         except (HTTPException, httpx.HTTPError):
             return results
         if len(cache) > 4096:
