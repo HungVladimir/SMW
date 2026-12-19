@@ -1,6 +1,7 @@
 """API Single ID của SmartCall. Chạy: python main.py hoặc uvicorn main:app --host <SMARTCALL_HOST> --port <SMARTCALL_PORT>."""
 from contextlib import asynccontextmanager
 from datetime import date
+import asyncio
 import hashlib
 import logging
 import re
@@ -19,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from admin_statistics import (
-    activity_statistics, presence_statistics, statistics_range, statistics_sites,
+    STATISTICS_SITE_KEYS, activity_statistics, presence_statistics, statistics_range, statistics_sites,
 )
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
@@ -52,7 +53,9 @@ from store import (
     AdminManagementForbidden,
     AdminSelfDeleteError,
     Store,
+    usage_account_hash,
 )
+from usage_listener import SipUsageListener
 from wazo import WazoClient
 from wazo_directory_db import DirectoryDatabaseUnavailable, WazoDirectoryDB
 
@@ -392,7 +395,8 @@ async def report_web_usage(body: WebUsageRequest, request: Request):
         fail("SITE_INVALID", "Site đã chọn không khớp với tài khoản hiện tại.", 400)
     if body.visit_id or body.online:
         actor_hash = hashlib.sha256(session["identity"].encode()).hexdigest()
-        await store.record_web_usage(site.key, actor_hash, str(body.visit_id or ""), body.online)
+        account_hash = usage_account_hash(assignment.get("email") or (session.get("profile") or {}).get("email"))
+        await store.record_web_usage(site.key, actor_hash, str(body.visit_id or ""), body.online, account_hash)
     return Response(status_code=204)
 
 
@@ -899,7 +903,9 @@ async def admin_statistics_presence(
 ):
     await require_admin_session(request)
     sites = statistics_sites(request.app.state.settings, site)
-    return await presence_statistics(request.app.state.directory, sites, status, page)
+    return await presence_statistics(
+        request.app.state.directory, request.app.state.directory_db, sites, status, page,
+    )
 
 
 # Web Admin — yêu cầu cấp tài khoản và chuyển site
@@ -1291,9 +1297,23 @@ async def authenticate_app(body: EncryptedPayloadRequest, request: Request):
     annotate_incident(site=site.key)
     if not await store.consume_mobile_nonce(nonce_hash, replay_ttl):
         fail("APP_PAYLOAD_REPLAYED", "Payload đã được sử dụng. Vui lòng đăng nhập lại.", 409)
-    return await request.app.state.wazo.authenticate_mobile_user(
+    result = await request.app.state.wazo.authenticate_mobile_user(
         profile, site, request.app.state.directory.invalidate_tenant,
     )
+    if site.key in STATISTICS_SITE_KEYS and result.get("authenticated") and result.get("user_uuid"):
+        try:
+            # Lỗi ghi thống kê không làm hỏng phiên tổng đài vừa cấp thành công cho Android.
+            await asyncio.wait_for(store.record_android_login(
+                site.key, android_usage_actor_hash(result["user_uuid"]), nonce_hash, usage_account_hash(profile.email),
+            ), timeout=1)
+        except (StorageDatabaseUnavailable, TimeoutError) as error:
+            logger.warning("Không ghi được lượt đăng nhập Android cho site %s (%s).", site.key, type(error).__name__)
+    return result
+
+
+# Tách mã người dùng Android khỏi mã danh tính Single ID đang làm khóa sự kiện Web.
+def android_usage_actor_hash(user_uuid):
+    return hashlib.sha256(f"android:{str(user_uuid).strip().lower()}".encode()).hexdigest()
 
 
 # Giữ mã lỗi chuẩn của FastAPI ở các route khác, tránh phản hồi lại payload hoặc trường body sai.
@@ -1528,6 +1548,10 @@ async def lifespan(app: FastAPI):
         app.state.directory_db = WazoDirectoryDB(settings)
         app.state.directory = Directory(app.state.wazo, app.state.directory_db)
         app.state.avatar_client = avatar_client
+        # Token của bộ nghe đi qua HTTP và WebSocket cùng kiểm tra TLS theo CA cấu hình.
+        usage_wazo = WazoClient(settings, client, app.state.store)
+        usage_directory = Directory(usage_wazo, app.state.directory_db)
+        usage_listener = SipUsageListener(usage_wazo, usage_directory, app.state.store, verify)
 
         try:
             # Khởi tạo pool PostgreSQL SmartCall khi lên; ứng dụng vẫn chạy dù DB tạm gián đoạn.
@@ -1539,12 +1563,16 @@ async def lifespan(app: FastAPI):
             else:
                 logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
 
+            usage_listener.start(statistics_sites(settings, "all"))
             yield
         finally:
             try:
-                await app.state.directory_db.close()
+                await usage_listener.close()
             finally:
-                await app.state.store.close()
+                try:
+                    await app.state.directory_db.close()
+                finally:
+                    await app.state.store.close()
 
 
 # Không cache hồ sơ/token; chặn thao tác ghi sai Origin trước khi xử lý, mở ngoại lệ không Origin cho client native.

@@ -540,6 +540,19 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         self._last_error = ""
         return records
 
+    # Đếm tài khoản đã tạo theo tenant, kể cả tài khoản chưa có máy lẻ hoặc đã bị khóa.
+    async def count_tenant_accounts(self, tenant_uuids) -> int:
+        if not tenant_uuids:
+            return 0
+        # PostgreSQL suy kiểu mảng từ cột tenant_uuid, tương thích cả bản Wazo dùng VARCHAR và UUID.
+        rows = await self._fetch_records(
+            """SELECT COUNT(*) AS total_accounts
+            FROM public.userfeatures
+            WHERE tenant_uuid = ANY($1) AND uuid IS NOT NULL""",
+            tenant_uuids,
+        )
+        return rows[0]["total_accounts"]
+
     # Tải toàn bộ danh bạ hoạt động của một tenant từ PostgreSQL Wazo.
     async def fetch_tenant_directory(self, tenant_uuid: str, source_name: str = "wazo_user") -> list[dict]:
         tenant = _clean_text(tenant_uuid)

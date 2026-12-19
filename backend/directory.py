@@ -282,7 +282,7 @@ def presence_state(record):
 
 
 # Đếm kết nối thoại của Admin theo line trước; trạng thái bận do ứng dụng đặt không làm mất đăng ký SIP.
-def registration_presence_state(record):
+def registration_presence_state(record, *, allow_connected=True):
     connected_states = {"available", "talking", "holding", "ringing", "progressing"}
     known_states = connected_states | {"unavailable", "offline"}
     states = [line.get("state") for line in record.get("lines") or [] if isinstance(line, dict)]
@@ -292,9 +292,14 @@ def registration_presence_state(record):
         states = [line_state]
     if states:
         return "online" if any(state in connected_states for state in states) else "offline"
-    if isinstance(record.get("connected"), bool):
+    if allow_connected and isinstance(record.get("connected"), bool):
         return "online" if record["connected"] else "offline"
     return "unknown"
+
+
+# Chỉ dùng trạng thái đường thoại để thống kê SIP, bỏ cờ kết nối của ứng dụng.
+def sip_registration_state(record):
+    return registration_presence_state(record, allow_connected=False)
 
 
 # Kiểm tra chuỗi có đúng định dạng UUID để tránh gửi giá trị rác xuống bộ lọc SQL/Dird.
@@ -884,7 +889,7 @@ class Directory:
             return snapshot, "updated"
 
     # Đọc trạng thái Chatd cho trang kết quả quản trị theo site; bỏ qua an toàn nếu Chatd từ chối quyền admin.
-    async def admin_presences(self, uuids, *, site=None, registration=False):
+    async def admin_presences(self, uuids, *, site=None, registration=False, sip_only=False):
         requested = list(dict.fromkeys(str(uid) for uid in (uuids or ()) if uid))
         if not requested:
             return {}
@@ -893,9 +898,18 @@ class Directory:
         settings = self.wazo.settings
         if not (settings.wazo_admin_username and settings.wazo_admin_password and tenant_uuid):
             return {}
-        scope = ("admin-presence", tenant_uuid, "registration") if registration else ("admin-presence", tenant_uuid)
-        normalize_presence = registration_presence_state if registration else presence_state
-        ttl = REGISTRATION_PRESENCE_TTL if registration else PRESENCE_TTL
+        scope = ("admin-presence", tenant_uuid)
+        normalize_presence = presence_state
+        ttl = PRESENCE_TTL
+        if sip_only:
+            # Ảnh chụp đầu ngày phải đọc trạng thái mới, không dùng cache trước 00:00 của Admin.
+            scope += ("sip",)
+            normalize_presence = sip_registration_state
+            ttl = 0
+        elif registration:
+            scope += ("registration",)
+            normalize_presence = registration_presence_state
+            ttl = REGISTRATION_PRESENCE_TTL
         # Gộp các lượt đọc trùng cache từ nhiều cửa sổ Admin để tránh tạo đồng thời token dịch vụ.
         async with self.lock_for(scope):
             return await self._read_admin_presences(requested, resolved_site, scope, normalize_presence, ttl)

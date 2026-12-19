@@ -236,6 +236,10 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
         f"""CREATE UNIQUE INDEX IF NOT EXISTS web_usage_visit_once
             ON {valid_schema}.web_usage_events (site_key, actor_hash, visit_id)
             WHERE event_kind = 'visit'""".strip(),
+        # Bổ sung nguồn và mã tài khoản chung, giữ nguyên các lượt Web đã ghi.
+        f"""ALTER TABLE {valid_schema}.web_usage_events
+            ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'web'""".strip(),
+        f"ALTER TABLE {valid_schema}.web_usage_events ADD COLUMN IF NOT EXISTS account_hash TEXT",
     )
 
 

@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+import hashlib
 import json
 import secrets
 import threading
@@ -32,6 +33,12 @@ def _admin_history_paging(total, page):
 # Chuẩn hóa email về chữ thường không khoảng trắng để làm khóa tra cứu thống nhất.
 def _normalize_email(email) -> str:
     return clean_pg_text(email).strip().casefold()
+
+
+# Dùng email đã xác thực làm mã tài khoản thống kê chung cho các nguồn.
+def usage_account_hash(email):
+    normalized_email = _normalize_email(email)
+    return hashlib.sha256(normalized_email.encode()).hexdigest() if normalized_email else None
 
 
 # Chuẩn hóa bản ghi liên kết danh tính từ PostgreSQL/pool giả lập về dict thuần Python.
@@ -173,28 +180,65 @@ class Store:
         return bool(await self.redis.set(key, "1", nx=True, ex=60))
 
     # Ghi một lượt mở tài liệu và cờ online theo ngày Việt Nam; retry không tạo thêm bản ghi.
-    async def record_web_usage(self, site_key, actor_hash, visit_id, online):
+    async def record_web_usage(self, site_key, actor_hash, visit_id, online, account_hash):
         await self.pg.execute(
             f"""INSERT INTO {self.pg.schema}.web_usage_events (
-                event_date, site_key, actor_hash, event_kind, visit_id
+                event_date, site_key, actor_hash, event_kind, visit_id, account_hash
             )
             SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date,
-                   $1, $2, event_kind, visit_id
+                   $1, $2, event_kind, visit_id, $5
             FROM (VALUES ('visit', $3::text, $3::text <> ''), ('online', '', $4::boolean))
                 AS events(event_kind, visit_id, enabled)
             WHERE enabled
             ON CONFLICT DO NOTHING""",
-            site_key, actor_hash, visit_id, online,
+            site_key, actor_hash, visit_id, online, account_hash,
         )
 
-    # Trả số từng ngày và dòng tổng; tổng online khử trùng tài khoản trong toàn khoảng và giữa các site.
-    async def web_usage_in_range(self, start_day, end_day, site_keys):
+    # Ghi một lần cấp phiên Android theo mã giao dịch đã xác minh, chưa tính đăng ký thoại.
+    async def record_android_login(self, site_key, actor_hash, login_id, account_hash):
+        await self.pg.execute(
+            f"""INSERT INTO {self.pg.schema}.web_usage_events (
+                event_date, site_key, actor_hash, event_kind, visit_id, platform, account_hash
+            ) VALUES ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, $1, $2, 'visit', $3, 'android', $4)
+            ON CONFLICT DO NOTHING""",
+            site_key, actor_hash, login_id, account_hash,
+        )
+
+    # Ghi theo lô các tài khoản tổng đài đã online; khóa chính khử trùng khi chạy nhiều worker.
+    async def record_pbx_online(self, site_key, event_date, account_hashes):
+        await self.pg.execute(
+            f"""INSERT INTO {self.pg.schema}.web_usage_events (
+                event_date, site_key, actor_hash, event_kind, visit_id, platform, account_hash
+            )
+            SELECT $1, $2, 'pbx:' || account_hash, 'online', '', 'pbx', account_hash
+            FROM unnest($3::text[]) AS accounts(account_hash)
+            ON CONFLICT DO NOTHING""",
+            event_date, site_key, account_hashes,
+        )
+
+    # Đếm hoạt động từng ngày và cả kỳ, khử trùng online theo tài khoản qua Web, Android và các site.
+    async def usage_in_range(self, start_day, end_day, site_keys):
         rows = await self.pg.fetch(
-            f"""SELECT event_date AS date,
-                COUNT(*) FILTER (WHERE event_kind = 'visit') AS web_visits,
-                COUNT(DISTINCT actor_hash) FILTER (WHERE event_kind = 'online') AS web_online
-            FROM {self.pg.schema}.web_usage_events
-            WHERE event_date BETWEEN $1 AND $2 AND site_key = ANY($3::text[])
+            f"""WITH legacy_web_accounts AS (
+                SELECT encode(sha256(convert_to(identity, 'UTF8')), 'hex') AS actor_hash,
+                       encode(sha256(convert_to(email, 'UTF8')), 'hex') AS account_hash
+                FROM {self.pg.schema}.user_site_assignments
+                WHERE email <> ''
+            ), activity AS (
+                SELECT events.event_date, events.event_kind, events.platform,
+                       COALESCE(events.account_hash, legacy.account_hash, events.actor_hash) AS account_hash
+                FROM {self.pg.schema}.web_usage_events AS events
+                LEFT JOIN legacy_web_accounts AS legacy
+                  ON events.platform = 'web' AND events.event_kind = 'online'
+                 AND events.account_hash IS NULL AND events.actor_hash = legacy.actor_hash
+                WHERE events.event_date BETWEEN $1 AND $2 AND events.site_key = ANY($3::text[])
+            )
+            SELECT event_date AS date,
+                COUNT(*) FILTER (WHERE platform = 'web' AND event_kind = 'visit') AS web_visits,
+                COUNT(DISTINCT account_hash) FILTER (WHERE platform = 'web' AND event_kind = 'online') AS web_online,
+                COUNT(*) FILTER (WHERE platform = 'android' AND event_kind = 'visit') AS android_logins,
+                COUNT(DISTINCT account_hash) FILTER (WHERE event_kind = 'online') AS users_online
+            FROM activity
             GROUP BY GROUPING SETS ((event_date), ())""",
             start_day, end_day, site_keys,
         )

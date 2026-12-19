@@ -1,5 +1,17 @@
 # Nhật ký refactor SmartCall Web
 
+## Tổng tài khoản hiện tại theo tenant
+
+- Thống kê Admin xếp 8 thẻ thành hai hàng trên desktop. Thẻ **Tổng tài khoản hiện tại** đếm trực tiếp tài khoản đã tạo trong tenant V1, V3 hoặc cả hai, kể cả tài khoản chưa có máy lẻ hoặc đã bị khóa. Khoảng ngày, phân trang và bộ lọc trạng thái online/offline không ảnh hưởng đến thẻ này.
+- Bảng theo ngày và nút **Sao chép bảng** giữ 7 chỉ số hoạt động theo kỳ, gồm số người đã online chung của Web và Android.
+
+## Thống kê đăng nhập Android và người đã online
+
+- Backend đăng ký `chatd_presence_updated` qua WebSocket tổng đài cho V1/V3 và chỉ ghi khi sự kiện có đường SIP online thuộc tenant tương ứng. Luồng chạy độc lập với Android và với trang Admin. `/api/v1/auth` ghi lượt đăng nhập ngay khi cấp phiên thành công.
+- Mỗi tài khoản được xử lý tối đa một lần mỗi ngày cho mỗi site trong bộ nghe. Backend đọc một ảnh chụp SIP khi khởi động, reconnect và đến 00:00 giờ Việt Nam để tính các phiên còn online. `web_usage_events` giữ số liệu Web cũ và khử trùng theo mã tài khoản qua các nguồn cũng như các site.
+- Thống kê và bảng sao chép có lượt đăng nhập Android và tổng người đã online. Sự kiện đường thoại xác nhận đường SIP đã online, nên báo cáo dùng tổng chung và giữ số Web đã có.
+- Vận hành cần token dịch vụ có quyền `websocketd`, quyền nhận `events.chatd.users.<uuid>.presences.updated` cho tài khoản của site và quyền đọc trạng thái Chatd. Kết nối của bộ nghe xác minh TLS qua CA hệ thống hoặc `SMARTCALL_TLS_CA_FILE`. Kiểm tra log kết nối, rồi thử một máy Android chuyển offline → online → offline khi Admin đóng. Phiên chỉ online trong lúc backend mất kết nối có thể bị bỏ sót nếu đã offline trước lúc kết nối lại.
+
 ## Nhãn đơn vị phát triển ở thanh bên
 
 - Khối Phát triển bởi có vạch xanh bên trái và ô SDV nằm cùng hàng với tên đội MES GROUP. Thanh điều hướng ẩn khối này khi cửa sổ rộng từ 768 px trở xuống.

@@ -59,21 +59,21 @@
     <p v-else-if="loadingDaily && !daily" class="statistics-note" role="status">
       <LoadingIndicator>{{ t('admin.statistics.loading') }}</LoadingIndicator>
     </p>
-    <template v-else-if="daily">
-      <p class="statistics-period">
-        {{
-          t('admin.statistics.reportRange', {
-            from: displayDate(daily.from),
-            to: displayDate(daily.to),
-          })
-        }}
-      </p>
-      <dl class="statistics-metrics">
-        <div v-for="metric in metrics" :key="metric.key" class="statistics-metric">
-          <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
-          <dd>{{ daily[metric.group]?.[metric.key] ?? '—' }}</dd>
-        </div>
-      </dl>
+    <p v-else-if="daily" class="statistics-period">
+      {{
+        t('admin.statistics.reportRange', {
+          from: displayDate(daily.from),
+          to: displayDate(daily.to),
+        })
+      }}
+    </p>
+    <dl v-if="daily || presence" class="statistics-metrics">
+      <div v-for="metric in overviewMetrics" :key="metric.key" class="statistics-metric">
+        <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
+        <dd>{{ metricValue(metric) ?? '—' }}</dd>
+      </div>
+    </dl>
+    <template v-if="daily && !dailyError">
       <p v-if="!daily.calls" class="statistics-note" role="status">
         {{ t('admin.statistics.callsUnavailable') }}
       </p>
@@ -199,6 +199,13 @@ const draft = reactive({ ...props.range })
 const invalidRange = ref(false)
 const presenceStatuses = ['online', 'offline', 'unknown']
 const statusOptions = ['all', ...presenceStatuses]
+const overviewMetrics = [{ group: 'current', key: 'total_accounts', icon: 'people' }, ...metrics]
+
+/** Hiển thị tổng tài khoản từ trạng thái hiện tại; các thẻ còn lại theo khoảng ngày đã áp dụng. */
+function metricValue(metric) {
+  if (metric.group === 'current') return props.presence?.total_accounts
+  return props.dailyError ? null : props.daily?.[metric.group]?.[metric.key]
+}
 
 /** Lấy danh sách hai site thuộc báo cáo từ cấu hình đã tải cho Admin. */
 function getSiteOptions() {
@@ -387,7 +394,7 @@ function applyFilters() {
   gap: 10px;
 }
 .statistics-metrics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .statistics-site,
 .statistics-metric {
@@ -428,9 +435,14 @@ function applyFilters() {
 .statistics-metric dt {
   font-size: 0.85rem;
 }
+.statistics-metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+}
 .statistics-metric dd {
   font-size: 1.3rem;
-  margin-top: 5px;
 }
 .statistics-metric :deep(.ui-icon) {
   flex: none;
@@ -482,10 +494,12 @@ function applyFilters() {
   color: #1e40af;
   font-size: 0.8rem;
 }
-@media (max-width: 560px) {
+@media (max-width: 900px) {
   .statistics-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+@media (max-width: 560px) {
   .statistics-people li {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 4px 8px;

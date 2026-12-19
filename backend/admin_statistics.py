@@ -15,6 +15,8 @@ VIETNAM_TIME = timezone(timedelta(hours=7))
 PRESENCE_PAGE_SIZE = 20
 REPORT_MAX_DAYS = 366
 WEB_COUNTS = {"web_visits": 0, "web_online": 0}
+ANDROID_COUNTS = {"android_logins": 0}
+ONLINE_COUNTS = {"users_online": 0}
 CALL_COUNTS = {"total_calls": 0, "outgoing_calls": 0, "answered_calls": 0, "missed_calls": 0}
 
 
@@ -53,20 +55,29 @@ async def daily_call_statistics(directory_db, sites, start_day, end_day):
         return None
 
 
-# Kết hợp báo cáo theo ngày và tổng kỳ để màn hình và file xuất dùng chung một kết quả.
+# Tách các chỉ số sử dụng thành nhóm Web, Android và số người online chung.
+def usage_counts(row):
+    return {
+        "web": {key: row.get(key, 0) for key in WEB_COUNTS},
+        "android": {key: row.get(key, 0) for key in ANDROID_COUNTS},
+        "online": {key: row.get(key, 0) for key in ONLINE_COUNTS},
+    }
+
+
+# Kết hợp báo cáo theo ngày và tổng kỳ để màn hình và bảng sao chép dùng chung một kết quả.
 async def activity_statistics(store, directory_db, sites, site_key, start_day, end_day):
-    web_rows, call_rows = await asyncio.gather(
-        store.web_usage_in_range(start_day, end_day, [site.key for site in sites]),
+    usage_rows, call_rows = await asyncio.gather(
+        store.usage_in_range(start_day, end_day, [site.key for site in sites]),
         daily_call_statistics(directory_db, sites, start_day, end_day),
     )
-    web_by_date = {row["date"]: {key: row[key] for key in WEB_COUNTS} for row in web_rows}
+    usage_by_date = {row["date"]: row for row in usage_rows}
     calls_by_date = {row["date"]: {key: row[key] for key in CALL_COUNTS} for row in call_rows or []}
     days = []
     for offset in range((end_day - start_day).days + 1):
         day = start_day + timedelta(days=offset)
         days.append({
             "date": day,
-            "web": web_by_date.get(day, WEB_COUNTS),
+            **usage_counts(usage_by_date.get(day, {})),
             "calls": calls_by_date.get(day, CALL_COUNTS) if call_rows is not None else None,
         })
     return {
@@ -75,7 +86,7 @@ async def activity_statistics(store, directory_db, sites, site_key, start_day, e
         "to": end_day,
         "site": site_key,
         "days": days,
-        "web": web_by_date.get(None, WEB_COUNTS),
+        **usage_counts(usage_by_date.get(None, {})),
         "calls": {key: sum(row["calls"][key] for row in days) for key in CALL_COUNTS}
         if call_rows is not None else None,
     }
@@ -106,9 +117,22 @@ async def site_presence(directory, site):
     return {**summary, "available": True}, items
 
 
-# Giữ nguyên tổng theo site dù danh sách đang lọc trạng thái hoặc đang mở trang sau.
-async def presence_statistics(directory, sites, status, page):
-    results = await asyncio.gather(*(site_presence(directory, site) for site in sites))
+# Đọc tổng tài khoản độc lập với danh bạ có máy lẻ. Khi DB lỗi, trả giá trị thiếu thay vì báo 0.
+async def count_current_accounts(directory_db, sites):
+    if not sites:
+        return None
+    try:
+        return await directory_db.count_tenant_accounts([site.tenant_uuid for site in sites])
+    except DirectoryDatabaseUnavailable:
+        return None
+
+
+# Giữ nguyên tổng theo tenant dù danh sách đang lọc trạng thái hoặc đang mở trang sau.
+async def presence_statistics(directory, directory_db, sites, status, page):
+    total_accounts, *results = await asyncio.gather(
+        count_current_accounts(directory_db, sites),
+        *(site_presence(directory, site) for site in sites),
+    )
     summaries = [summary for summary, _ in results]
     items = [item for _, contacts in results for item in contacts if status == "all" or item["presence"] == status]
 
@@ -126,5 +150,6 @@ async def presence_statistics(directory, sites, status, page):
         "page": page,
         "pages": pages,
         "total": len(items),
+        "total_accounts": total_accounts,
         "checked_at": datetime.now(timezone.utc),
     }

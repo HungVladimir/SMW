@@ -96,6 +96,10 @@ Khi có đủ hai trường SIP, App đăng ký bằng SIP `REGISTER` từ thi�
 | 409 | `APP_PAYLOAD_REPLAYED`, `APP_AUTH_BUSY`, `SITE_CHANGE_CONFLICT`, `WAZO_EMAIL_OTHER_TENANT` | Payload cũ không được dùng lại. Với xung đột site hoặc tenant, báo người vận hành. |
 | 502 / 503 | Lỗi tổng đài, DB hoặc cấu hình xác thực | Cho phép thử lại bằng payload mới sau khi hệ thống sẵn sàng. |
 
+### Thống kê hoạt động trên Android
+
+SmartCall đếm mỗi lần `/api/v1/auth` cấp phiên thành công theo site và ngày Việt Nam. Backend ghi online từ sự kiện đường thoại của tổng đài. App tiếp tục gọi API đăng nhập và đăng ký SIP theo luồng trên.
+
 ### 2.2. Danh bạ
 
 ```http
