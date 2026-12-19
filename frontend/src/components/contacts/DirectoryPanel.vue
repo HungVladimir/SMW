@@ -227,6 +227,7 @@ const emit = defineEmits([
   'favorite',
   'clear-search',
   'clear-recent',
+  'refresh-recent',
   'toggle-member',
 ])
 const directoryTabs = [
@@ -325,6 +326,12 @@ watch(() => props.openGroups, openRequestedGroupsTab, { immediate: true })
 const showRecent = computed(
   () => !props.picker && !props.adminMode && activeTab.value === 'all' && !term.value.trim(),
 )
+
+/** Yêu cầu View xác minh lại Gần đây khi danh sách được mở, bỏ qua khi không có mục nào. */
+function requestRecentRefresh() {
+  if (props.active && showRecent.value && props.recentContacts.length) emit('refresh-recent')
+}
+watch([showRecent, () => props.active], requestRecentRefresh, { immediate: true })
 
 /** Chờ đủ ký tự trước khi tìm trên nguồn danh bạ. Yêu thích lọc tại chỗ. */
 const queryHint = computed(function getQueryHint() {
@@ -544,11 +551,13 @@ async function reloadDepartments(force = false) {
 }
 watch([activeTab, () => props.active], reloadDepartments)
 
-/** Tải lại danh sách của tab hiện tại hoặc làm mới presence của lịch sử. */
+/** Tải lại tab hiện tại; với Gần đây thì xác minh lại hồ sơ và presence. */
 function refresh() {
   if (activeTab.value === 'department') void reloadDepartments(true)
-  else if (showRecent.value) syncPresence()
-  else void results.refresh(true)
+  else if (showRecent.value) {
+    requestRecentRefresh()
+    syncPresence()
+  } else void results.refresh(true)
 }
 
 defineExpose({ refresh })
@@ -574,6 +583,8 @@ function selectMember(contact) {
 /** Chỉ đồng bộ tập đã tải, dùng cả các mục Yêu thích đang bị ẩn bởi bộ lọc trạng thái. */
 function syncPresence(event) {
   if (!props.active || props.adminMode || document.visibilityState === 'hidden') return
+  if (event) requestRecentRefresh()
+  if (event && activeTab.value === 'favorites' && !results.loading.value) void results.refresh()
   const contacts = activeTab.value === 'favorites' ? results.contacts.value : visibleContacts.value
   if (contacts.length)
     props.refreshPresence?.(contacts, !event || event.type === 'smartcall-directory-reconnect')
@@ -584,7 +595,7 @@ function syncLoadedContacts() {
   const contacts = showRecent.value ? props.recentContacts : results.contacts.value
   if (props.active && contacts.length) {
     if (!props.adminMode) props.refreshPresence?.(contacts, false)
-    props.hydrateContacts?.(contacts)
+    props.hydrateContacts?.(contacts, showRecent.value)
   }
 }
 watch(

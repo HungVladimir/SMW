@@ -358,6 +358,10 @@ Trong danh bạ Web, sự kiện Chatd theo UUID cập nhật màu chấm và n�
 
 Vào Gọi điện và Danh bạ ở `/calls`. Người dùng có thể tìm theo tên/máy lẻ/mã nhân viên/email, lọc bộ phận, xem Yêu thích theo trạng thái trực tuyến/ngoại tuyến, đánh dấu yêu thích hoặc bấm gọi. `ContactService` phục vụ cho `CallsView`, `CallGroupsView` và làm giàu dữ liệu `HistoryView` nên nằm ở `services/data/contactService.js`.
 
+Danh sách Liên hệ gần đây lưu tối đa 10 mục theo host, tenant và tài khoản. Khi vào danh sách hoặc quay lại cửa sổ, `DirectoryPanel` phát `refresh-recent`, `CallsView` gọi `ContactService.refreshRecentContacts()` để xác minh một lô UUID qua `/api/directory/members`. Sau phản hồi hợp lệ, mục mất máy lẻ hoặc rời site bị gỡ khỏi `localStorage`. Lỗi đọc không làm mất danh sách đang có.
+
+Tab Yêu thích cũng xác minh UUID qua `/api/directory/members` sau khi đọc danh sách Dird. Tab làm mới khi mở hoặc khi cửa sổ được lấy lại focus. `ContactService.verifyFavoriteContacts()` bỏ mục nội bộ đã mất máy lẻ hoặc rời site khỏi kết quả hiển thị và dùng máy lẻ mới nếu UUID vẫn còn. Các mục cá nhân và mục Dird không có UUID vẫn theo luồng cũ.
+
 `CallsView` truyền `loadDirectoryContacts`, `loadDepartments`, `refreshVisiblePresence` và `hydrateMissingDirectoryContacts` vào `DirectoryPanel` (với `useDirectoryResults`). Cả `ContactService.hydrateContactsByUuid()` và `CallsView.hydrateMissingDirectoryContacts()` kiểm tra `(!email || !dept)` để bổ sung đầy đủ cả email lẫn bộ phận qua `/api/directory/members` khi cache còn thiếu một trong hai trường.
 
 ### Đường đi của dữ liệu danh bạ

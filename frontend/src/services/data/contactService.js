@@ -17,8 +17,10 @@ import { requestSmartCall } from '../common/smartCallApi.js'
 
 /** Kích thước mỗi lô truy vấn danh bạ/presence của Wazo để tránh request quá lớn. */
 const DIRECTORY_PAGE_SIZE = 30
+const DIRECTORY_MEMBER_BATCH_SIZE = 100
 const LOOKUP_MAX_RESULTS = 100
 const IDENTITY_CACHE_LIMIT = 600
+const RECENT_CONTACTS_LIMIT = 10
 const PRESENCE_FRESH_MS = 15000
 const LINE_PRESENCE_STATES = new Set([
   'available',
@@ -36,6 +38,28 @@ const USER_PRESENCE_STATES = new Set([
   'away',
   'invisible',
 ])
+
+/** Giữ metadata tối thiểu của mục gần đây, không lưu presence lên bộ nhớ trình duyệt. */
+function serializeRecentContact({
+  uuid,
+  name,
+  nameIsFallback,
+  number,
+  dept,
+  source,
+  rawId,
+  directorySourceUuid,
+}) {
+  return {
+    uuid,
+    name: nameIsFallback ? '' : name,
+    number,
+    dept,
+    source,
+    rawId,
+    directorySourceUuid,
+  }
+}
 
 /** Trích xuất các trạng thái đường dây SIP hợp lệ từ bản ghi presence của Chatd. */
 function extractLinePresenceStates(presence) {
@@ -76,15 +100,6 @@ function clearLegacyFavoriteStorage() {
 /** Kiểm tra phần tử nguồn Dird có thuộc backend wazo hợp lệ hay không. */
 function isWazoDirectorySource(item) {
   return Boolean(item?.uuid && (!item.backend || item.backend === 'wazo'))
-}
-
-/** Kiểm tra thành viên trả về từ backend có khớp đúng bản ghi yêu thích đang bổ sung số không. */
-function matchesFavoriteMember(contact, member, source) {
-  if (isWazoUserUuid(contact.uuid)) return member.uuid === contact.uuid
-  return (
-    (contact.source === source.name || contact.source === source.uuid) &&
-    member.rawId === contact.rawId
-  )
 }
 
 /** Chuẩn hóa danh sách Yêu thích và giữ trống nguồn nếu tổng đài thiếu trường này. */
@@ -598,11 +613,53 @@ export class ContactService {
     return { status: status.key, statusLabel: status.label }
   }
 
-  /** Bổ sung số còn thiếu theo UUID thật, bằng nguồn đã cấp quyền cho cùng phiên. */
+  /** Xác minh UUID của mục Yêu thích nội bộ, kể cả khi Dird vẫn trả đủ hồ sơ và máy lẻ cũ. */
+  async verifyFavoriteContacts(contacts, context, signal) {
+    const userIds = new Set()
+    for (const contact of contacts) {
+      if (isWazoUserUuid(contact.uuid) && contact.source !== 'personal') userIds.add(contact.uuid)
+    }
+    if (!userIds.size) return contacts
+
+    const uuids = [...userIds]
+    const membersByUuid = new Map()
+    try {
+      for (let offset = 0; offset < uuids.length; offset += DIRECTORY_MEMBER_BATCH_SIZE) {
+        const batch = uuids.slice(offset, offset + DIRECTORY_MEMBER_BATCH_SIZE)
+        const members = await this.readPublishedMembers(batch, context, signal)
+        for (const member of members) membersByUuid.set(member.uuid, member)
+      }
+    } catch {
+      assertSessionContext(context)
+      signal?.throwIfAborted()
+      // Giữ kết quả đang hiển thị để mục đã gỡ không xuất hiện lại khi danh bạ tạm lỗi.
+      return this.favoritesCache?.contacts || contacts
+    }
+
+    const verified = []
+    for (const contact of contacts) {
+      // Chỉ áp dụng kết quả cho hồ sơ nội bộ đã hỏi. Mục cá nhân và mục Dird không có UUID giữ nguyên.
+      if (!userIds.has(contact.uuid) || contact.source === 'personal') {
+        verified.push(contact)
+        continue
+      }
+      const member = membersByUuid.get(contact.uuid)
+      const extension = normalizeExtension(member?.number)
+      if (!extension) continue
+      if (normalizeExtension(contact.number) !== extension) {
+        this._mergeContactFields(contact, member)
+        contact.number = member.number
+      }
+      verified.push(contact)
+    }
+    return verified
+  }
+
+  /** Bổ sung máy lẻ cho mục Dird cũ chỉ có ID nguồn. Các UUID đã dùng lượt xác minh riêng. */
   async loadFavoriteNumbers(contacts, context, signal) {
-    /** Giữ lại các mục yêu thích còn thiếu máy lẻ nhưng đã có định danh để tra bổ sung. */
+    /** Chỉ tra lại mục có ID nguồn và chưa có UUID hoặc máy lẻ để xác minh. */
     function isMissingFavoriteNumber(contact) {
-      return Boolean(!contact.number && (contact.uuid || contact.rawId))
+      return !contact.number && contact.rawId && !isWazoUserUuid(contact.uuid)
     }
 
     const missing = contacts.filter(isMissingFavoriteNumber)
@@ -612,26 +669,21 @@ export class ContactService {
       const updates = new Map()
       for (let offset = 0; offset < missing.length; offset += DIRECTORY_PAGE_SIZE) {
         const batch = missing.slice(offset, offset + DIRECTORY_PAGE_SIZE)
-        const ids = new Set()
         const entryIds = new Set()
         for (const contact of batch) {
-          if (isWazoUserUuid(contact.uuid)) ids.add(contact.uuid)
           // ID cục bộ có thể trùng giữa hai nguồn. Chỉ ghép nếu mục yêu thích thuộc đúng nguồn.
-          else if (contact.source === source.name || contact.source === source.uuid)
+          if (contact.source === source.name || contact.source === source.uuid)
             entryIds.add(contact.rawId)
         }
-        if (!ids.size && !entryIds.size) continue
-        const members = await this.readPublishedMembers(
-          [...ids],
-          context,
-          signal,
-          [...entryIds],
-          source,
-        )
+        if (!entryIds.size) continue
+        const members = await this.readPublishedMembers([], context, signal, [...entryIds], source)
         for (const contact of batch) {
           /** Đối chiếu thành viên đọc từ nguồn với đúng liên hệ yêu thích hiện tại. */
           function matchesCurrentFavorite(member) {
-            return matchesFavoriteMember(contact, member, source)
+            return (
+              (contact.source === source.name || contact.source === source.uuid) &&
+              member.rawId === contact.rawId
+            )
           }
           const matches = members.filter(matchesCurrentFavorite)
           if (matches.length === 1 && matches[0].number) updates.set(contact, matches[0])
@@ -671,6 +723,26 @@ export class ContactService {
     const entry = { controller, subscribers: 0, settled: false, mutationVersion, promise: null }
     this.pendingFavoritesRead = entry
 
+    /** Chuyển caller sang lượt mới khi thao tác dấu sao hoặc lượt đọc khác đã thay thế dữ liệu này. */
+    function followLatestRead() {
+      const latest = service.pendingFavoritesRead
+      const mutationChanged = service.favoritesMutationVersion !== mutationVersion
+      if (latest === entry && !mutationChanged) return null
+      if (
+        latest &&
+        latest !== entry &&
+        !latest.settled &&
+        !latest.controller.signal.aborted &&
+        latest.mutationVersion === service.favoritesMutationVersion
+      ) {
+        return service._subscribeFavoritesEntry(latest, controller.signal)
+      }
+      if (!mutationChanged && service.favoritesCache) return service.favoritesCache
+      if (!mutationChanged && !allowFallback) return null
+      const fallbackEntry = service._createFavoritesReadEntry(context, mutationChanged)
+      return service._subscribeFavoritesEntry(fallbackEntry, controller.signal)
+    }
+
     /** Đọc danh sách Yêu thích từ Wazo và chỉ ghi cache khi chưa bị thay thế bởi lượt hoặc mutation mới hơn. */
     async function runFavoritesRead() {
       try {
@@ -689,39 +761,23 @@ export class ContactService {
           }
           throw error
         }
-        const contacts = mapFavoriteContacts(data)
-        if (!contacts) throw localizedError('logic.favorites.invalidList')
+        // Bỏ qua lượt xác minh UUID nếu phản hồi Dird đã cũ trước khi bắt đầu.
+        const newerRead = followLatestRead()
+        if (newerRead) return await newerRead
+        const favoritesFromDird = mapFavoriteContacts(data)
+        if (!favoritesFromDird) throw localizedError('logic.favorites.invalidList')
+        const contacts = await service.verifyFavoriteContacts(
+          favoritesFromDird,
+          context,
+          controller.signal,
+        )
         await service.loadFavoriteNumbers(contacts, context, controller.signal)
         assertSessionContext(context)
         controller.signal.throwIfAborted()
 
-        if (service.favoritesMutationVersion !== mutationVersion) {
-          const syncedEntry =
-            service.pendingFavoritesRead &&
-            !service.pendingFavoritesRead.settled &&
-            !service.pendingFavoritesRead.controller.signal.aborted &&
-            service.pendingFavoritesRead.mutationVersion === service.favoritesMutationVersion
-              ? service.pendingFavoritesRead
-              : service._createFavoritesReadEntry(context)
-          return await service._subscribeFavoritesEntry(syncedEntry, controller.signal)
-        }
-
-        if (service.pendingFavoritesRead !== entry) {
-          const newerEntry = service.pendingFavoritesRead
-          if (newerEntry && !newerEntry.settled && !newerEntry.controller.signal.aborted) {
-            return await service._subscribeFavoritesEntry(newerEntry, controller.signal)
-          }
-          if (service.favoritesCache) {
-            return {
-              contacts: service.favoritesCache.contacts,
-              notice: service.favoritesCache.notice,
-            }
-          }
-          if (allowFallback) {
-            const fallbackEntry = service._createFavoritesReadEntry(context, false)
-            return await service._subscribeFavoritesEntry(fallbackEntry, controller.signal)
-          }
-        }
+        // Thao tác dấu sao vẫn có thể hoàn thành trong lúc chờ /members.
+        const latestRead = followLatestRead()
+        if (latestRead) return await latestRead
 
         for (const contact of contacts) contact.isFavorite = true
         service.state.favoriteIds = [
@@ -799,17 +855,29 @@ export class ContactService {
     )
   }
 
+  /** Đọc danh sách thô theo tài khoản để xác minh UUID trước khi dùng dữ liệu cache. */
+  readRecentEntries(key) {
+    if (!key) return []
+
+    /** Giữ mục có định danh và máy lẻ, bỏ dữ liệu hỏng từ bộ nhớ trình duyệt. */
+    function isRecentEntry(item) {
+      return Boolean(item?.uuid && typeof item.number === 'string' && item.number.trim())
+    }
+
+    try {
+      const items = JSON.parse(localStorage.getItem(key) || '[]')
+      return Array.isArray(items) ? items.slice(0, RECENT_CONTACTS_LIMIT).filter(isRecentEntry) : []
+    } catch {
+      return []
+    }
+  }
+
   /** Chỉ đọc metadata gần đây của tài khoản hiện tại và gắn presence từ cache trong phiên. */
   getRecentContacts() {
     const key = this.recentDirectoryKey()
     // Đọc revision để Vue làm mới danh sách sau khi người dùng chọn hoặc xóa.
     if (!key || this.state.recentRevision < 0) return []
     const service = this
-
-    /** Giữ lại mục gần đây có đủ UUID và số máy lẻ hợp lệ. */
-    function isValidRecentEntry(item) {
-      return Boolean(item?.uuid && typeof item.number === 'string')
-    }
 
     /** Gắn định danh, trạng thái hiện diện và dấu sao mới nhất vào mục gần đây đã lưu. */
     function hydrateRecentEntry(item) {
@@ -831,14 +899,44 @@ export class ContactService {
       }
     }
 
-    try {
-      const items = JSON.parse(localStorage.getItem(key) || '[]')
-      if (!Array.isArray(items)) return []
-      return items.slice(0, 10).filter(isValidRecentEntry).map(hydrateRecentEntry)
-    } catch {
-      // Dữ liệu gần đây lưu cục bộ hỏng hoặc bị chặn; trả danh sách rỗng để màn gọi vẫn dùng bình thường.
-      return []
+    return this.readRecentEntries(key).map(hydrateRecentEntry)
+  }
+
+  /** Xác minh tối đa 10 liên hệ theo UUID trong site hiện tại, chỉ gỡ mục nếu danh bạ đã trả kết quả hợp lệ. */
+  async refreshRecentContacts(signal) {
+    const key = this.recentDirectoryKey()
+    const requested = new Map()
+    for (const entry of this.readRecentEntries(key)) {
+      if (isWazoUserUuid(entry.uuid)) requested.set(entry.uuid, entry.number)
     }
+    if (!requested.size) return
+
+    const context = captureSessionContext()
+    const contacts = await this.readPublishedMembers([...requested.keys()], context, signal)
+    // Không áp dụng kết quả cũ nếu phiên, host hoặc tenant đã đổi trong lúc chờ.
+    if (signal?.aborted || !isSessionContextCurrent(context) || key !== this.recentDirectoryKey())
+      return
+
+    const byUuid = new Map()
+    for (const contact of contacts) {
+      if (normalizeExtension(contact.number)) byUuid.set(contact.uuid, contact)
+    }
+    const current = this.readRecentEntries(key)
+    const updated = []
+    for (const entry of current) {
+      // Giữ mục được lưu hoặc đổi số sau khi lô xác minh bắt đầu, không làm mất thao tác mới.
+      if (requested.get(entry.uuid) !== entry.number) {
+        updated.push(entry)
+        continue
+      }
+      const contact = byUuid.get(entry.uuid)
+      if (contact) {
+        const [identity] = this.rememberDirectoryContacts([contact])
+        this.applyDirectoryPresence(identity)
+        updated.push(serializeRecentContact(identity))
+      }
+    }
+    if (JSON.stringify(current) !== JSON.stringify(updated)) this.saveRecentEntries(key, updated)
   }
 
   /** Nhớ người đã được chọn, không lưu từ khóa gõ dở hay trạng thái online trên máy. */
@@ -851,32 +949,15 @@ export class ContactService {
       return item.uuid !== contact.uuid
     }
 
-    /** Chỉ giữ metadata tối thiểu của liên hệ gần đây, không lưu trạng thái online. */
-    function serializeRecentContact({
-      uuid,
-      name,
-      nameIsFallback,
-      number,
-      dept,
-      source,
-      rawId,
-      directorySourceUuid,
-    }) {
-      return {
-        uuid,
-        name: nameIsFallback ? '' : name,
-        number,
-        dept,
-        source,
-        rawId,
-        directorySourceUuid,
-      }
-    }
-
     const remaining = this.getRecentContacts().filter(isOtherRecentContact)
-    const items = [contact, ...remaining].slice(0, 10)
+    const items = [contact, ...remaining].slice(0, RECENT_CONTACTS_LIMIT)
+    this.saveRecentEntries(key, items.map(serializeRecentContact))
+  }
+
+  /** Lưu danh sách của đúng phiên/scope và báo cho Vue đọc lại các thẻ gần đây. */
+  saveRecentEntries(key, entries) {
     try {
-      localStorage.setItem(key, JSON.stringify(items.map(serializeRecentContact)))
+      localStorage.setItem(key, JSON.stringify(entries))
       this.state.recentRevision++
     } catch {
       // Bộ nhớ trình duyệt có thể bị tắt; thao tác gọi vẫn tiếp tục.

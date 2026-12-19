@@ -112,6 +112,7 @@
         @favorite="toggleFavorite"
         @clear-search="clearSearch"
         @clear-recent="clearRecentContacts"
+        @refresh-recent="refreshRecentContacts"
       >
         <template #groups><CallGroupsView @called="mobileTab = 'dialer'" /></template>
       </DirectoryPanel>
@@ -185,6 +186,7 @@ const preparingGroup = ref(false)
 const submittingInvite = ref(false)
 const initialFavoritesLoading = ref(false)
 let inviteDialogVersion = 0
+let recentRefresh = null
 /** Hiển thị lịch sử của phiên hiện tại với tên và presence đã biết. */
 const recentContacts = computed(() => contactService.getRecentContacts())
 
@@ -232,8 +234,9 @@ function refreshVisiblePresence(contacts, force, signal) {
   void contactService.refreshDirectoryPresence(contacts, force, signal)
 }
 
-/** Bổ sung email/phòng ban từ backend cho liên hệ gần đây hoặc yêu thích còn thiếu email hoặc bộ phận. */
-function hydrateMissingDirectoryContacts(contacts) {
+/** Chỉ bổ sung trường còn thiếu cho danh bạ và Yêu thích. Gần đây đã có lượt xác minh riêng. */
+function hydrateMissingDirectoryContacts(contacts, recent) {
+  if (recent) return
   /** Kiểm tra liên hệ có UUID Wazo hợp lệ và còn thiếu email hoặc bộ phận cần nạp bổ sung. */
   function needsIdentityHydration(contact) {
     return isWazoUserUuid(contact?.uuid) && (!contact.email || !contact.dept)
@@ -263,6 +266,21 @@ function rememberContact(contact) {
 /** Xóa lịch sử tra liên hệ của phiên đang dùng. */
 function clearRecentContacts() {
   contactService.clearRecentContacts()
+}
+
+/** Gộp các lần mở hoặc lấy lại focus gần nhau; lỗi đọc giữ danh sách hiện có để thử lại. */
+async function refreshRecentContacts() {
+  if (recentRefresh) return
+  const controller = new AbortController()
+  recentRefresh = controller
+  try {
+    await contactService.refreshRecentContacts(controller.signal)
+  } catch (error) {
+    if (!controller.signal.aborted && error?.name !== 'StaleSessionError')
+      logger.warn('API', 'Chưa xác minh được liên hệ gần đây:', error)
+  } finally {
+    if (recentRefresh === controller) recentRefresh = null
+  }
 }
 /**
  * Truyền điều kiện khả dụng của ContactService xuống component dưới dạng hàm, không để UI tự đọc
@@ -745,12 +763,14 @@ function activateCallsView() {
 /** Hủy truy vấn tìm khi rời tab giữ bằng KeepAlive. */
 function deactivateDirectory() {
   directoryActive.value = false
+  recentRefresh?.abort()
+  recentRefresh = null
   clearTimeout(autoDialTimer)
 }
 
 /** Hủy lịch gọi từ URL và gỡ listener khi component kết thúc vòng đời. */
 function disposeCallsView() {
-  clearTimeout(autoDialTimer)
+  deactivateDirectory()
   window.removeEventListener('smartcall-call-ended', onCallEnded)
 }
 

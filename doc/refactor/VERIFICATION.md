@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng Liên hệ gần đây và Yêu thích sau khi xóa tài khoản hoặc máy lẻ
+
+- Kiểm tra một lô gồm UUID đã xóa, tài khoản mất máy lẻ và tài khoản còn tồn tại. Phản hồi lỗi giữ danh sách hiện có. Phản hồi thành công gỡ đúng mục, cập nhật máy lẻ mới và giữ liên hệ được chọn trong lúc đang chờ. Sau khi xóa cache RAM, danh sách vẫn đọc đúng từ bộ nhớ trình duyệt.
+- Kiểm tra `CallsView` gọi xác minh khi mở Gần đây và lấy lại focus. Với Yêu thích, mô phỏng Dird trả mục cũ, lỗi truy vấn sau khi đã lọc, dữ liệu cá nhân cùng danh sách và lượt đọc đến sau thao tác bỏ dấu sao.
+- 355 test frontend, lint, kiến trúc, i18n, định dạng và bản dựng Vite đều đạt.
+
 ## Kiểm chứng xác minh hồ sơ Lịch sử và biểu tượng điện thoại
 
 - Mô phỏng tài khoản rời site khi CDR vẫn còn, mở lại tab qua `KeepAlive` và bấm Làm mới. Kiểm tra hồ sơ giữ nguyên khi `/members` lỗi mạng, sau đó ẩn tên, ảnh và bộ phận khi `/members` trả lô hợp lệ không chứa UUID cũ. Danh sách Lịch sử vẫn giữ máy lẻ và cache danh bạ dùng chung vẫn còn hồ sơ cũ.

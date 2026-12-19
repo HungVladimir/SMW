@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Xác minh liên hệ gần đây
+
+- Màn Gọi điện và Danh bạ xác minh tối đa 10 UUID khi mở lại danh sách Gần đây hoặc lấy lại focus. Backend trả hồ sơ trong site của phiên hiện tại. Nếu tài khoản đã xóa, chuyển site hoặc mất máy lẻ, mục đó được gỡ khỏi danh sách và bộ nhớ trình duyệt sau phản hồi hợp lệ. Khi đọc lỗi, danh sách hiện có được giữ để thử lại ở lượt sau.
+- Tab Yêu thích Web xác minh các UUID nội bộ theo lô dù Dird còn trả tên và số cũ. Mục thiếu máy lẻ hoặc vắng khỏi danh bạ của site được ẩn khỏi danh sách sau phản hồi hợp lệ. Mục cá nhân vẫn lấy từ Dird. Thao tác xác minh chỉ đọc và dùng lại endpoint danh bạ đang có.
+
 ## Làm mới hồ sơ trong Lịch sử và biểu tượng điện thoại
 
 - Khi mở Lịch sử hoặc bấm Làm mới, màn hình đọc lại hồ sơ cho các UUID đang hiển thị theo lô trong site của phiên hiện tại. UUID không còn trong danh bạ chỉ hiện máy lẻ của CDR. Kết quả xác minh thuộc màn Lịch sử và không xóa dữ liệu trong cache danh bạ dùng chung.
