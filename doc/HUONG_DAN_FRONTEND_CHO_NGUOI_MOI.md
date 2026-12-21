@@ -4,7 +4,7 @@ Cập nhật 07/12/2026. Bản Web hiện hành chạy luồng **Chọn khu vự
 
 Danh bạ và bộ chọn thành viên gửi điều kiện tìm kiếm đến FastAPI. Backend xác minh quyền nguồn và chọn Dird hoặc PostgreSQL Wazo theo cấu hình. Yêu thích đọc từ Dird và bổ sung số thiếu qua API thành viên trong chính nguồn đã xác định. [Các API và cách đối chiếu trong Postman](SMARTCALL_API_POSTMAN.md).
 
-Tab **Thống kê** ở `/admin` dùng `AdminStatisticsPanel.vue` để hiển thị số liệu theo ngày và tổng online/offline của site. `useAdminStatistics.js` gọi `GET /api/admin/statistics` với `from`, `to` và `site`. Thẻ Tổng tài khoản lấy số của ngày cuối khoảng. Nút **Sao chép bảng** dùng kết quả của site và khoảng ngày đã áp dụng để dán vào Excel. `GET /api/admin/statistics/presence` chạy mỗi 15 giây khi tab hiển thị và chỉ lấy bộ đếm hiện tại theo site. `useWebUsage.js` ghi lượt mở sau đăng nhập và ghi online khi SIP đăng ký qua `POST /api/auth/web-usage`. Ngày của báo cáo theo giờ Việt Nam. Backend ghi lượt đăng nhập Android khi `/api/v1/auth` cấp phiên thành công. `usage_listener.py` nghe trạng thái SIP, tính người đã online qua Web và Android kể cả khi Admin đóng. Tài khoản đã tính được bỏ qua đến 00:00 giờ Việt Nam, lúc đó backend đọc lại những đường SIP còn kết nối.
+Tab **Thống kê** ở `/admin` dùng `AdminStatisticsPanel.vue` để hiển thị số liệu theo ngày và tổng online/offline của site. `useAdminStatistics.js` gọi `GET /api/admin/statistics` với `from`, `to` và `site`. Thẻ Tổng tài khoản lấy số của ngày cuối khoảng. Nút **Sao chép bảng** dùng kết quả của site và khoảng ngày đã áp dụng để dán vào Excel. Nút **Làm mới trạng thái hiện tại** gọi `GET /api/admin/statistics/presence` để đọc số online/offline mới từ Chatd. Khi đổi site, phần trạng thái chờ lần bấm tiếp theo. `useWebUsage.js` ghi lượt mở sau đăng nhập và ghi online khi SIP đăng ký qua `POST /api/auth/web-usage`. Ngày của báo cáo theo giờ Việt Nam. Backend ghi lượt đăng nhập Android khi `/api/v1/auth` cấp phiên thành công. `usage_listener.py` nghe trạng thái SIP, tính người đã online qua Web và Android kể cả khi Admin đóng. Tài khoản đã tính được bỏ qua đến 00:00 giờ Việt Nam, lúc đó backend đọc lại những đường SIP còn kết nối.
 
 Backend tính **Tổng cuộc gọi** theo mã hội thoại trong từng tenant từ các CDR không bị chặn, dùng ID CDR nếu thiếu mã hội thoại. **Cuộc gọi đi** chỉ tính các cuộc nội bộ có máy lẻ nguồn. Hai cột **Lượt gọi đến đã nghe** và **Lượt gọi nhỡ** tính theo người nhận có kết quả trong CDR. Ví dụ một cuộc gọi nhóm có 5 người bắt máy và 5 người nhỡ sẽ ghi 1 cuộc, 1 cuộc gọi đi, 5 lượt đã nghe và 5 lượt nhỡ.
 
@@ -113,6 +113,7 @@ frontend/src/
 ├── components/
 │   ├── call/
 │   │   ├── ActiveCallPanel.vue
+│   │   ├── CallHistoryPanel.vue
 │   │   ├── AddParticipantModal.vue
 │   │   ├── DialerPanel.vue
 │   │   └── IncomingCallModal.vue
@@ -189,8 +190,7 @@ frontend/src/
 │   ├── CallbackView.vue
 │   ├── CallGroupsView.vue
 │   ├── CallsView.vue
-│   ├── DownloadView.vue
-│   └── HistoryView.vue
+│   └── DownloadView.vue
 ├── App.vue
 └── main.js
 ```
@@ -233,7 +233,7 @@ CallService và GroupCallService vẫn tách nhau vì thoại một nhánh và h
 1. `frontend/index.html` tải `/src/main.js`.
 2. `main.js` tạo ứng dụng Vue, cài router và chờ `router.isReady()` rồi mount `App.vue` (không còn import `assets/main.css`).
 3. `services/index.js` sử dụng `createServices` để tạo các instance. SDK thật chỉ được lắp ở điểm này.
-4. `router/index.js` chọn `CallbackView` (`/callback`), `CallsView` (`/calls`), `CallGroupsView` (`/call-groups`), `HistoryView` (`/history`), `AdminView` (`/admin`) hoặc `DownloadView` (`/download`); đường dẫn `/` và mọi đường dẫn không khớp khác đều chuyển về `/calls`. `App.vue` gom `/callback`, `/download` và `/admin` vào `isStandalonePage` để render độc lập, không bọc khung `AppHeader`/`AppSidebar` và không tự kích hoạt `restoreSession()` hoặc `prepareUnauthenticatedLogin()`.
+4. `router/index.js` chọn `CallbackView` (`/callback`), `CallsView` (`/calls`), `AdminView` (`/admin`) hoặc `DownloadView` (`/download`). Các liên kết cũ `/call-groups` và `/history` chuyển đến `/calls?tab=groups` và `/calls?tab=history`. Đường dẫn `/` và các đường dẫn không khớp chuyển về `/calls`. `App.vue` gom `/callback`, `/download` và `/admin` vào `isStandalonePage` để render độc lập, không bọc khung `AppHeader`/`AppSidebar` và không tự kích hoạt `restoreSession()` hoặc `prepareUnauthenticatedLogin()`.
 
 Trong `AdminView.vue`, nút làm mới danh bạ nằm trong `DirectoryPanel` cạnh ô tìm kiếm hoặc bộ lọc bộ phận. Icon cạnh hai tab Chờ phê duyệt và Đã phê duyệt gọi `refreshApprovals()` để cập nhật danh sách và số đếm mà vẫn giữ tab đang mở. Màn `!adminUser` khi chưa đăng nhập không còn nút bấm Đăng nhập Single ID thủ công (tự chuyển hướng `/api/admin/sso/login` khi nhận `ADMIN_SINGLE_ID_REQUIRED` và giữ hộp lỗi `loginError` nếu bị từ chối).
 
@@ -358,7 +358,7 @@ Trong danh bạ Web, sự kiện Chatd theo UUID cập nhật màu chấm và n�
 
 ### Cách dùng trên giao diện
 
-Vào Gọi điện và Danh bạ ở `/calls`. Người dùng có thể tìm theo tên/máy lẻ/mã nhân viên/email, lọc bộ phận, xem Yêu thích theo trạng thái trực tuyến/ngoại tuyến, đánh dấu yêu thích hoặc bấm gọi. `ContactService` phục vụ cho `CallsView`, `CallGroupsView` và làm giàu dữ liệu `HistoryView` nên nằm ở `services/data/contactService.js`.
+Vào Gọi điện và Danh bạ ở `/calls`. Người dùng có thể tìm theo tên/máy lẻ/mã nhân viên/email, lọc bộ phận, xem Yêu thích theo trạng thái trực tuyến/ngoại tuyến, đánh dấu yêu thích hoặc bấm gọi. `ContactService` phục vụ cho `CallsView`, `CallGroupsView` và làm giàu dữ liệu `CallHistoryPanel` nên nằm ở `services/data/contactService.js`.
 
 Danh sách Liên hệ gần đây lưu tối đa 10 mục theo host, tenant và tài khoản. Khi vào danh sách hoặc quay lại cửa sổ, `DirectoryPanel` phát `refresh-recent`, `CallsView` gọi `ContactService.refreshRecentContacts()` để xác minh một lô UUID qua `/api/directory/members`. Sau phản hồi hợp lệ, mục mất máy lẻ hoặc rời site bị gỡ khỏi `localStorage`. Lỗi đọc không làm mất danh sách đang có.
 
@@ -432,7 +432,7 @@ Event tới trước Promise call được giữ tạm và chỉ phát lại khi
 
 ### Các điểm bắt đầu
 
-Người dùng nhập số trên `DialerPanel` rồi bấm Gọi; bấm nút gọi ở liên hệ trong `DirectoryPanel`; gọi một nhóm đã lưu ở `CallGroupsView`; hoặc bấm gọi lại ở `HistoryView`. Những màn hình khác điều hướng sang `/calls` với query (`number`, `autocall`, ...) để `CallsView` bắt đầu thao tác, không tự tạo một `CallService` khác.
+Người dùng nhập số trên `DialerPanel`, bấm nút gọi ở liên hệ trong `DirectoryPanel`, gọi nhóm đã lưu ở `CallGroupsView` hoặc bấm gọi lại ở `CallHistoryPanel`. Khi gọi lại, `CallHistoryPanel` phát số và UUID dự kiến cho `CallsView` để chạy cùng lệnh quay số với bàn phím. Các liên kết hiện có với `number` và `autocall` vẫn do `CallsView` xử lý.
 
 Để nhận banner khi đang dùng tab khác, thu nhỏ Chrome/Edge hoặc làm việc ở ứng dụng khác trên Windows, bật **Thông báo cuộc gọi trên Windows** trong Cài đặt và cấp quyền cho trang. `useIncomingCallNotification` đọc cuộc gọi đang đổ chuông từ App và gửi thông báo qua `frontend/public/incoming-call-worker.js` hoặc hiện trực tiếp từ tab nếu worker chưa chạy. Bấm banner chỉ đóng thông báo. Người dùng tự quay lại SmartCall để nghe hoặc từ chối trong `IncomingCallModal`. Trang triển khai cần HTTPS và phục vụ `incoming-call-worker.js` như tệp JavaScript tĩnh cùng origin. SmartCall cần còn mở và còn kết nối cuộc gọi.
 
@@ -567,11 +567,11 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 ## 10 Lịch sử cuộc gọi và bản ghi âm
 
-`HistoryView.vue` dùng cùng kiểu tab, ô tìm kiếm, nút làm mới và nút gọi lại như Danh bạ. Hàng lịch sử ưu tiên thông tin liên hệ, hiển thị kèm chiều gọi, kết quả, thời điểm và thời lượng. Icon xanh lá chỉ gọi đi, xám đậm chỉ gọi đến và icon điện thoại đỏ chỉ cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các dấu hiệu này. Ở màn hình hẹp, các chi tiết cuộc gọi xuống dòng dưới thông tin liên hệ.
+`CallHistoryPanel.vue` được nạp khi mở tab **Lịch sử** trong Gọi điện & Danh bạ. Icon xanh lá chỉ gọi đi, xám đậm chỉ gọi đến và icon điện thoại đỏ chỉ cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các icon này. Khi khung hẹp, thông tin cuộc gọi xuống dòng dưới liên hệ. Bộ lọc và thanh tìm kiếm nằm phía trên, phần danh sách tự cuộn trong chiều cao hiện tại của khung.
 
 ### Xem lịch sử trong phạm vi 7 ngày
 
-`HistoryView.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory()` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ forceRefresh })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Màn hình tải lại khi được mở trong `KeepAlive`, hủy xác minh hồ sơ khi rời tab và kiểm tra thế hệ request trước khi cập nhật giao diện.
+`CallHistoryPanel.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory()` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ forceRefresh })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Màn hình tải lại khi được mở trong `KeepAlive`, hủy xác minh hồ sơ khi rời tab và kiểm tra thế hệ request trước khi cập nhật giao diện.
 
 Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc&from=...` với `from` là 00:00 của ngày cách hôm nay 6 ngày theo giờ trình duyệt. Service dùng cùng phạm vi để lọc CDR từ máy chủ và RAM. Màn Lịch sử cập nhật lại danh sách khi qua nửa đêm. Ô tìm kiếm và các tab Tất cả, Gọi đến, Gọi đi, Gọi nhỡ dùng tập dữ liệu 7 ngày này.
 
@@ -592,15 +592,15 @@ Service gọi `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&directi
 }
 ```
 
-UI nhận model có `date`, `name`, `extension`, `peerUuid`, `isInternalPeer`, `dept`, `direction`, `status`, `answered`. Khi mở tab hoặc bấm Làm mới, `HistoryView.verifyHistoryContacts()` nhờ `contactService.readPublishedMembers()` xác minh một lô UUID đang hiển thị qua `/api/directory/members`. Kết quả thành công ghi vào `historyProfiles` của riêng màn hình. Nếu UUID vắng mặt hoặc máy lẻ đã đổi, hàng nội bộ chỉ hiện máy lẻ trên CDR. Nếu truy vấn hồ sơ lỗi, view giữ thông tin đang có. Số ngoài vẫn có thể dùng tên trên CDR.
+UI nhận model có `date`, `name`, `extension`, `peerUuid`, `isInternalPeer`, `dept`, `direction`, `status`, `answered`. Khi mở tab hoặc bấm Làm mới, `CallHistoryPanel.verifyHistoryContacts()` nhờ `contactService.readPublishedMembers()` xác minh một lô UUID đang hiển thị qua `/api/directory/members`. Kết quả thành công ghi vào `historyProfiles` của riêng màn hình. Nếu UUID vắng mặt hoặc máy lẻ đã đổi, hàng nội bộ chỉ hiện máy lẻ trên CDR. Nếu truy vấn hồ sơ lỗi, view giữ thông tin đang có. Số ngoài vẫn có thể dùng tên trên CDR.
 
-Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` phân giải khóa thông báo qua `resolveHistoryLoadMessage()` + `localizedError()`, lưu vào `state.loadFailure` (để `historyService.loadError` dịch động qua `translateError()`) và ném lỗi để `HistoryView` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
+Khi Call-Logd trả lỗi HTTP/mạng/timeout/hết phiên, `_fetchAndMergeHistory()` phân giải khóa thông báo qua `resolveHistoryLoadMessage()` + `localizedError()`, lưu vào `state.loadFailure` (để `historyService.loadError` dịch động qua `translateError()`) và ném lỗi để `CallHistoryPanel` hiển thị khung lỗi (`role="alert"`) kèm nút thử lại (hoặc banner lỗi nếu đang có cache), tránh báo nhầm "Không có bản ghi". Khi bấm Gọi lại bị chặn (đang có cuộc gọi, thiếu máy lẻ hoặc gọi chính mình), `handleCallback()` phát sự kiện `app-toast` thay vì `alert()`.
 
 `HistoryService.addRecord` còn ghi CDR tạm trong RAM ngay sau kết thúc cuộc gọi, trước khi server kịp phản ánh vào call-logd. Service ghép bản tạm và dữ liệu server để hạn chế trùng; cache RAM này không phải dữ liệu bền vững.
 
 ### Lưu ý về ghi âm
 
-`RecordingService` và `useRecordingPlayer.js` đã được gỡ khỏi bản Web hiện hành. `HistoryView` chỉ hiển thị nhật ký cuộc gọi và thao tác gọi lại/sao chép số máy lẻ.
+`RecordingService` và `useRecordingPlayer.js` đã được gỡ khỏi bản Web hiện hành. `CallHistoryPanel` chỉ hiển thị nhật ký cuộc gọi và thao tác gọi lại/sao chép số máy lẻ.
 
 ## 11 Cài đặt hệ thống
 
@@ -668,7 +668,7 @@ Ví dụ API trả 200 cho request của A nhưng B đã đăng nhập trước 
 
 Các endpoint SmartCall trên FastAPI đi qua `smartCallApi.js` (token Wazo), `singleIdApi.js` (`/api/auth/*` với cookie phiên và `X-CSRF-Token`) hoặc `adminApi.js` (`/api/admin/*`). Các lời gọi trực tiếp Wazo (`CallControlApi`, `ContactService`, `HistoryService`, `AuthService`) dùng `createSessionFetch` từ `sessionScope.js`. `WazoApiClient` (`apiClient.js`), `SettingsService`, `ChatService` và `RecordingService` đã được gỡ bỏ.
 
-Không được lấy một catch im lặng hoặc mảng rỗng làm bằng chứng server đang không có dữ liệu (ví dụ `HistoryService` và `HistoryView` truyền lỗi qua `state.loadFailure` / getter `loadError` để hiển thị giao diện lỗi rõ ràng).
+Không được lấy một catch im lặng hoặc mảng rỗng làm bằng chứng server đang không có dữ liệu (ví dụ `HistoryService` và `CallHistoryPanel` truyền lỗi qua `state.loadFailure` / getter `loadError` để hiển thị giao diện lỗi rõ ràng).
 
 ## 13 WebSocket sự kiện và cập nhật giao diện
 
@@ -697,8 +697,8 @@ Ngoài `onEnvelope`, các module giao tiếp chéo bằng `window` `CustomEvent`
 | Sự kiện | Nơi phát hoặc chuyển tiếp | Nơi nhận tiêu biểu |
 | --- | --- | --- |
 | `app-login-success` | `CallbackView.vue` | `App.vue` |
-| `app-toast` | Các màn và thành phần giao diện như `AppHeader`, `HistoryView`, `CallsView` và `CallGroupsView` | `AppToast.vue` trong `App.vue` |
-| `smartcall-cdr-updated` | `HistoryService` | `HistoryView.vue` |
+| `app-toast` | Các màn và thành phần giao diện như `AppHeader`, `CallHistoryPanel`, `CallsView` và `CallGroupsView` | `AppToast.vue` trong `App.vue` |
+| `smartcall-cdr-updated` | `HistoryService` | `CallHistoryPanel.vue` |
 | `smartcall-call-ended` | `CallService` | `CallsView.vue` |
 | `smartcall-directory-reconnect` | `createServices.js` (hook `onConnected`) | `DirectoryPanel.vue` |
 | `smartcall-session-kicked` | `AuthService` | `App.vue` |
@@ -784,7 +784,7 @@ Nếu server chưa có trường, sửa giao diện không tự tạo ra dữ li
 
 ### Bài thực hành ba là theo dấu lỗi tải Lịch sử cuộc gọi
 
-Mở `HistoryView.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory({ forceRefresh })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi gán `state.loadFailure` qua `resolveHistoryLoadMessage()` để `loadError` dịch động, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `HistoryView.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
+Mở `CallHistoryPanel.vue`, lần từ `onMounted`/`onActivated` → `fetchHistory` → `historyService.getHistory({ forceRefresh })` → `_fetchAndMergeHistory`. Kiểm tra tham số `from` sinh từ `getRecentHistoryRange()`, nhánh lỗi gán `state.loadFailure` qua `resolveHistoryLoadMessage()` để `loadError` dịch động, guard `request === historyRequest` trong `finally`, và giao diện `role="alert"` + nút thử lại trong `CallHistoryPanel.vue`. Xem ca kiểm thử tương ứng ở `tests/unit/history-enrichment.test.js`.
 
 ### Khi sửa lỗi hãy trả lời sáu câu hỏi
 
@@ -840,7 +840,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [i18n/brand.js](../frontend/src/i18n/brand.js) | Nguồn chân lý duy nhất `APP_BRAND_NAME` / `APP_BRAND` cho tên hiển thị thương hiệu trên Web, HTML `<title>`, router và i18n | Đổi tên hiển thị sản phẩm đồng loạt ở một chỗ |
 | [i18n/index.js](../frontend/src/i18n/index.js) | Khởi tạo Vue I18n (`vi`/`en`/`ko`), tự gắn tham số `APP_BRAND`, `t()`, `localizedError()`, `translateError()` và `languageTag` | Sửa quy tắc dịch thông báo/lỗi backend |
 | [main.js](../frontend/src/main.js) | Điểm khởi tạo Vue, gắn i18n, error handler toàn cục và gắn router | Tìm nơi ứng dụng bắt đầu |
-| [router/index.js](../frontend/src/router/index.js) | Ánh xạ 6 view (`/callback`, `/calls`, `/call-groups`, `/history`, `/admin`, `/download`) và catch-all về `/calls` | Thêm trang hoặc sửa điều hướng |
+| [router/index.js](../frontend/src/router/index.js) | Ánh xạ các trang, chuyển liên kết Gọi nhóm/Lịch sử cũ vào các tab tương ứng | Thêm trang hoặc sửa điều hướng |
 | [services/audio/audioService.js](../frontend/src/services/audio/audioService.js) | `CallToneService` phát tiếng phím, chuông chờ và nhạc báo cục bộ | Sửa âm báo Web |
 | [services/audio/wazoPhone.js](../frontend/src/services/audio/wazoPhone.js) | `PhoneAdapter` giữ thiết bị, remote stream và phần can thiệp auto-hold SDK | Sửa mic/loa/audio hoặc tương thích SDK |
 | [services/auth/adminApi.js](../frontend/src/services/auth/adminApi.js) | Gọi cụm `/api/admin/*` (Single ID quản trị, duyệt SSO, chuyển site, danh bạ và `/api/admin/releases*` upload XHR/xóa APK) | Sửa API trang `/admin` |
@@ -876,7 +876,7 @@ Không bật lại ghim/read receipt vì nhìn thấy comment lịch sử. Khôn
 | [views/CallGroupsView.vue](../frontend/src/views/CallGroupsView.vue) | Quản lý danh sách nhóm gọi cá nhân và gọi nhóm nhiều thành viên | Sửa màn hình/tab Gọi nhóm |
 | [views/CallsView.vue](../frontend/src/views/CallsView.vue) | Nối sự kiện của UI gọi điện/danh bạ với router và service; định nghĩa `@keyframes` `.calls-view` | Tìm lệnh từ bàn phím/danh bạ/khung cuộc gọi |
 | [views/DownloadView.vue](../frontend/src/views/DownloadView.vue) | Trang công khai (`/download`) hiển thị bản APK mới nhất từ `releaseService.js`, nút tải xuống và hướng dẫn cài đặt | Sửa trang tải ứng dụng Android |
-| [views/HistoryView.vue](../frontend/src/views/HistoryView.vue) | Lịch sử cuộc gọi 1 tháng gần nhất, trạng thái lỗi/thử lại, lọc và gọi lại | Tìm luồng xem/lọc/gọi lại CDR |
+| [components/call/CallHistoryPanel.vue](../frontend/src/components/call/CallHistoryPanel.vue) | Tab Lịch sử 7 ngày gần nhất, trạng thái lỗi/thử lại, lọc và gọi lại | Tìm luồng xem/lọc/gọi lại CDR |
 
 Một phần CSS của màn hình gọi có selector phụ thuộc grid/trạng thái của trang. Khi tách component, các selector đó giữ namespace `.calls-view`; các animation dùng chung trong `CallsView.vue` gồm `calls-view-pulse-ring-amber`, `calls-view-fadeInModal`, `calls-view-scaleUpModal` (được `ActiveCallPanel.vue` và `AddParticipantModal.vue` dùng chung). Không chuyển API hoặc SDK vào component chỉ để làm View ngắn hơn.
 
@@ -1002,7 +1002,7 @@ Việc quay số thông thường hiện dùng `sdk.Phone.call`. Android có kha
 
 | Lệnh và đường dẫn | Nơi gọi | Dữ liệu / kết quả |
 | --- | --- | --- |
-| `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc[&from=...]` | `HistoryService.getHistory` | `items` CDR (`from` giới hạn 1 tháng gần nhất từ `HistoryView`) |
+| `GET /api/call-logd/1.0/users/me/cdr?limit=...&order=start&direction=desc[&from=...]` | `HistoryService.getHistory` | `items` CDR (`from` giới hạn 7 ngày gần nhất) |
 | `WSS /api/websocketd/?token=...&version=2` | `EventConnection` | `subscribe`/`start` và envelope event |
 
 Sổ này phục vụ tìm code và đối chiếu. Trước khi đổi endpoint, kiểm tra API reference của đúng môi trường, ACL và phản hồi thực. Không dùng bảng để tự cấp quyền hoặc thử lệnh ghi trên tổng đài thật ngoài phạm vi được giao.
@@ -1027,7 +1027,7 @@ Không cần đọc logger, mic meter, mapper và toàn bộ gọi nhóm trong n
 - Đổi giao diện nút cúp: `ActiveCallPanel`. Đổi việc cúp: `CallsView.hangupCall` rồi `CallService.hangupCurrentCall`.
 - Đổi quy tắc tải/debounce danh bạ: `useDirectoryResults`. Đổi response Dird/backend: `contactMapper`. Đổi endpoint: `contactService`.
 - Sửa nhóm gọi đã lưu: `CallGroupsView` → `callGroupsService.saveCallGroup` → `smartCallApi.requestSmartCall`.
-- Lỗi tải lịch sử hoặc phạm vi 7 ngày: `HistoryView.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `resolveHistoryLoadMessage()` / `loadError`.
+- Lỗi tải lịch sử hoặc phạm vi 7 ngày: `CallHistoryPanel.fetchHistory` → `HistoryService.getHistory` → `getRecentHistoryRange()` / `resolveHistoryLoadMessage()` / `loadError`.
 - Hội nghị bị kết thúc nhầm: `wazoEventHandler` → kiểm tra conference ID/`call_id` → `CallService`; không sửa cách hiển thị danh sách thành viên.
 - Dữ liệu phiên A hiện ở tài khoản B: xem `logout`/`sessionScope` và nơi commit sau `await`; không sửa bằng cách ẩn card trên UI.
 

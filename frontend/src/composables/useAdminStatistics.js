@@ -19,7 +19,7 @@ function buildStatisticsClipboardText(report) {
   return lines.join('\r\n')
 }
 
-/** Quản lý hai nguồn dữ liệu độc lập của Admin và chỉ làm mới trạng thái khi tab đang mở. */
+/** Quản lý báo cáo theo ngày và số đếm trạng thái tải theo yêu cầu của Admin. */
 export function useAdminStatistics(isActive, handleUnauthorized) {
   const site = ref('all')
   const today = getVietnamDate()
@@ -34,7 +34,6 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   const copyError = ref(false)
   let dailyRequest = null
   let presenceRequest = null
-  let timer = null
 
   /** Tải thống kê ngày, bỏ qua phản hồi của bộ lọc hoặc phiên Admin đã thay đổi. */
   async function loadDaily() {
@@ -72,12 +71,14 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     }
   }
 
-  /** Tải bộ đếm toàn site; giữ ảnh chụp trước nếu lượt tự làm mới lỗi. */
-  async function loadPresence() {
-    presenceRequest?.abort()
+  /** Tải bộ đếm của site khi bấm Làm mới, giữ lần đọc trước nếu lần này thất bại. */
+  async function refreshPresence() {
+    // Chặn lần bấm lặp và yêu cầu muộn khi người dùng đã rời tab quản trị.
+    if (!isActive() || presenceRequest) return
     const request = new AbortController()
     presenceRequest = request
     loadingPresence.value = true
+    presenceError.value = false
     try {
       const result = await fetchAdminStatisticsPresence(
         site.value,
@@ -85,7 +86,6 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
       )
       if (presenceRequest !== request || !isActive()) return
       presence.value = result
-      presenceError.value = false
     } catch (error) {
       if (presenceRequest === request && isActive() && !handleUnauthorized(error))
         presenceError.value = true
@@ -97,29 +97,26 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     }
   }
 
-  /** Tải lại cả hai phần khi người quản trị bấm nút làm mới. */
-  function refresh() {
+  /** Làm mới báo cáo ngày, giữ trạng thái hiện tại đến lần bấm nút riêng. */
+  function refreshDaily() {
     copyError.value = false
     void loadDaily()
-    void loadPresence()
   }
 
-  /** Tải báo cáo theo ngày và bộ đếm kết nối của site mới chọn. */
+  /** Chuyển dữ liệu theo ngày sang site mới và bỏ số đếm thuộc site trước. */
   function selectSite(value) {
     if (value === site.value) return
     site.value = value
     daily.value = null
-    presence.value = null
-    presenceError.value = false
-    refresh()
+    clearPresence()
+    refreshDaily()
   }
 
-  /** Chỉ đổi kỳ sau khi người dùng áp dụng; trạng thái hiện tại tiếp tục chạy độc lập. */
+  /** Chỉ tải lại báo cáo ngày khi người dùng áp dụng khoảng ngày. */
   function applyRange(value) {
     range.value = value
     daily.value = null
-    copyError.value = false
-    void loadDaily()
+    refreshDaily()
   }
 
   /** Sao chép số liệu của kỳ đã tải và chỉ xác nhận khi bảng đó vẫn đang hiển thị. */
@@ -152,38 +149,30 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     return copied
   }
 
-  /** Tránh mạng nền và tránh chồng request nếu lần làm mới trước chưa xong. */
-  function pollPresence() {
-    if (isActive() && document.visibilityState !== 'hidden' && !presenceRequest) void loadPresence()
-  }
-
-  /** Dừng đo khi đóng tab hoặc mất quyền để dữ liệu cũ không ghi vào giao diện hiện tại. */
-  function stop() {
-    clearInterval(timer)
-    timer = null
-    document.removeEventListener('visibilitychange', pollPresence)
-    dailyRequest?.abort()
+  /** Hủy và bỏ số đếm cũ khi đổi site hoặc rời tab để phản hồi muộn không ghi nhầm. */
+  function clearPresence() {
     presenceRequest?.abort()
-    dailyRequest = null
     presenceRequest = null
-    loadingDaily.value = false
-    loadingPresence.value = false
-    daily.value = null
     presence.value = null
-    dailyError.value = false
+    loadingPresence.value = false
     presenceError.value = false
-    copyError.value = false
   }
 
-  /** Mở nguồn dữ liệu khi vào tab và đóng khi chuyển sang chức năng Admin khác. */
+  /** Hủy yêu cầu khi đóng tab hoặc mất quyền để dữ liệu cũ không ghi vào giao diện. */
+  function stop() {
+    dailyRequest?.abort()
+    dailyRequest = null
+    loadingDaily.value = false
+    daily.value = null
+    dailyError.value = false
+    copyError.value = false
+    clearPresence()
+  }
+
+  /** Tải báo cáo ngày khi vào tab, phần trạng thái chờ nút Làm mới. */
   function toggle(active) {
-    if (!active) {
-      stop()
-      return
-    }
-    refresh()
-    timer = setInterval(pollPresence, 15000)
-    document.addEventListener('visibilitychange', pollPresence)
+    if (active) refreshDaily()
+    else stop()
   }
 
   watch(isActive, toggle)
@@ -200,7 +189,8 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     presenceError,
     copying,
     copyError,
-    refresh,
+    refreshDaily,
+    refreshPresence,
     selectSite,
     applyRange,
     copyReport,

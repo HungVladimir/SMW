@@ -1000,10 +1000,12 @@
               class="admin-approval-refresh"
               :title="t('admin.statistics.refresh')"
               :aria-label="t('admin.statistics.refresh')"
-              :disabled="loadingStatisticsPresence || loadingDailyStatistics"
+              :disabled="loadingDailyStatistics"
+              :aria-busy="loadingDailyStatistics"
               @click="refreshStatistics"
             >
-              <UiIcon name="refresh-arrow" class="admin-btn-icon" />
+              <LoadingIndicator v-if="loadingDailyStatistics" class="admin-btn-icon" />
+              <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
             </button>
           </div>
           <AdminStatisticsPanel
@@ -1021,7 +1023,22 @@
             @site="selectStatisticsSite"
             @apply-range="applyStatisticsRange"
             @copy="handleCopyStatistics"
-          />
+          >
+            <template #refresh-presence>
+              <button
+                type="button"
+                class="admin-approval-refresh"
+                :title="t('admin.statistics.refreshPresence')"
+                :aria-label="t('admin.statistics.refreshPresence')"
+                :disabled="loadingStatisticsPresence"
+                :aria-busy="loadingStatisticsPresence"
+                @click="refreshStatisticsPresence"
+              >
+                <LoadingIndicator v-if="loadingStatisticsPresence" class="admin-btn-icon" />
+                <UiIcon v-else name="refresh-arrow" class="admin-btn-icon" />
+              </button>
+            </template>
+          </AdminStatisticsPanel>
         </section>
 
         <section
@@ -1156,7 +1173,8 @@ const {
   presenceError: statisticsPresenceError,
   copying: copyingStatistics,
   copyError: statisticsCopyError,
-  refresh: refreshStatistics,
+  refreshDaily: refreshStatistics,
+  refreshPresence: refreshStatisticsPresence,
   selectSite: selectStatisticsSite,
   applyRange: applyStatisticsRange,
   copyReport: copyStatistics,

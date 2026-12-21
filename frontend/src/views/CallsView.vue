@@ -93,7 +93,7 @@
       <!-- CỘT 3: DANH BẠ NHÂN VIÊN (CONTACTS PANEL) -->
       <DirectoryPanel
         :active="directoryActive"
-        :open-groups="openGroupsFromLink"
+        :requested-tab="requestedDirectoryTab"
         :busy="isCalling || isDialing || preparingGroup"
         :my-extension="userSessionState.extension"
         :extension-digits="userSessionState.extensionDigits"
@@ -113,8 +113,14 @@
         @clear-search="clearSearch"
         @clear-recent="clearRecentContacts"
         @refresh-recent="refreshRecentContacts"
+        @select-tab="syncDirectoryTabLink"
       >
         <template #groups><CallGroupsView @called="mobileTab = 'dialer'" /></template>
+        <template #history="{ active }">
+          <KeepAlive>
+            <CallHistoryPanel v-if="active && directoryVisible" @callback="callBackFromHistory" />
+          </KeepAlive>
+        </template>
       </DirectoryPanel>
     </div>
 
@@ -140,7 +146,16 @@
 import { t, translateError } from '@/i18n/index.js'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon, { iconGlyphs } from '@/components/common/UiIcon.vue'
-import { ref, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
+import {
+  ref,
+  computed,
+  watch,
+  defineAsyncComponent,
+  onMounted,
+  onUnmounted,
+  onActivated,
+  onDeactivated,
+} from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authService, callService, groupCallService, contactService } from '@/services/index.js'
 import { callState } from '@/state/callState.js'
@@ -156,6 +171,11 @@ import { useCallAudioActivity } from '@/composables/useCallAudioActivity.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
 import { isGroupCallDisplayed } from '@/utils/callPolicy.js'
+
+/** Chỉ nạp giao diện lịch sử khi người dùng mở tab. */
+const CallHistoryPanel = defineAsyncComponent(function loadCallHistoryPanel() {
+  return import('@/components/call/CallHistoryPanel.vue')
+})
 
 // View chỉ nối router/state với service và chuyển dữ liệu cho các cụm giao diện.
 const searchTerm = ref('')
@@ -329,6 +349,18 @@ const extension = ref('')
 let autoDialTimer
 
 const mobileTab = ref('dialer')
+const narrowLayoutQuery = window.matchMedia('(max-width: 768px)')
+const narrowLayout = ref(narrowLayoutQuery.matches)
+
+/** Trên màn hẹp chỉ giữ lịch sử hoạt động khi người dùng đang nhìn khung danh bạ. */
+const directoryVisible = computed(function isDirectoryVisible() {
+  return !narrowLayout.value || mobileTab.value === 'contacts'
+})
+
+/** Đồng bộ điều kiện hiển thị lịch sử khi đổi chiều rộng cửa sổ qua ngưỡng CSS. */
+function syncNarrowLayout(event) {
+  narrowLayout.value = event.matches
+}
 
 /**
  * Đọc danh bạ hiện tại theo cơ chế phản ứng của Vue, không tạo bản sao dữ liệu riêng cho giao
@@ -558,24 +590,46 @@ const clearSearch = () => {
   }
 }
 
-/** Gửi số đã chuẩn hóa tới CallService.startCall rồi dọn ô nhập/query điều hướng. */
-const handleDial = async () => {
-  // Enter hoặc lệnh gọi đã hẹn có thể tới sau khi một cuộc gọi khác vừa bắt đầu.
-  if (dialerLocked.value) return
+/** Lấy số từ bàn phím và UUID từ liên kết tự gọi nếu hai số khớp nhau. */
+function handleDial() {
   const targetExtension = extension.value.trim()
-  if (!targetExtension) return
   const expectedUuid =
     route.query.number === targetExtension ? String(route.query.peerUuid || '') : ''
+  return dialExtension(targetExtension, expectedUuid)
+}
+
+/** Quay số từ bàn phím hoặc lịch sử, cập nhật Gần đây và dọn số cùng query đã xử lý. */
+async function dialExtension(targetExtension, expectedUuid) {
+  // Lệnh hẹn hoặc thao tác bấm nhanh có thể tới sau khi một cuộc gọi đã bắt đầu.
+  if (dialerLocked.value || !targetExtension) return
   const context = captureSessionContext()
   const result = expectedUuid
     ? await callService.startCall(targetExtension, { expectedUuid })
     : await callService.startCall(targetExtension)
-  if (result?.success && isSessionContextCurrent(context))
+  // Phiên cũ có thể hoàn tất sau khi đã đổi tài khoản hoặc site.
+  if (!isSessionContextCurrent(context)) return
+  if (result?.success)
     contactService.rememberRecentContact(contactService.findContactByExtension(targetExtension))
   if (extension.value.trim() === targetExtension) {
     if (result?.success) extension.value = ''
     cleanCallQueryParams()
   }
+}
+
+/** Gọi lại từ lịch sử và mở khung điều khiển trên màn hẹp khi bắt đầu quay số. */
+function callBackFromHistory({ extension: historyExtension, expectedUuid }) {
+  // Giữ tab lịch sử và số đang nhập khi đang bận; tránh ghi đè cuộc gọi đang chạy.
+  if (dialerLocked.value || preparingGroup.value) {
+    window.dispatchEvent(
+      new CustomEvent('app-toast', {
+        detail: { type: 'warning', message: t('logic.calls.finishCurrentFirst') },
+      }),
+    )
+    return
+  }
+  mobileTab.value = 'dialer'
+  extension.value = historyExtension
+  return dialExtension(historyExtension, expectedUuid)
 }
 
 /** Nhận liên hệ từ panel và tra lại trạng thái/UUID trước khi quay số. */
@@ -669,14 +723,26 @@ function syncSearchTermFromRoute(newQuery) {
   }
 }
 
-/** Nhận đường dẫn danh sách nhóm cũ sau khi router chuyển về màn Gọi điện và Danh bạ. */
-const openGroupsFromLink = computed(function isGroupsLink() {
-  return route.path === '/calls' && route.query.tab === 'groups'
+/** Nhận liên kết Gọi nhóm hoặc Lịch sử trên màn Gọi điện và Danh bạ. */
+const requestedDirectoryTab = computed(function getDirectoryTabFromLink() {
+  if (route.path !== '/calls') return ''
+  if (route.query.tab === 'groups') return 'group'
+  return route.query.tab === 'history' ? 'history' : ''
 })
 
-/** Mở Danh bạ trên màn hẹp để tab Gọi nhóm từ đường dẫn có thể được nhìn thấy. */
-function showGroupsFromLink(requested) {
+/** Mở khung bên phải trên màn hẹp khi liên kết yêu cầu một tab cụ thể. */
+function showDirectoryFromLink(requested) {
   if (requested) mobileTab.value = 'contacts'
+}
+
+/** Cập nhật liên kết Gọi nhóm/Lịch sử và gỡ tab cũ khi người dùng quay về danh bạ. */
+function syncDirectoryTabLink(tab) {
+  const linkTab = { group: 'groups', history: 'history' }[tab]
+  if (route.query.tab === linkTab) return
+  const query = { ...route.query }
+  if (linkTab) query.tab = linkTab
+  else delete query.tab
+  router.replace({ path: '/calls', query }).catch(ignoreRouterReplaceError)
 }
 
 /** Nhận yêu cầu quay số từ URL; chỉ tự động gọi khi không có cuộc gọi đang hoạt động. */
@@ -738,7 +804,7 @@ function resetCallsViewOnCallEnd(newCall, oldCall) {
 }
 
 watch(() => route.query.q, syncSearchTermFromRoute, { immediate: true })
-watch(openGroupsFromLink, showGroupsFromLink, { immediate: true })
+watch(requestedDirectoryTab, showDirectoryFromLink, { immediate: true })
 watch(
   [() => route.query.number, () => route.query.autocall, () => route.query.callbackAt],
   handleRouteDialQueryChange,
@@ -749,6 +815,7 @@ watch(() => callState.activeCall, resetCallsViewOnCallEnd)
 /** Đăng ký sự kiện của màn hình gọi trong suốt vòng đời component. */
 function registerCallViewListeners() {
   activateCallsView()
+  narrowLayoutQuery.addEventListener('change', syncNarrowLayout)
   window.addEventListener('smartcall-call-ended', onCallEnded)
 }
 
@@ -771,6 +838,7 @@ function deactivateDirectory() {
 /** Hủy lịch gọi từ URL và gỡ listener khi component kết thúc vòng đời. */
 function disposeCallsView() {
   deactivateDirectory()
+  narrowLayoutQuery.removeEventListener('change', syncNarrowLayout)
   window.removeEventListener('smartcall-call-ended', onCallEnded)
 }
 

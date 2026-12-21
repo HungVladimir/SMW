@@ -19,7 +19,6 @@ from wazo_directory_db import DirectoryDatabaseUnavailable
 SNAPSHOT_TTL = 120
 MANUAL_REFRESH_INTERVAL = 30
 PRESENCE_TTL = 15
-REGISTRATION_PRESENCE_TTL = 12
 SNAPSHOT_LIMIT = 32
 UUID_QUERY_BUDGET = 2800
 DIRECTORY_SEARCH_LIMIT = 50
@@ -907,17 +906,19 @@ class Directory:
             normalize_presence = sip_registration_state
             ttl = 0
         elif registration:
+            # Mỗi lần Admin bấm Làm mới cần trạng thái vừa đọc từ Chatd.
             scope += ("registration",)
             normalize_presence = registration_presence_state
-            ttl = REGISTRATION_PRESENCE_TTL
-        # Gộp các lượt đọc trùng cache từ nhiều cửa sổ Admin để tránh tạo đồng thời token dịch vụ.
+            ttl = 0
+        # Tuần tự hóa các lượt đọc cùng phạm vi để tránh tạo đồng thời token dịch vụ.
         async with self.lock_for(scope):
             return await self._read_admin_presences(requested, resolved_site, scope, normalize_presence, ttl)
 
     # Đọc từng lô UUID theo tenant và giữ các trạng thái còn hạn khi Chatd trả dữ liệu một phần.
     async def _read_admin_presences(self, requested, resolved_site, scope, normalize_presence, ttl):
         now = monotonic()
-        cache = self.presence.get(scope)
+        # Các lượt đọc trực tiếp không dùng kết quả còn hạn của cache.
+        cache = self.presence.get(scope) if ttl else None
         if not isinstance(cache, dict):
             cache = {}
         results = {}
@@ -960,7 +961,8 @@ class Directory:
                             state = normalize_presence(record)
                             results[uid] = state
                             seen_batch.add(uid)
-                            cache[uid] = (monotonic() + ttl, state)
+                            if ttl:
+                                cache[uid] = (monotonic() + ttl, state)
                     for uid in batch:
                         if uid not in seen_batch:
                             # Dùng cùng kiểu phản hồi khi Chatd bỏ sót một UUID trong lô.
@@ -970,7 +972,8 @@ class Directory:
         if len(cache) > 4096:
             fresh_now = monotonic()
             cache = {uid: entry for uid, entry in cache.items() if entry[0] > fresh_now}
-        self.remember(self.presence, scope, cache)
+        if ttl:
+            self.remember(self.presence, scope, cache)
         return results
 
     # Phân giải danh sách thành viên theo UUID và/hoặc entry_ids trên đúng site; giữ id/source Dird khi trùng UUID.

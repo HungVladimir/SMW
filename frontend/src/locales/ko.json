@@ -6,6 +6,8 @@
       "all": "전체",
       "refresh": "통계 새로 고침",
       "current": "현재 접속 상태",
+      "refreshPresence": "현재 접속 상태 새로 고침",
+      "presencePrompt": "새로 고침을 눌러 온라인 및 오프라인 사용자 수를 확인하세요.",
       "checkedAt": "{time}에 확인함 (베트남 시간)",
       "presencePartial": "일부 계정의 접속 상태를 확인할 수 없습니다.",
       "siteUnavailable": "사이트 데이터를 불러올 수 없습니다.",
@@ -447,6 +449,7 @@
     "extensionLabel": "내선 번호: {extension}"
   },
   "directoryUi": {
+    "history": "기록",
     "adminSearchHint": "이름, 내선 번호, 이메일, 사번 또는 부서를 입력하세요.",
     "allFavorites": "전체 즐겨찾기",
     "clearRecent": "최근 연락처 지우기",
@@ -660,7 +663,7 @@
     "groupPreview": "그룹 통화에 초대된 다른 사람",
     "groupTitle": "그룹 통화 수신",
     "notificationTitle": "수신 전화",
-    "notificationCaller": "{name}님에게 전화가 왔습니다. 클릭하여 SmartCall로 돌아가세요.",
+    "notificationCaller": "{name}님에게 전화가 왔습니다.",
     "notificationBody": "SmartCall에 수신 전화가 있습니다.",
     "reject": "거절",
     "rejectTitle": "통화 거절",
@@ -845,7 +848,6 @@
     "admin": "{brand} 관리",
     "calls": "통화 및 연락처",
     "download": "{brand} 다운로드",
-    "history": "통화 기록",
     "singleId": "Single ID 로그인"
   },
   "settingsUi": {

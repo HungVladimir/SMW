@@ -6,6 +6,8 @@
       "all": "All",
       "refresh": "Refresh statistics",
       "current": "Current status",
+      "refreshPresence": "Refresh current status",
+      "presencePrompt": "Select Refresh to see how many users are online and offline.",
       "checkedAt": "Checked at {time} (Vietnam time)",
       "presencePartial": "Status data is unavailable for some accounts.",
       "siteUnavailable": "Site data is unavailable.",
@@ -447,6 +449,7 @@
     "extensionLabel": "Extension: {extension}"
   },
   "directoryUi": {
+    "history": "History",
     "adminSearchHint": "Enter a name, extension, email, employee ID, or department.",
     "allFavorites": "All favorites",
     "clearRecent": "Clear recent contacts",
@@ -660,7 +663,7 @@
     "groupPreview": "Other people in the group invitation",
     "groupTitle": "INCOMING GROUP CALL",
     "notificationTitle": "Incoming call",
-    "notificationCaller": "{name} is calling. Click to return to SmartCall.",
+    "notificationCaller": "{name} is calling.",
     "notificationBody": "You have an incoming call in SmartCall.",
     "reject": "Decline",
     "rejectTitle": "Decline call",
@@ -845,7 +848,6 @@
     "admin": "{brand} administration",
     "calls": "Calls & directory",
     "download": "Download {brand}",
-    "history": "Call history",
     "singleId": "Single ID sign-in"
   },
   "settingsUi": {

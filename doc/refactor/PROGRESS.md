@@ -1,5 +1,15 @@
 # Nhật ký refactor SmartCall Web
 
+## Làm mới trạng thái Admin theo yêu cầu
+
+- Phần Trạng thái hiện tại có nút Làm mới riêng. Lượt bấm đọc lại trạng thái Chatd của site đang chọn. Khi mở tab hoặc đổi site, phần này chờ người dùng bấm nút. Báo cáo theo ngày có nút riêng và vẫn tải khi mở tab.
+- Gỡ bộ hẹn giờ, listener khi đổi tab trình duyệt và cache ngắn hạn của phần trạng thái Admin. Lượt đang chờ bị hủy khi đổi site hoặc rời tab.
+
+## Tab Lịch sử trong Gọi điện & Danh bạ
+
+- `CallHistoryPanel` là nội dung của tab thứ năm, giữ icon, giới hạn 50 bản ghi trong 7 ngày và tra hồ sơ theo UUID. Khung danh bạ giữ chiều cao hiện có, phần danh sách lịch sử tự cuộn. Bộ lọc được giữ khi chuyển tab và bộ lắng nghe CDR dừng khi tab bị ẩn.
+- Thanh bên bỏ mục Lịch sử. Link `/history` mở `/calls?tab=history`. Lệnh Gọi lại phát số/UUID cho `CallsView` dùng cùng luồng với bàn phím.
+
 ## Thống kê cuộc gọi, tổng trạng thái và banner cuộc gọi đến
 
 - Banner Windows chỉ báo cuộc gọi đến. Bấm banner chỉ đóng thông báo và chặn hành động mặc định của tab. Worker không tìm tab để focus và không giữ dữ liệu điều hướng trong banner.

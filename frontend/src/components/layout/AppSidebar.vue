@@ -8,13 +8,6 @@
         </router-link>
       </li>
 
-      <li>
-        <router-link to="/history" class="nav-btn" active-class="active">
-          <UiIcon name="history-outline" class="icon" />
-          <span>{{ t('navigationUi.history') }}</span>
-        </router-link>
-      </li>
-
       <li v-if="showAdminShortcut">
         <router-link
           to="/admin"

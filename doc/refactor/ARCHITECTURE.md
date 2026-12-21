@@ -105,7 +105,6 @@ frontend/src/
 │   └── userProfile.js
 ├── views/
 │   ├── CallsView.vue
-│   ├── HistoryView.vue
 │   ├── LoginView.vue
 │   └── MessagesView.vue
 ├── App.vue
@@ -122,7 +121,7 @@ frontend/src/
 | Ghi âm | RecordingService + recordingState | CallsView/ActiveCallPanel |
 | Danh bạ | ContactService.state | ContactsPanel qua props |
 | Tin nhắn | ChatService.state | MessagesView/MessageList |
-| CDR | HistoryService | HistoryView |
+| CDR | HistoryService | CallHistoryPanel trong tab Lịch sử của CallsView |
 | Mic preview/player | Composable của component | Settings/History |
 
 ## Điểm nối và ranh giới

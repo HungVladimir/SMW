@@ -1,160 +1,157 @@
 <template>
-  <div class="history-container">
-    <header class="history-header">
-      <h1 id="history-title">{{ t('navigationUi.history') }}</h1>
-      <span>{{ t('historyUi.subtitle') }}</span>
-    </header>
+  <section
+    class="history-panel"
+    :aria-label="t('navigationUi.history')"
+    :aria-description="t('historyUi.subtitle')"
+  >
+    <div class="history-tabs" role="group" :aria-label="t('historyUi.direction')">
+      <button
+        v-for="tab in historyTabs"
+        :key="tab.id"
+        type="button"
+        :aria-pressed="currentTab === tab.id"
+        @click="currentTab = tab.id"
+      >
+        <UiIcon v-bind="tab.icon" width="16" height="16" />
+        <span>{{ t(tab.label) }}</span>
+        <span class="tab-badge">{{ counts[tab.id] }}</span>
+      </button>
+    </div>
 
-    <section class="history-panel" aria-labelledby="history-title">
-      <div class="history-tabs" role="group" :aria-label="t('historyUi.direction')">
+    <div class="history-toolbar">
+      <div class="history-search">
+        <UiIcon name="search-outline" />
+        <input
+          v-model="searchQuery"
+          type="search"
+          inputmode="search"
+          :aria-label="t('historyUi.search')"
+          :placeholder="t('historyUi.search')"
+        />
         <button
-          v-for="tab in historyTabs"
-          :key="tab.id"
+          v-if="searchQuery"
           type="button"
-          :aria-pressed="currentTab === tab.id"
-          @click="currentTab = tab.id"
+          class="btn-clear-filter"
+          :aria-label="t('historyUi.clearSearch')"
+          :title="t('historyUi.clearSearch')"
+          @click="clearSearchQuery"
         >
-          <UiIcon v-bind="tab.icon" width="16" height="16" />
-          <span>{{ t(tab.label) }}</span>
-          <span class="tab-badge">{{ counts[tab.id] }}</span>
+          <UiIcon name="close" width="16" height="16" />
         </button>
       </div>
 
-      <div class="history-toolbar">
-        <div class="history-search">
-          <UiIcon name="search-outline" />
-          <input
-            v-model="searchQuery"
-            type="search"
-            inputmode="search"
-            :aria-label="t('historyUi.search')"
-            :placeholder="t('historyUi.search')"
-          />
-          <button
-            v-if="searchQuery"
-            type="button"
-            class="btn-clear-filter"
-            :aria-label="t('historyUi.clearSearch')"
-            :title="t('historyUi.clearSearch')"
-            @click="clearSearchQuery"
+      <button
+        type="button"
+        class="btn-refresh"
+        :aria-label="t('historyUi.refresh')"
+        :title="t('historyUi.refreshTitle')"
+        @click="retryFetchHistory"
+      >
+        <UiIcon name="refresh-arrow" />
+      </button>
+    </div>
+
+    <div class="history-results" :aria-busy="loading">
+      <div v-if="loading" class="state-message" role="status">
+        <LoadingIndicator>{{ t('historyUi.loading') }}</LoadingIndicator>
+      </div>
+
+      <!-- Dùng thông báo đầy đủ khi lỗi tải xảy ra trước khi có bản ghi đầu tiên. -->
+      <div v-else-if="loadError && calls.length === 0" class="state-message error" role="alert">
+        <UiIcon name="warning-outline" class="state-icon error-icon" />
+        <p class="error-title">{{ t('historyUi.errorTitle') }}</p>
+        <p>{{ translateError(loadError, 'historyUi.loadFailed') }}</p>
+        <button type="button" class="btn-retry" @click="retryFetchHistory">
+          <UiIcon name="refresh-arrow" width="16" height="16" /> {{ t('common.retry') }}
+        </button>
+      </div>
+
+      <template v-else>
+        <!-- Giữ bản ghi tạm và đặt cảnh báo làm mới phía trên danh sách. -->
+        <div v-if="loadError" class="inline-error-banner" role="alert">
+          <UiIcon name="warning-outline" class="error-icon" width="18" height="18" />
+          <span>{{ translateError(loadError, 'historyUi.loadFailed') }}</span>
+          <button type="button" class="btn-retry-inline" @click="retryFetchHistory">
+            {{ t('common.retry') }}
+          </button>
+        </div>
+
+        <div v-if="filteredCalls.length === 0" class="state-message">
+          <UiIcon name="history-outline" class="state-icon" />
+          <p>{{ t('historyUi.empty') }}</p>
+        </div>
+
+        <ul v-else class="history-list" role="list">
+          <li
+            v-for="call in filteredCalls"
+            :key="call.id"
+            class="history-card"
+            :class="{ 'history-card-missed': isMissedCall(call) }"
           >
-            <UiIcon name="close" width="16" height="16" />
-          </button>
-        </div>
+            <div class="avatar-box">
+              <UserAvatar
+                v-if="showHistoryProfile(call)"
+                class="history-avatar-media"
+                :name="historyName(call)"
+                :email="historyAvatarEmail(call)"
+                size="org"
+              />
+              <UiIcon v-else name="phone-outline" width="18" height="18" />
+            </div>
 
-        <button
-          type="button"
-          class="btn-refresh"
-          :aria-label="t('historyUi.refresh')"
-          :title="t('historyUi.refreshTitle')"
-          @click="retryFetchHistory"
-        >
-          <UiIcon name="refresh-arrow" />
-        </button>
-      </div>
-
-      <div class="history-results" :aria-busy="loading">
-        <div v-if="loading" class="state-message" role="status">
-          <LoadingIndicator>{{ t('historyUi.loading') }}</LoadingIndicator>
-        </div>
-
-        <!-- Dùng thông báo đầy đủ khi lỗi tải xảy ra trước khi có bản ghi đầu tiên. -->
-        <div v-else-if="loadError && calls.length === 0" class="state-message error" role="alert">
-          <UiIcon name="warning-outline" class="state-icon error-icon" />
-          <p class="error-title">{{ t('historyUi.errorTitle') }}</p>
-          <p>{{ translateError(loadError, 'historyUi.loadFailed') }}</p>
-          <button type="button" class="btn-retry" @click="retryFetchHistory">
-            <UiIcon name="refresh-arrow" width="16" height="16" /> {{ t('common.retry') }}
-          </button>
-        </div>
-
-        <template v-else>
-          <!-- Giữ bản ghi tạm và đặt cảnh báo làm mới phía trên danh sách. -->
-          <div v-if="loadError" class="inline-error-banner" role="alert">
-            <UiIcon name="warning-outline" class="error-icon" width="18" height="18" />
-            <span>{{ translateError(loadError, 'historyUi.loadFailed') }}</span>
-            <button type="button" class="btn-retry-inline" @click="retryFetchHistory">
-              {{ t('common.retry') }}
-            </button>
-          </div>
-
-          <div v-if="filteredCalls.length === 0" class="state-message">
-            <UiIcon name="history-outline" class="state-icon" />
-            <p>{{ t('historyUi.empty') }}</p>
-          </div>
-
-          <ul v-else class="history-list" role="list">
-            <li
-              v-for="call in filteredCalls"
-              :key="call.id"
-              class="history-card"
-              :class="{ 'history-card-missed': isMissedCall(call) }"
-            >
-              <div class="avatar-box">
-                <UserAvatar
-                  v-if="showHistoryProfile(call)"
-                  class="history-avatar-media"
-                  :name="historyName(call)"
-                  :email="historyAvatarEmail(call)"
-                  size="org"
-                />
-                <UiIcon v-else name="phone-outline" width="18" height="18" />
-              </div>
-
-              <div class="contact-info">
-                <strong class="contact-name" :title="historyName(call)">{{
-                  historyName(call)
-                }}</strong>
-                <div class="contact-details">
-                  <span
-                    v-if="call.extension && historyName(call) !== formatHistoryNumber(call)"
-                    class="ext-badge"
-                  >
-                    {{ formatHistoryNumber(call) }}
-                  </span>
-                  <span
-                    v-if="historyDepartment(call)"
-                    class="contact-dept"
-                    :title="historyDepartment(call)"
-                  >
-                    {{ historyDepartment(call) }}
-                  </span>
-                </div>
-              </div>
-              <div class="history-details">
-                <span class="call-direction">
-                  <UiIcon v-bind="getHistoryCallIcon(call)" width="16" height="16" />
-                  {{ historyCallLabel(call) }}
-                </span>
-                <span v-if="!isMissedCall(call)" class="call-result" :class="call.status">{{
-                  historyStatus(call)
-                }}</span>
-                <time
-                  class="call-date"
-                  :datetime="call.date?.replace(' ', 'T')"
-                  :title="t('historyUi.date')"
-                  >{{ formatHistoryDate(call.date) }}</time
+            <div class="contact-info">
+              <strong class="contact-name" :title="historyName(call)">{{
+                historyName(call)
+              }}</strong>
+              <div class="contact-details">
+                <span
+                  v-if="call.extension && historyName(call) !== formatHistoryNumber(call)"
+                  class="ext-badge"
                 >
-                <span class="call-duration" :title="t('historyUi.duration')">{{
-                  formatDuration(call.duration)
-                }}</span>
+                  {{ formatHistoryNumber(call) }}
+                </span>
+                <span
+                  v-if="historyDepartment(call)"
+                  class="contact-dept"
+                  :title="historyDepartment(call)"
+                >
+                  {{ historyDepartment(call) }}
+                </span>
               </div>
-
-              <button
-                type="button"
-                class="btn-callback"
-                :aria-label="t('historyUi.callBack')"
-                :title="t('historyUi.callBackTitle')"
-                @click="handleCallback(call)"
+            </div>
+            <div class="history-details">
+              <span class="call-direction">
+                <UiIcon v-bind="getHistoryCallIcon(call)" width="16" height="16" />
+                {{ historyCallLabel(call) }}
+              </span>
+              <span v-if="!isMissedCall(call)" class="call-result" :class="call.status">{{
+                historyStatus(call)
+              }}</span>
+              <time
+                class="call-date"
+                :datetime="call.date?.replace(' ', 'T')"
+                :title="t('historyUi.date')"
+                >{{ formatHistoryDate(call.date) }}</time
               >
-                <UiIcon name="phone-outline" width="15" height="15" stroke-width="2" />
-              </button>
-            </li>
-          </ul>
-        </template>
-      </div>
-    </section>
-  </div>
+              <span class="call-duration" :title="t('historyUi.duration')">{{
+                formatDuration(call.duration)
+              }}</span>
+            </div>
+
+            <button
+              type="button"
+              class="btn-callback"
+              :aria-label="t('historyUi.callBack')"
+              :title="t('historyUi.callBackTitle')"
+              @click="handleCallback(call)"
+            >
+              <UiIcon name="phone-outline" width="15" height="15" stroke-width="2" />
+            </button>
+          </li>
+        </ul>
+      </template>
+    </div>
+  </section>
 </template>
 
 <script setup>
@@ -162,7 +159,6 @@ import { t, translateError, languageTag } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { ref, shallowRef, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import { useRouter } from 'vue-router'
 import { contactService, historyService } from '@/services/index.js'
 import { logger } from '@/services/common/loggerService.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
@@ -170,7 +166,7 @@ import { isWazoUserUuid } from '@/utils/contactMapper.js'
 import { normalizeExtension } from '@/utils/callPolicy.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 
-const router = useRouter()
+const emit = defineEmits(['callback'])
 
 const loading = ref(false)
 const loadError = ref(null)
@@ -273,7 +269,6 @@ function historyAvatarEmail(call) {
 }
 
 let historyRequest = 0
-let callbackLaunchSequence = 0
 let historyDayTimer
 let historyActive = false
 let historyProfileSession = null
@@ -509,8 +504,8 @@ const formatDuration = (seconds) => {
   return historyService.formatDuration(seconds)
 }
 
-/** Điều hướng sang màn hình gọi và tự quay số lại cho bản ghi lịch sử được chọn. */
-const handleCallback = (call) => {
+/** Chuyển số và UUID đã đối chiếu cho màn hình gọi để chạy cùng luồng quay số. */
+function handleCallback(call) {
   if (!call.extension) {
     window.dispatchEvent(
       new CustomEvent('app-toast', {
@@ -527,53 +522,31 @@ const handleCallback = (call) => {
   const keepExpectedUuid = Boolean(
     call.peerUuid && (!cdrExtension || !currentExtension || cdrExtension === currentExtension),
   )
-  callbackLaunchSequence += 1
-  router.push({
-    path: '/calls',
-    query: {
-      number: call.extension,
-      autocall: 'true',
-      callbackAt: String(callbackLaunchSequence),
-      ...(keepExpectedUuid ? { peerUuid: call.peerUuid } : {}),
-    },
+  emit('callback', {
+    extension: call.extension,
+    expectedUuid: keepExpectedUuid ? call.peerUuid : '',
   })
 }
 </script>
 
 <style scoped>
-.history-container {
+.history-panel {
   --history-line: #e2e8f0;
   --history-surface: #f8fafc;
   --history-text: #1e293b;
   --history-muted: #52647b;
   --history-blue: #1d62b2;
-  max-width: 1560px;
-  margin: 0 auto;
-  padding: 0 16px;
   color: var(--history-text);
-}
-
-.history-header {
-  margin-bottom: 20px;
-}
-
-.history-header h1 {
-  margin: 0 0 4px;
-  font-size: 1.5rem;
-  font-weight: 700;
-}
-
-.history-header span {
-  color: #64748b;
-  font-size: 0.88rem;
-}
-
-.history-panel {
   container-type: inline-size;
-  border: 1px solid var(--history-line);
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.history-tabs,
+.history-toolbar {
+  flex-shrink: 0;
 }
 
 .history-tabs {
@@ -582,7 +555,6 @@ const handleCallback = (call) => {
   gap: 6px;
   padding: 10px 16px 12px;
   border-bottom: 1px solid var(--history-line);
-  border-radius: 12px 12px 0 0;
   background: var(--history-surface);
 }
 
@@ -717,7 +689,12 @@ const handleCallback = (call) => {
 }
 
 .history-results {
+  flex: 1;
+  min-height: 0;
   padding: 10px 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .history-list {
@@ -760,6 +737,10 @@ const handleCallback = (call) => {
 .history-avatar-media {
   color: #fff;
   text-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+}
+
+.contact-info {
+  min-width: 0;
 }
 
 .contact-name,
@@ -927,7 +908,7 @@ const handleCallback = (call) => {
   padding: 6px 10px;
 }
 
-@media (max-width: 960px) {
+@container (max-width: 620px) {
   .history-card {
     grid-template-columns: 38px minmax(0, 1fr) auto;
     row-gap: 6px;
@@ -935,6 +916,7 @@ const handleCallback = (call) => {
 
   .history-details {
     grid-column: 2 / -1;
+    grid-row: 2;
   }
 
   .btn-callback {
@@ -946,9 +928,7 @@ const handleCallback = (call) => {
   .history-toolbar {
     gap: 8px;
   }
-}
 
-@media (max-width: 540px) {
   .history-tabs,
   .history-toolbar,
   .history-results {
@@ -984,6 +964,14 @@ const handleCallback = (call) => {
   .history-card {
     column-gap: 8px;
     padding: 10px;
+  }
+}
+
+@container (max-width: 345px) {
+  .history-details {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 6px;
+    font-size: 0.73rem;
   }
 }
 </style>

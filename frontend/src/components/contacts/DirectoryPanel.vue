@@ -4,6 +4,7 @@
       <div
         v-if="!picker"
         class="directory-tabs"
+        :class="{ 'directory-tabs-with-history': historyEnabled }"
         :aria-label="t('directoryUi.sections')"
         :style="{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }"
       >
@@ -12,7 +13,7 @@
           :key="tab.id"
           type="button"
           :aria-pressed="activeTab === tab.id"
-          @click="activeTab = tab.id"
+          @click="selectTab(tab.id)"
         >
           <UiIcon :name="tab.icon" class="directory-tab-icon" />
           <span>{{ t(tab.labelKey) }}</span>
@@ -25,7 +26,8 @@
       >
         <slot name="groups" />
       </div>
-      <template v-if="activeTab !== 'group'">
+      <slot v-if="historyEnabled" name="history" :active="active && activeTab === 'history'" />
+      <template v-if="showsDirectoryResults">
         <div v-if="activeTab !== 'department' || department" class="directory-toolbar">
           <div class="directory-search">
             <UiIcon name="search-outline" />
@@ -192,7 +194,7 @@
 
 <script setup>
 import { t, translateError } from '@/i18n/index.js'
-import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, shallowRef, watch, onMounted, onUnmounted, useSlots } from 'vue'
 import ContactCard from './ContactCard.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
@@ -207,7 +209,7 @@ const props = defineProps({
   favoritesLoading: Boolean,
   picker: Boolean,
   adminMode: Boolean,
-  openGroups: Boolean,
+  requestedTab: { type: String, default: '' },
   selectedIds: { type: Array, default: () => [] },
   myExtension: { type: String, default: '' },
   extensionDigits: { type: Number, default: DEFAULT_DIRECTORY_EXTENSION_DIGITS },
@@ -229,13 +231,16 @@ const emit = defineEmits([
   'clear-recent',
   'refresh-recent',
   'toggle-member',
+  'select-tab',
 ])
+const slots = useSlots()
 const directoryTabs = [
   { id: 'all', labelKey: 'common.all', icon: 'people' },
   { id: 'favorites', labelKey: 'directoryUi.favorites', icon: 'star' },
   { id: 'department', labelKey: 'directoryUi.department', icon: 'office' },
   { id: 'group', labelKey: 'navigationUi.groups', icon: 'users' },
 ]
+const historyTab = { id: 'history', labelKey: 'directoryUi.history', icon: 'history-outline' }
 const presenceOptions = [
   { value: '', labelKey: 'directoryUi.allFavorites', color: 'is-all' },
   { value: 'online', labelKey: 'presenceUi.online', color: 'is-online' },
@@ -294,13 +299,29 @@ function isAdminDirectoryTab(tab) {
   return tab.id === 'all' || tab.id === 'department'
 }
 
-/** Ở chế độ quản trị chỉ hiển thị Tất cả và Bộ phận; chế độ thường luôn hiển thị đủ các tab gồm Gọi nhóm. */
-const tabs = computed(function getVisibleTabs() {
-  if (props.adminMode) return directoryTabs.filter(isAdminDirectoryTab)
-  return directoryTabs
+/** Chỉ hiện Lịch sử ở màn gọi có nội dung được cung cấp qua slot. */
+const historyEnabled = computed(function canShowHistory() {
+  return !props.adminMode && !props.picker && Boolean(slots.history)
 })
 
-/** Nếu chuyển sang chế độ quản trị khi đang ở Yêu thích/Gọi nhóm thì đưa về tab Tất cả. */
+/** Giữ các tab danh bạ hiện có và đặt Lịch sử ở vị trí cuối khi được bật. */
+const tabs = computed(function getVisibleTabs() {
+  if (props.adminMode) return directoryTabs.filter(isAdminDirectoryTab)
+  return historyEnabled.value ? [...directoryTabs, historyTab] : directoryTabs
+})
+
+/** Chỉ hiện ô tìm và danh sách danh bạ ở các tab dùng dữ liệu danh bạ. */
+const showsDirectoryResults = computed(function isDirectoryTabVisible() {
+  return activeTab.value !== 'group' && activeTab.value !== 'history'
+})
+
+/** Đổi tab từ giao diện và thông báo cho màn gọi để cập nhật liên kết. */
+function selectTab(tab) {
+  activeTab.value = tab
+  emit('select-tab', tab)
+}
+
+/** Nếu chuyển sang chế độ quản trị khi đang ở tab dành cho người dùng thì đưa về Tất cả. */
 function enforceAdminTabBounds(isAdmin) {
   if (isAdmin && activeTab.value !== 'all' && activeTab.value !== 'department') {
     activeTab.value = 'all'
@@ -316,13 +337,19 @@ function syncSearchQuery(value) {
 }
 watch(() => props.searchQuery, syncSearchQuery, { immediate: true })
 
-/** Mở tab Gọi nhóm khi màn gọi nhận một đường dẫn đến danh sách nhóm đã lưu. */
-function openRequestedGroupsTab(requested) {
-  if (requested && !props.adminMode && !props.picker) activeTab.value = 'group'
+/** Mở tab từ link. Khi về link /calls, bỏ lựa chọn cũ nếu người dùng chưa chọn tab khác. */
+function openRequestedTab(requested, previous) {
+  // Khung quản trị và chọn thành viên không nhận điều hướng của màn gọi.
+  if (props.adminMode || props.picker) return
+  if (requested === 'group' || (requested === 'history' && historyEnabled.value)) {
+    activeTab.value = requested
+  } else if (!requested && activeTab.value === previous) {
+    activeTab.value = 'all'
+  }
 }
-watch(() => props.openGroups, openRequestedGroupsTab, { immediate: true })
+watch(() => props.requestedTab, openRequestedTab, { immediate: true })
 
-/** Hiện lịch sử ở Tất cả khi chưa gõ, tắt hoàn toàn ở chế độ quản trị hoặc chọn thành viên. */
+/** Hiện liên hệ gần đây ở Tất cả khi chưa gõ, tắt ở chế độ quản trị và chọn thành viên. */
 const showRecent = computed(
   () => !props.picker && !props.adminMode && activeTab.value === 'all' && !term.value.trim(),
 )
@@ -349,7 +376,8 @@ const searchPlaceholder = computed(function getSearchPlaceholder() {
 
 /** Tạo truy vấn mới từ đầu khi đổi từ khóa. Tab bộ phận trống từ khóa vẫn xem cả bộ phận. */
 function getQuery() {
-  if (activeTab.value === 'group') return null
+  // Hai tab dùng slot có dữ liệu riêng nên không gửi truy vấn danh bạ.
+  if (!showsDirectoryResults.value) return null
   if (activeTab.value === 'favorites') return { tab: 'favorites' }
   const keyword = term.value.trim()
   if (activeTab.value === 'department') {
@@ -635,6 +663,7 @@ onUnmounted(stopPresenceRefresh)
   --directory-line: #e2e8f0;
   --directory-muted: #52647b;
   --directory-blue: #1d62b2;
+  container: directory / inline-size;
   border: 1px solid var(--directory-line);
   border-radius: 12px;
   background: #fff;
@@ -890,6 +919,19 @@ onUnmounted(stopPresenceRefresh)
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
+}
+@container directory (max-width: 570px) {
+  .directory-tabs-with-history button {
+    flex-direction: column;
+    padding-inline: 3px;
+    line-height: 1.2;
+  }
+
+  .directory-tabs-with-history button span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
 }
 @media (max-width: 460px) {
   .directory-tabs button {

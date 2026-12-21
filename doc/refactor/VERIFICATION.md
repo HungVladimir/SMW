@@ -1,5 +1,16 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng Làm mới trạng thái trong Admin
+
+- Kiểm thử mở Thống kê, chờ 60 giây, chuyển trạng thái hiển thị của tab trình duyệt, bấm Làm mới thống kê và đổi site. Các thao tác này không gọi API trạng thái. Bấm nút riêng gửi đúng site và hiển thị số mới.
+- Hai lượt đọc Admin liên tiếp nhận hai trạng thái Chatd khác nhau trong khoảng từng dùng cache. 196 ca backend và 365 ca frontend đạt. Lint, kiến trúc, từ điển, định dạng và bản dựng Vite đạt.
+
+## Kiểm chứng tab Lịch sử trong màn gọi
+
+- Kiểm thử mở tab thứ năm mới tải CDR, giữ bộ lọc khi quay lại, dừng lắng nghe CDR khi rời tab và ngăn Gọi lại lúc đang bận. Liên kết `/history` vẫn đến đúng tab. Kiểm thử lịch sử tiếp tục xác nhận giới hạn 7 ngày, xử lý lỗi tải và đối chiếu UUID.
+- Edge dùng dữ liệu mô phỏng tại 1440, 1280 và 390 px. Năm tab vừa khung ở cả VI, EN và KO. Danh sách lịch sử tự cuộn, các khung giữ nguyên chiều cao khi đổi tab, bộ lọc Gọi nhỡ và Gọi lại hoạt động.
+- 365 ca frontend, lint, kiểm tra kiến trúc, từ điển, định dạng và build đạt.
+
 ## Kiểm chứng thống kê cuộc gọi, banner, tổng trạng thái và danh bạ bộ phận
 
 - Worker và banner trực tiếp chỉ đóng khi bấm. Các ca kiểm thử xác nhận không focus, không gọi mở tab, vẫn đóng được banner và không phát trùng khi SDK gửi lại cùng SIP ID. Edge headless gửi và đóng được banner bằng worker mới.

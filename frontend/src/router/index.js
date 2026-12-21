@@ -24,9 +24,7 @@ const router = createRouter({
     },
     {
       path: '/history',
-      name: 'History',
-      component: () => import('../views/HistoryView.vue'),
-      meta: { titleKey: 'route.history' },
+      redirect: { name: 'Calls', query: { tab: 'history' } },
     },
     {
       path: '/admin',

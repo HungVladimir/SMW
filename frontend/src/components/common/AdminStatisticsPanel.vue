@@ -67,7 +67,7 @@
         })
       }}
     </p>
-    <dl v-if="daily || presence" class="statistics-metrics">
+    <dl v-if="daily" class="statistics-metrics">
       <div v-for="metric in metrics" :key="metric.key" class="statistics-metric">
         <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
         <dd>{{ metricValue(metric) ?? '—' }}</dd>
@@ -109,14 +109,13 @@
           {{ t('admin.statistics.checkedAt', { time: checkedTime }) }}
         </p>
       </div>
-      <LoadingIndicator
-        v-if="loadingPresence"
-        role="status"
-        :aria-label="t('admin.statistics.loading')"
-      />
+      <slot name="refresh-presence" />
     </div>
     <p v-if="presenceError" class="statistics-note" role="alert">
       {{ t('admin.statistics.presenceFailed') }}
+    </p>
+    <p v-else-if="!presence && !loadingPresence" class="statistics-note">
+      {{ t('admin.statistics.presencePrompt') }}
     </p>
     <p v-else-if="presence && !presence.sites.length" class="statistics-note">
       {{ t('admin.statistics.noSites') }}

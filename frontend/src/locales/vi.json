@@ -6,6 +6,8 @@
       "all": "Tất cả",
       "refresh": "Làm mới thống kê",
       "current": "Trạng thái hiện tại",
+      "refreshPresence": "Làm mới trạng thái hiện tại",
+      "presencePrompt": "Bấm Làm mới để xem số người trực tuyến và ngoại tuyến.",
       "checkedAt": "Kiểm tra lúc {time} (giờ Việt Nam)",
       "presencePartial": "Một số tài khoản chưa có dữ liệu trạng thái.",
       "siteUnavailable": "Chưa tải được dữ liệu site.",
@@ -447,6 +449,7 @@
     "extensionLabel": "Máy lẻ: {extension}"
   },
   "directoryUi": {
+    "history": "Lịch sử",
     "adminSearchHint": "Nhập tên, máy lẻ, email, mã nhân viên hoặc bộ phận để tra cứu.",
     "allFavorites": "Tất cả yêu thích",
     "clearRecent": "Xóa gần đây",
@@ -660,7 +663,7 @@
     "groupPreview": "Những người khác trong lời mời nhóm",
     "groupTitle": "CUỘC GỌI NHÓM ĐẾN",
     "notificationTitle": "Có cuộc gọi đến",
-    "notificationCaller": "{name} đang gọi. Bấm để về SmartCall.",
+    "notificationCaller": "{name} đang gọi.",
     "notificationBody": "Bạn có cuộc gọi đến trên SmartCall.",
     "reject": "Từ chối",
     "rejectTitle": "Từ chối cuộc gọi",
@@ -845,7 +848,6 @@
     "admin": "Quản trị {brand}",
     "calls": "Gọi điện & Danh bạ",
     "download": "Tải ứng dụng {brand}",
-    "history": "Lịch sử gọi",
     "singleId": "Đăng nhập Single ID"
   },
   "settingsUi": {
