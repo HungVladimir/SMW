@@ -18,6 +18,7 @@
 - Kiểm tra bốn ca cho phép theo thao tác người dùng, chỉ hiện một banner mỗi cuộc gọi, bỏ qua yêu cầu đến sau khi cuộc gọi kết thúc và chỉ focus đúng tab gốc trong mô phỏng nhiều tab. Worker bỏ qua lượt bấm đã hết hạn hoặc khi tab gốc đã đóng.
 - 359 test frontend, lint, kiến trúc, i18n, định dạng và bản dựng Vite đều đạt. Edge headless đã đăng ký worker từ bản build và xác nhận tạo, đóng được thông báo qua API trình duyệt.
 - Khi máy chủ mô phỏng trả `text/html` ở URL worker, Edge từ chối đăng ký dù trạng thái quyền là `granted`, rồi phát sự kiện `show` cho banner trực tiếp từ tab. Ca Vitest mô phỏng lỗi chứng chỉ khi đăng ký worker, xác nhận SmartCall giữ lựa chọn Bật, hiện một banner từ tab đang gọi, và bỏ qua cú bấm sau khi cuộc gọi kết thúc. Bản dựng và 362 ca kiểm thử frontend đạt.
+- Kiểm tra cuộc gọi đến trong lúc worker chưa khởi động: banner xuất hiện qua tab trước khi promise đăng ký hoàn tất, không phát trùng sau khi worker sẵn sàng. Ca click kiểm tra chặn hành động mặc định, yêu cầu focus tab hiện tại và không gọi `window.open`. Chưa kiểm tra cú bấm trên banner thật khi Edge thu nhỏ trên máy công ty.
 - Để kiểm tra thao tác thực tế, bật thông báo trong Cài đặt, chuyển sang một ứng dụng khác rồi nhận cuộc gọi. Bấm banner khi còn đổ chuông và kiểm tra trình duyệt đưa đúng tab SmartCall lên trước cùng popup Nghe / Từ chối. Chưa kiểm tra thao tác này trên Windows với máy chủ công ty.
 
 ## Kiểm chứng Liên hệ gần đây và Yêu thích sau khi xóa tài khoản hoặc máy lẻ

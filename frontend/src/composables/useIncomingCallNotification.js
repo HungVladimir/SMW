@@ -55,6 +55,7 @@ export function useIncomingCallNotification(getIncomingCall) {
   const status = ref('unsupported')
   const requesting = ref(false)
   let workerRequest = null
+  let readyWorker = null
   let notificationUnavailable = false
   let mounted = false
   let pageHidden = false
@@ -85,10 +86,18 @@ export function useIncomingCallNotification(getIncomingCall) {
     }
   }
 
-  /** Dùng chung kết quả đăng ký trong tab để sự kiện focus không liên tục thử lại. */
-  function getWorker() {
-    if (!workerRequest) workerRequest = registerWorker()
-    return workerRequest
+  /** Chuẩn bị worker từ lúc mở tab hoặc bật thông báo, không bắt cuộc gọi chờ đăng ký. */
+  function prepareWorker() {
+    if (workerRequest) return
+    const request = registerWorker()
+    workerRequest = request
+
+    /** Chỉ dùng kết quả còn thuộc lượt đăng ký hiện tại khi tab vẫn đang mở. */
+    function rememberWorker(worker) {
+      if (mounted && workerRequest === request) readyWorker = worker
+    }
+
+    void request.then(rememberWorker)
   }
 
   /** Đóng banner đã gửi cho cuộc gọi đang theo dõi mà không thay đổi trạng thái SIP. */
@@ -118,7 +127,6 @@ export function useIncomingCallNotification(getIncomingCall) {
   function showTabBanner(callRing, id, title, body) {
     const banner = new window.Notification(title, {
       body,
-      icon: `${import.meta.env.BASE_URL}app-icon.webp`,
       tag: `smartcall-incoming-tab:${id}`,
       silent: true,
     })
@@ -126,16 +134,17 @@ export function useIncomingCallNotification(getIncomingCall) {
 
     /** Giữ cú bấm trong tab hiện có và bỏ qua sự kiện đến sau khi cuộc gọi đã kết thúc. */
     banner.onclick = function focusIncomingTab(event) {
+      // Chỉ yêu cầu focus cửa sổ của tab này, tránh để cú bấm kích hoạt thêm hành động mặc định.
+      event.preventDefault()
       if (
-        !mounted ||
-        pageHidden ||
-        ring !== callRing ||
-        getIdentity(getIncomingCall()) !== callRing.identity ||
-        !preference.value ||
-        callRing.expiresAt <= Date.now()
+        mounted &&
+        !pageHidden &&
+        ring === callRing &&
+        callRing.banner === banner &&
+        getIdentity(getIncomingCall()) === callRing.identity &&
+        preference.value &&
+        callRing.expiresAt > Date.now()
       ) {
-        event.preventDefault()
-      } else {
         window.focus()
       }
       banner.close()
@@ -150,8 +159,8 @@ export function useIncomingCallNotification(getIncomingCall) {
     }
   }
 
-  /** Đọc trạng thái tab và kiểm tra cùng cuộc gọi sau khi chờ worker để tránh banner cũ. */
-  async function syncBanner() {
+  /** Hiện banner ngay bằng worker đã sẵn sàng hoặc dùng tab khi worker còn đang khởi động. */
+  function syncBanner() {
     if (!mounted || pageHidden) return
     syncStatus()
     const incoming = getIncomingCall()
@@ -170,47 +179,36 @@ export function useIncomingCallNotification(getIncomingCall) {
     }
     if (ring.id || ring.expiresAt <= Date.now()) return
 
-    const pendingRing = ring
     try {
-      const worker = await getWorker()
-      const current = getIncomingCall()
-      const foreground = document.visibilityState === 'visible' && document.hasFocus()
-      // Một cuộc gọi có thể bị hủy hoặc tab đã đổi phiên trong lúc worker đang cài.
-      if (
-        !mounted ||
-        pageHidden ||
-        ring !== pendingRing ||
-        getIdentity(current) !== ring.identity ||
-        ring.id ||
-        ring.expiresAt <= Date.now() ||
-        foreground ||
-        !preference.value ||
-        Notification.permission !== 'granted'
-      )
-        return
-
-      const extension = normalizeExtension(current.extension || current.number)
+      const extension = normalizeExtension(incoming.extension || incoming.number)
       const fallback = /^[0-9*#+]{1,20}$/.test(extension)
         ? t('callUi.extension', { extension })
         : ''
-      const name = resolveCallParticipantName(null, current.name).slice(0, 100) || fallback
+      const name = resolveCallParticipantName(null, incoming.name).slice(0, 100) || fallback
       const id = crypto.randomUUID()
       const title = t('incomingUi.notificationTitle')
       const body = name
         ? t('incomingUi.notificationCaller', { name })
         : t('incomingUi.notificationBody')
-      if (worker) {
-        worker.postMessage({
-          type: 'incoming-call:show',
-          id,
-          expiresAt: ring.expiresAt,
-          title,
-          body,
-        })
-        ring.worker = worker
-      } else {
-        showTabBanner(ring, id, title, body)
+      // Worker đã bị thay thế không còn nhận lời nhắn; thử hiện từ tab để cuộc gọi vẫn có banner.
+      if (readyWorker && readyWorker.state !== 'redundant') {
+        try {
+          readyWorker.postMessage({
+            type: 'incoming-call:show',
+            id,
+            expiresAt: ring.expiresAt,
+            title,
+            body,
+          })
+          ring.worker = readyWorker
+        } catch (error) {
+          readyWorker = null
+          workerRequest = null
+          logger.warn('SYSTEM', 'Mất worker, dùng thông báo trực tiếp từ tab', error)
+          prepareWorker()
+        }
       }
+      if (!ring.worker) showTabBanner(ring, id, title, body)
       ring.id = id
     } catch (error) {
       // Lỗi banner không đổi phiên gọi. Cho phép bật lại trong Cài đặt.
@@ -221,6 +219,7 @@ export function useIncomingCallNotification(getIncomingCall) {
   /** Ghi lỗi phát banner để người dùng có thể thử bật lại từ Cài đặt. */
   function markNotificationUnavailable(error) {
     workerRequest = null
+    readyWorker = null
     if (!mounted || notificationUnavailable) return
     notificationUnavailable = true
     logger.warn('SYSTEM', 'Không hiện được thông báo cuộc gọi', error)
@@ -250,7 +249,7 @@ export function useIncomingCallNotification(getIncomingCall) {
       if (!mounted) return
       notificationUnavailable = false
       preference.value = enabled
-      if (enabled) void getWorker()
+      if (enabled) prepareWorker()
       try {
         localStorage.setItem(PREFERENCE_KEY, String(enabled))
       } catch {
@@ -259,7 +258,7 @@ export function useIncomingCallNotification(getIncomingCall) {
     } finally {
       if (mounted) {
         requesting.value = false
-        void syncBanner()
+        syncBanner()
       }
     }
   }
@@ -273,20 +272,20 @@ export function useIncomingCallNotification(getIncomingCall) {
   /** Cập nhật lại khi tab được phục hồi từ bộ nhớ Back/Forward. */
   function resumePage() {
     pageHidden = false
-    void syncBanner()
+    syncBanner()
   }
 
   /** Gắn theo dõi focus để hỗ trợ cả chuyển tab và thu nhỏ cửa sổ Windows. */
   function start() {
     mounted = true
     syncStatus()
-    if (status.value === 'on') void getWorker()
+    if (status.value === 'on') prepareWorker()
     document.addEventListener('visibilitychange', syncBanner)
     window.addEventListener('focus', syncBanner)
     window.addEventListener('blur', syncBanner)
     window.addEventListener('pagehide', hidePage)
     window.addEventListener('pageshow', resumePage)
-    void syncBanner()
+    syncBanner()
   }
 
   /** Gỡ listener và đóng thông báo của tab trước khi hủy App. */

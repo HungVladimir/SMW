@@ -15,7 +15,8 @@
 
 - Thêm lựa chọn thông báo trong Cài đặt. Khi tab SmartCall mất tiêu điểm và nhận cuộc gọi, tab gửi một banner hệ thống qua Service Worker. Bấm banner chỉ đưa đúng cửa sổ và tab đã gửi banner lên trước, sau đó sử dụng popup Nghe máy và Từ chối của phiên đang có.
 - Dọn banner khi hết đổ chuông, quay về tab, đóng trang hoặc tắt thông báo. Service Worker chỉ xử lý banner và chọn tab hiện có, không chặn request hay tạo phiên gọi.
-- Quyền và lựa chọn Bật được lưu ngay trong Cài đặt. Khi trình duyệt từ chối đăng ký Service Worker, SmartCall thử hiện banner trực tiếp từ tab đang đổ chuông. Cú bấm để trình duyệt focus tab đó, đồng thời yêu cầu `window.focus()`. Console ghi lỗi worker để kiểm tra HTTPS hoặc tệp tĩnh lúc triển khai.
+- Quyền và lựa chọn Bật được lưu ngay trong Cài đặt. Khi trình duyệt từ chối đăng ký Service Worker, SmartCall thử hiện banner trực tiếp từ tab đang đổ chuông. Console ghi lỗi worker để kiểm tra HTTPS hoặc tệp tĩnh lúc triển khai.
+- Chuẩn bị worker từ lúc mở trang hoặc bật thông báo. Nếu có cuộc gọi trong lúc worker chưa sẵn sàng, hiện banner từ tab ngay và không tải ảnh cho banner đó. Cú bấm banner trực tiếp chặn hành động mặc định và chỉ yêu cầu focus cửa sổ đang có cuộc gọi.
 
 ## Xác minh liên hệ gần đây
 
