@@ -9,7 +9,6 @@ async function updateNotification(tag, clientId, data) {
   }
 
   // Worker có thể thức dậy sau khi tab đã đóng hoặc thời gian đổ chuông đã hết.
-  const startedAt = performance.now()
   if (data.expiresAt <= Date.now()) return
   const client = await self.clients.get(clientId)
   if (!client || data.expiresAt <= Date.now()) return
@@ -17,18 +16,7 @@ async function updateNotification(tag, clientId, data) {
     body: data.body,
     tag,
     silent: true,
-    data: { clientId, id: data.id, expiresAt: data.expiresAt },
-  })
-  reportNotificationTiming(client, data.id, 'show', startedAt)
-}
-
-// Báo thời gian xử lý về đúng tab để phân biệt bước gửi banner và bước Windows hiển thị.
-function reportNotificationTiming(client, id, stage, startedAt) {
-  client.postMessage({
-    type: 'incoming-call:timing',
-    id,
-    stage,
-    elapsedMs: Math.round(performance.now() - startedAt),
+    data: { clientId, expiresAt: data.expiresAt },
   })
 }
 
@@ -67,13 +55,11 @@ function receiveNotificationRequest(event) {
 }
 
 // Đưa đúng tab gốc lên trước, giữ nguyên phiên SIP và vị trí điều hướng của tab.
-async function focusCallTab({ clientId, id, expiresAt }) {
+async function focusCallTab({ clientId, expiresAt }) {
   if (!clientId || expiresAt <= Date.now()) return
-  const startedAt = performance.now()
   const client = await self.clients.get(clientId)
   if (client?.type !== 'window' || expiresAt <= Date.now()) return
-  const focusedClient = await client.focus()
-  reportNotificationTiming(focusedClient, id, 'focus', startedAt)
+  await client.focus()
 }
 
 // Bấm thông báo chỉ đưa tab lên trước. Tab đã đóng hoặc cuộc gọi hết hạn thì dừng ở đây.
