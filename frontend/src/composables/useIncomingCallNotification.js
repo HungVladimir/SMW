@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { t } from '@/i18n/index.js'
+import { logger } from '@/services/common/loggerService.js'
 import { INCOMING_RING_TIMEOUT_MS, normalizeExtension } from '@/utils/callPolicy.js'
 import { resolveCallParticipantName } from '@/utils/contactMapper.js'
 
@@ -54,35 +55,50 @@ export function useIncomingCallNotification(getIncomingCall) {
   const status = ref('unsupported')
   const requesting = ref(false)
   let workerRequest = null
-  let workerUnavailable = false
+  let notificationUnavailable = false
   let mounted = false
   let pageHidden = false
   let ring = null
 
-  /** Kiểm tra quyền và API trên origin hiện tại trước khi chạm tới Service Worker. */
+  /** Kiểm tra quyền và API thông báo, kể cả khi trình duyệt không hỗ trợ worker. */
   function syncStatus() {
-    if (!globalThis.isSecureContext || !navigator.serviceWorker?.register || !window.Notification) {
+    if (!globalThis.isSecureContext || typeof window.Notification !== 'function') {
       status.value = 'unsupported'
     } else if (Notification.permission === 'denied') {
       status.value = 'blocked'
-    } else if (workerUnavailable) {
+    } else if (notificationUnavailable) {
       status.value = 'unavailable'
     } else {
       status.value = preference.value && Notification.permission === 'granted' ? 'on' : 'off'
     }
   }
 
-  /** Đăng ký một lần theo base path của Web và chỉ dùng worker để gửi banner. */
-  function getWorker() {
-    if (!workerRequest) {
+  /** Thử kích hoạt worker và cho tab tự hiện banner nếu trình duyệt từ chối đăng ký. */
+  async function registerWorker() {
+    try {
+      if (!navigator.serviceWorker?.register) return null
       const script = `${import.meta.env.BASE_URL}incoming-call-worker.js`
-      workerRequest = navigator.serviceWorker.register(script).then(waitForWorker)
+      return await waitForWorker(await navigator.serviceWorker.register(script))
+    } catch (error) {
+      logger.warn('SYSTEM', 'Không chạy được worker, dùng thông báo trực tiếp từ tab', error)
+      return null
     }
+  }
+
+  /** Dùng chung kết quả đăng ký trong tab để sự kiện focus không liên tục thử lại. */
+  function getWorker() {
+    if (!workerRequest) workerRequest = registerWorker()
     return workerRequest
   }
 
   /** Đóng banner đã gửi cho cuộc gọi đang theo dõi mà không thay đổi trạng thái SIP. */
   function closeBanner() {
+    if (ring?.banner) {
+      ring.banner.onclick = null
+      ring.banner.onerror = null
+      ring.banner.close()
+      ring.banner = null
+    }
     if (!ring?.worker) return
     const worker = ring.worker
     ring.worker = null
@@ -96,6 +112,42 @@ export function useIncomingCallNotification(getIncomingCall) {
   /** Giữ đồng nhất theo SIP session khi tên người gọi hoặc danh sách nhóm vừa được bổ sung. */
   function getIdentity(incoming) {
     return incoming?.rawSession || incoming?.session || incoming
+  }
+
+  /** Hiện banner từ tab hiện tại để trình duyệt có thể focus lại tab khi người dùng bấm. */
+  function showTabBanner(callRing, id, title, body) {
+    const banner = new window.Notification(title, {
+      body,
+      icon: `${import.meta.env.BASE_URL}app-icon.webp`,
+      tag: `smartcall-incoming-tab:${id}`,
+      silent: true,
+    })
+    callRing.banner = banner
+
+    /** Giữ cú bấm trong tab hiện có và bỏ qua sự kiện đến sau khi cuộc gọi đã kết thúc. */
+    banner.onclick = function focusIncomingTab(event) {
+      if (
+        !mounted ||
+        pageHidden ||
+        ring !== callRing ||
+        getIdentity(getIncomingCall()) !== callRing.identity ||
+        !preference.value ||
+        callRing.expiresAt <= Date.now()
+      ) {
+        event.preventDefault()
+      } else {
+        window.focus()
+      }
+      banner.close()
+    }
+
+    /** Báo lỗi nếu trình duyệt đã nhận yêu cầu nhưng không hiện được banner. */
+    banner.onerror = function reportTabBannerError() {
+      if (ring !== callRing || callRing.banner !== banner) return
+      closeBanner()
+      callRing.id = null
+      markNotificationUnavailable(new Error('Trình duyệt từ chối hiện banner từ tab'))
+    }
   }
 
   /** Đọc trạng thái tab và kiểm tra cùng cuộc gọi sau khi chờ worker để tránh banner cũ. */
@@ -143,27 +195,35 @@ export function useIncomingCallNotification(getIncomingCall) {
         : ''
       const name = resolveCallParticipantName(null, current.name).slice(0, 100) || fallback
       const id = crypto.randomUUID()
-      worker.postMessage({
-        type: 'incoming-call:show',
-        id,
-        expiresAt: ring.expiresAt,
-        title: t('incomingUi.notificationTitle'),
-        body: name
-          ? t('incomingUi.notificationCaller', { name })
-          : t('incomingUi.notificationBody'),
-      })
+      const title = t('incomingUi.notificationTitle')
+      const body = name
+        ? t('incomingUi.notificationCaller', { name })
+        : t('incomingUi.notificationBody')
+      if (worker) {
+        worker.postMessage({
+          type: 'incoming-call:show',
+          id,
+          expiresAt: ring.expiresAt,
+          title,
+          body,
+        })
+        ring.worker = worker
+      } else {
+        showTabBanner(ring, id, title, body)
+      }
       ring.id = id
-      ring.worker = worker
-    } catch {
+    } catch (error) {
       // Lỗi banner không đổi phiên gọi. Cho phép bật lại trong Cài đặt.
-      markWorkerUnavailable()
+      markNotificationUnavailable(error)
     }
   }
 
-  /** Xóa yêu cầu cài lỗi để người dùng có thể thử bật lại. */
-  function markWorkerUnavailable() {
+  /** Ghi lỗi phát banner để người dùng có thể thử bật lại từ Cài đặt. */
+  function markNotificationUnavailable(error) {
     workerRequest = null
-    workerUnavailable = true
+    if (!mounted || notificationUnavailable) return
+    notificationUnavailable = true
+    logger.warn('SYSTEM', 'Không hiện được thông báo cuộc gọi', error)
     syncStatus()
   }
 
@@ -179,26 +239,23 @@ export function useIncomingCallNotification(getIncomingCall) {
     requesting.value = true
     try {
       const enabled = status.value !== 'on'
-      if (
-        enabled &&
-        Notification.permission !== 'granted' &&
-        (await Notification.requestPermission()) !== 'granted'
-      )
-        return
-      if (!mounted) return
-      if (enabled) {
-        workerUnavailable = false
-        await getWorker()
+      if (enabled && Notification.permission !== 'granted') {
+        try {
+          if ((await Notification.requestPermission()) !== 'granted') return
+        } catch (error) {
+          logger.warn('SYSTEM', 'Trình duyệt không mở được hộp thoại cấp quyền thông báo', error)
+          return
+        }
       }
       if (!mounted) return
+      notificationUnavailable = false
       preference.value = enabled
+      if (enabled) void getWorker()
       try {
         localStorage.setItem(PREFERENCE_KEY, String(enabled))
       } catch {
         // Lựa chọn vẫn có hiệu lực trong tab nếu trình duyệt chặn lưu cục bộ.
       }
-    } catch {
-      markWorkerUnavailable()
     } finally {
       if (mounted) {
         requesting.value = false
@@ -223,7 +280,7 @@ export function useIncomingCallNotification(getIncomingCall) {
   function start() {
     mounted = true
     syncStatus()
-    if (status.value === 'on') void getWorker().catch(markWorkerUnavailable)
+    if (status.value === 'on') void getWorker()
     document.addEventListener('visibilitychange', syncBanner)
     window.addEventListener('focus', syncBanner)
     window.addEventListener('blur', syncBanner)

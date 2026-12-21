@@ -254,6 +254,9 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
             web_bitmap BYTEA NOT NULL,
             PRIMARY KEY (event_date, site_key)
         )""".strip(),
+        f"""ALTER TABLE {valid_schema}.usage_daily
+            ADD COLUMN IF NOT EXISTS total_accounts BIGINT,
+            ADD COLUMN IF NOT EXISTS accounts_sampled_at TIMESTAMPTZ""".strip(),
         f"""CREATE TABLE IF NOT EXISTS {valid_schema}.usage_web_visit_receipts (
             visit_key BYTEA PRIMARY KEY,
             event_date DATE NOT NULL

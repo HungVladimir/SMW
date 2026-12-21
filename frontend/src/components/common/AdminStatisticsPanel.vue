@@ -68,12 +68,13 @@
       }}
     </p>
     <dl v-if="daily || presence" class="statistics-metrics">
-      <div v-for="metric in overviewMetrics" :key="metric.key" class="statistics-metric">
+      <div v-for="metric in metrics" :key="metric.key" class="statistics-metric">
         <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
         <dd>{{ metricValue(metric) ?? '—' }}</dd>
       </div>
     </dl>
     <template v-if="daily && !dailyError">
+      <p class="statistics-note">{{ t('admin.statistics.accountTotalHint') }}</p>
       <p v-if="!daily.calls" class="statistics-note" role="status">
         {{ t('admin.statistics.callsUnavailable') }}
       </p>
@@ -203,11 +204,8 @@ const draft = reactive({ ...props.range })
 const invalidRange = ref(false)
 const presenceStatuses = ['online', 'offline', 'unknown']
 const statusOptions = ['all', ...presenceStatuses]
-const overviewMetrics = [{ group: 'current', key: 'total_accounts', icon: 'people' }, ...metrics]
-
-/** Hiển thị tổng tài khoản từ trạng thái hiện tại; các thẻ còn lại theo khoảng ngày đã áp dụng. */
+/** Hiển thị tổng tài khoản của ngày cuối kỳ và các chỉ số hoạt động của toàn bộ kỳ. */
 function metricValue(metric) {
-  if (metric.group === 'current') return props.presence?.total_accounts
   return props.dailyError ? null : props.daily?.[metric.group]?.[metric.key]
 }
 

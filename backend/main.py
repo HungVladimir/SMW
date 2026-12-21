@@ -20,7 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from admin_statistics import (
-    STATISTICS_SITE_KEYS, activity_statistics, presence_statistics, statistics_range, statistics_sites,
+    STATISTICS_SITE_KEYS, account_snapshot_worker, activity_statistics, presence_statistics,
+    statistics_range, statistics_sites,
 )
 from avatar import fetch_avatar
 from call_groups import CallGroupInput, call_groups
@@ -1564,8 +1565,12 @@ async def lifespan(app: FastAPI):
             else:
                 logger.warning("Chưa cấu hình UUID nguồn danh bạ nội bộ; tiếp tục đọc qua Dird.")
 
-            usage_listener.start(statistics_sites(settings, "all"))
-            async with usage_compaction_worker(app.state.store.pg):
+            reporting_sites = statistics_sites(settings, "all")
+            usage_listener.start(reporting_sites)
+            async with (
+                usage_compaction_worker(app.state.store.pg),
+                account_snapshot_worker(app.state.store, app.state.directory_db, reporting_sites),
+            ):
                 yield
         finally:
             try:

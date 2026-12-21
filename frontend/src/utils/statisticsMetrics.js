@@ -1,5 +1,6 @@
 // Danh sách chỉ số hoạt động trong kỳ dùng chung cho giao diện và bảng sao chép.
 export const statisticsMetrics = [
+  { group: 'accounts', key: 'total_accounts', icon: 'people' },
   { group: 'web', key: 'web_visits', icon: 'eye' },
   { group: 'android', key: 'android_logins', icon: 'mobile' },
   { group: 'online', key: 'users_online', icon: 'people' },

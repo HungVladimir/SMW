@@ -67,7 +67,7 @@
           @click="emit('digit', key.num)"
         >
           <span class="num">{{ key.num }}</span>
-          <small v-if="key.sub">{{ key.sub }}</small>
+          <small aria-hidden="true">{{ key.sub }}</small>
         </button>
       </div>
 
@@ -113,7 +113,7 @@ defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'dial', 'digit', 'erase'])
 const keys = [
-  { num: '1', sub: '' },
+  { num: '1', sub: '.' },
   { num: '2', sub: 'ABC' },
   { num: '3', sub: 'DEF' },
   { num: '4', sub: 'GHI' },
@@ -322,6 +322,8 @@ function emitNumericInput(event) {
 
 .key-btn small {
   font-size: 0.52rem;
+  line-height: 1;
+  min-height: 1em;
   color: #64748b;
   font-weight: normal;
   margin-top: -3px;

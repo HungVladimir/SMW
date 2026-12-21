@@ -1,5 +1,11 @@
 # Nhật ký refactor SmartCall Web
 
+## Tổng tài khoản theo ngày và căn phím số 1
+
+- Backend lưu mẫu tổng tài khoản V1 và V3 vào dòng ngày/site hiện có của `usage_daily`, mỗi 5 phút và thêm một lần ngay trước nửa đêm Việt Nam. Mỗi dòng giữ mẫu mới nhất trong ngày. Tác vụ chạy cả khi Admin đóng và bước chốt hoạt động vẫn giữ nguyên dữ liệu tài khoản đã ghi.
+- Bảng theo ngày và nội dung sao chép có thêm Tổng tài khoản. Hôm nay đọc số hiện có, ngày cũ đọc số đã lưu. Thẻ tổng hiển thị số của ngày cuối kỳ. Dấu `—` biểu thị ngày chưa có mẫu đủ cho site đã chọn.
+- Phím `1` có dấu chấm trên dòng ký tự phụ để thẳng hàng với các phím khác. Thao tác bấm vẫn nhập số `1`.
+
 ## Mức âm thanh Web và nhãn cuộc gọi nhỡ
 
 - Tăng chuông đến và tiếng chờ gọi đi. Luồng giọng thoại chính và thẻ phát dự phòng dùng mức `1` của trình phát Web. Khi xin mic, Web đề nghị trình duyệt tự cân mức thu nếu thiết bị hỗ trợ. Âm lượng thiết bị và bộ trộn Windows do người dùng điều khiển.
@@ -9,6 +15,7 @@
 
 - Thêm lựa chọn thông báo trong Cài đặt. Khi tab SmartCall mất tiêu điểm và nhận cuộc gọi, tab gửi một banner hệ thống qua Service Worker. Bấm banner chỉ đưa đúng cửa sổ và tab đã gửi banner lên trước, sau đó sử dụng popup Nghe máy và Từ chối của phiên đang có.
 - Dọn banner khi hết đổ chuông, quay về tab, đóng trang hoặc tắt thông báo. Service Worker chỉ xử lý banner và chọn tab hiện có, không chặn request hay tạo phiên gọi.
+- Quyền và lựa chọn Bật được lưu ngay trong Cài đặt. Khi trình duyệt từ chối đăng ký Service Worker, SmartCall thử hiện banner trực tiếp từ tab đang đổ chuông. Cú bấm để trình duyệt focus tab đó, đồng thời yêu cầu `window.focus()`. Console ghi lỗi worker để kiểm tra HTTPS hoặc tệp tĩnh lúc triển khai.
 
 ## Xác minh liên hệ gần đây
 

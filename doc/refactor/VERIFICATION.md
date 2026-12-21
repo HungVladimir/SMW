@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tổng tài khoản theo ngày và phím số 1
+
+- PostgreSQL/PGlite kiểm tra ngày thiếu mẫu, site có 0 tài khoản, cộng V1 và V3 khi cả hai có số, giữ giá trị đã lưu trước lượt ghi cũ đến muộn, và giữ tổng tài khoản khi chốt hoạt động bổ sung. Báo cáo thử cho hôm qua 500 và hôm nay 600. Kiểm tra lịch ghi gần nửa đêm theo giờ Việt Nam.
+- Kiểm thử frontend xác nhận thẻ lấy ngày cuối kỳ, bảng và clipboard có số từng ngày. Phím `1` hiện dấu chấm và sự kiện vẫn gửi số `1`.
+- 195 ca backend, 362 ca frontend, lint, kiến trúc, từ điển và bản dựng Vite đạt. Chưa chạy tác vụ chụp trên cơ sở dữ liệu công ty.
+
 ## Kiểm chứng âm thanh và nhãn cuộc gọi nhỡ
 
 - Kiểm tra mic mặc định và mic đã chọn đều yêu cầu tự cân mức thu. Khởi tạo thiết bị phát đặt âm lượng của SDK ở `1`. Ca nghe máy khi bên gọi hủy vẫn giải phóng track mic.
@@ -11,6 +17,7 @@
 
 - Kiểm tra bốn ca cho phép theo thao tác người dùng, chỉ hiện một banner mỗi cuộc gọi, bỏ qua yêu cầu đến sau khi cuộc gọi kết thúc và chỉ focus đúng tab gốc trong mô phỏng nhiều tab. Worker bỏ qua lượt bấm đã hết hạn hoặc khi tab gốc đã đóng.
 - 359 test frontend, lint, kiến trúc, i18n, định dạng và bản dựng Vite đều đạt. Edge headless đã đăng ký worker từ bản build và xác nhận tạo, đóng được thông báo qua API trình duyệt.
+- Khi máy chủ mô phỏng trả `text/html` ở URL worker, Edge từ chối đăng ký dù trạng thái quyền là `granted`, rồi phát sự kiện `show` cho banner trực tiếp từ tab. Ca Vitest mô phỏng lỗi chứng chỉ khi đăng ký worker, xác nhận SmartCall giữ lựa chọn Bật, hiện một banner từ tab đang gọi, và bỏ qua cú bấm sau khi cuộc gọi kết thúc. Bản dựng và 362 ca kiểm thử frontend đạt.
 - Để kiểm tra thao tác thực tế, bật thông báo trong Cài đặt, chuyển sang một ứng dụng khác rồi nhận cuộc gọi. Bấm banner khi còn đổ chuông và kiểm tra trình duyệt đưa đúng tab SmartCall lên trước cùng popup Nghe / Từ chối. Chưa kiểm tra thao tác này trên Windows với máy chủ công ty.
 
 ## Kiểm chứng Liên hệ gần đây và Yêu thích sau khi xóa tài khoản hoặc máy lẻ

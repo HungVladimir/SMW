@@ -20,7 +20,7 @@ from postgres_store import (
     normalize_pg_identity,
     split_identity,
 )
-from usage_rollups import read_usage_range
+from usage_rollups import read_account_totals, read_usage_range, save_account_totals
 
 ADMIN_HISTORY_PAGE_SIZE = 20
 
@@ -238,6 +238,14 @@ class Store:
     # Đếm hoạt động từng ngày và cả kỳ, khử trùng online theo tài khoản qua Web, Android và các site.
     async def usage_in_range(self, start_day, end_day, site_keys):
         return await read_usage_range(self.pg, start_day, end_day, site_keys)
+
+    # Đọc số tài khoản đã ghi theo từng ngày cho các site đang báo cáo.
+    async def account_totals_in_range(self, start_day, end_day, site_keys):
+        return await read_account_totals(self.pg, start_day, end_day, site_keys)
+
+    # Ghi số tài khoản vừa lấy từ tổng đài mà không sửa dữ liệu hoạt động trong ngày.
+    async def record_account_totals(self, event_day, sampled_at, counts):
+        await save_account_totals(self.pg, event_day, sampled_at, counts)
 
     # Khởi tạo bảng log khi dùng lần đầu, độc lập với giao dịch khởi tạo schema nghiệp vụ bắt buộc.
     async def _ensure_incident_schema(self):

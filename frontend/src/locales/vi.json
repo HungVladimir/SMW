@@ -28,7 +28,8 @@
       "web_visits": "Lượt truy cập Web",
       "android_logins": "Lượt đăng nhập Android",
       "users_online": "Người đã online (Web và Android)",
-      "total_accounts": "Tổng tài khoản hiện tại",
+      "total_accounts": "Tổng tài khoản",
+      "accountTotalHint": "Thẻ Tổng tài khoản lấy số của ngày cuối kỳ. Dấu — nghĩa là ngày đó chưa có số liệu.",
       "total_calls": "Tổng cuộc gọi",
       "outgoing_calls": "Cuộc gọi đi",
       "answered_calls": "Cuộc gọi đến đã nghe",
@@ -856,7 +857,7 @@
       "on": "Đang bật. Bấm banner để quay lại cuộc gọi.",
       "blocked": "Hãy cho phép thông báo trong cài đặt quyền của trang.",
       "unsupported": "Trang hoặc trình duyệt hiện tại chưa hỗ trợ thông báo hệ thống.",
-      "unavailable": "Chưa bật được thông báo. Vui lòng thử lại."
+      "unavailable": "Đã cấp quyền trang nhưng trình duyệt chưa hiện được thông báo. Hãy kiểm tra thông báo của trình duyệt trong Windows rồi thử lại."
     },
     "closeDialog": "Đóng cài đặt",
     "defaultMicrophone": "Micro mặc định của hệ thống",

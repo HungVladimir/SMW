@@ -28,7 +28,8 @@
       "web_visits": "Web visits",
       "android_logins": "Android sign-ins",
       "users_online": "Users who were online (Web and Android)",
-      "total_accounts": "Total accounts now",
+      "total_accounts": "Total accounts",
+      "accountTotalHint": "The Total accounts card shows the last day of the range. A dash means there is no count for that day.",
       "total_calls": "Total calls",
       "outgoing_calls": "Outgoing calls",
       "answered_calls": "Answered incoming calls",
@@ -856,7 +857,7 @@
       "on": "Enabled. Click the banner to return to the call.",
       "blocked": "Allow notifications in this site's permissions settings.",
       "unsupported": "System notifications are unavailable on this site or browser.",
-      "unavailable": "Could not enable notifications. Try again."
+      "unavailable": "Site permission was granted, but the browser could not display the notification. Check Windows notifications for your browser and try again."
     },
     "closeDialog": "Close settings",
     "defaultMicrophone": "System default microphone",

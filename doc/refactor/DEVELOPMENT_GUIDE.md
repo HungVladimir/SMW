@@ -75,7 +75,7 @@ Architecture checker kiểm tra import cục bộ, cycle, service import giao di
 
 Chạy npm ci tại frontend để dùng lockfile. Đầu ra frontend/dist cần static host có fallback về index.html cho Vue Router history. Production WebRTC cần secure context, quyền microphone, chứng chỉ và cấu hình Wazo phù hợp. Kiểm chứng kết nối thật bằng bảng trong VERIFICATION.md trước khi chuyển người dùng sang bản clone.
 
-Các tùy chọn ngôn ngữ khác tiếng Việt, thông báo desktop/chat sound và chỉnh âm lượng chuông chưa có logic hoàn chỉnh nên hiện bị vô hiệu hóa, có mô tả trạng thái. Không coi chúng là chức năng đã được triển khai.
+Khi triển khai banner cuộc gọi, phát hành toàn bộ `frontend/dist` và phục vụ `incoming-call-worker.js` cùng origin với Web. URL của worker phải trả `200` và kiểu nội dung JavaScript, nằm ngoài quy tắc fallback của Vue Router. Nếu đăng ký worker lỗi, SmartCall thử hiện banner trực tiếp từ tab khi trình duyệt cho phép. Xem Console để đối chiếu lỗi TLS của trang SmartCall, lỗi phục vụ tệp tĩnh `404` và `text/html`, hoặc chính sách CSP cho worker cùng origin.
 
 ## Chọn nhóm service
 

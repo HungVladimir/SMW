@@ -70,6 +70,37 @@ def _legacy_accounts_sql(schema):
               WHERE email <> ''"""
 
 
+# Lưu mẫu mới nhất mỗi ngày/site, giữ nguyên các bộ đếm và bitmap nếu đã có hoạt động.
+async def save_account_totals(pg, event_day, sampled_at, counts):
+    await pg.execute(
+        f"""INSERT INTO {pg.schema}.usage_daily AS saved (
+            event_date, site_key, web_visits, android_logins, online_bitmap, web_bitmap,
+            total_accounts, accounts_sampled_at
+        )
+        SELECT $1, site_key, 0, 0, ''::bytea, ''::bytea, total_accounts, $2
+        FROM unnest($3::text[], $4::bigint[]) AS totals(site_key, total_accounts)
+        ON CONFLICT (event_date, site_key) DO UPDATE SET
+            total_accounts = EXCLUDED.total_accounts,
+            accounts_sampled_at = EXCLUDED.accounts_sampled_at
+        WHERE saved.accounts_sampled_at IS NULL OR saved.accounts_sampled_at < EXCLUDED.accounts_sampled_at""",
+        event_day, sampled_at, list(counts), list(counts.values()),
+    )
+
+
+# Chỉ trả tổng khi tất cả site được chọn đã có mẫu, tránh cộng thiếu thành một số có vẻ hợp lệ.
+async def read_account_totals(pg, start_day, end_day, site_keys):
+    rows = await pg.fetch(
+        f"""SELECT event_date, SUM(total_accounts)::bigint AS total_accounts
+        FROM {pg.schema}.usage_daily
+        WHERE event_date BETWEEN $1 AND $2 AND site_key = ANY($3::text[])
+          AND total_accounts IS NOT NULL
+        GROUP BY event_date
+        HAVING COUNT(*) = cardinality($3::text[])""",
+        start_day, end_day, site_keys,
+    )
+    return {row["event_date"]: row["total_accounts"] for row in rows}
+
+
 # Đọc cả dữ liệu chưa chốt và đã chốt trong cùng một ảnh chụp PostgreSQL, tránh hụt hoặc đếm đôi khi chốt.
 async def read_usage_range(pg, start_day, end_day, site_keys):
     schema = pg.schema
