@@ -1,4 +1,13 @@
 import { t } from '@/i18n/index.js'
+
+/** Phân vào đúng một nhóm: gọi đi, gọi đến đã nghe hoặc gọi đến bị nhỡ. */
+export function getCallHistoryCategory(call) {
+  // Cuộc gọi đi bị từ chối hoặc không được nghe vẫn thuộc về người gọi.
+  if (call.direction === 'outbound') return 'outbound'
+  if (call.status === 'missed' || !call.answered) return 'missed'
+  return 'inbound'
+}
+
 /** Chuyển thời điểm CDR sang giờ cục bộ của trình duyệt để hiển thị. */
 function formatCdrDate(value) {
   if (!value) return ''

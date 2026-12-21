@@ -569,6 +569,8 @@ Bản vá dùng handleGroupPresenceSignal trong services/realtime/wazoEventHandl
 
 `CallHistoryPanel.vue` được nạp khi mở tab **Lịch sử** trong Gọi điện & Danh bạ. Icon xanh lá chỉ gọi đi, xám đậm chỉ gọi đến và icon điện thoại đỏ chỉ cuộc gọi nhỡ. Danh sách và tab lọc dùng chung các icon này. Khi khung hẹp, thông tin cuộc gọi xuống dòng dưới liên hệ. Bộ lọc và thanh tìm kiếm nằm phía trên, phần danh sách tự cuộn trong chiều cao hiện tại của khung.
 
+Tất cả gồm mọi bản ghi trong kết quả tìm kiếm. Gọi đến gồm cuộc đến đã nghe. Gọi đi gồm mọi cuộc đi, kể cả bị từ chối. Gọi nhỡ gồm cuộc đến chưa nghe. `getCallHistoryCategory()` trong `utils/callHistoryMapper.js` dùng chung cho bộ lọc service và giao diện.
+
 ### Xem lịch sử trong phạm vi 7 ngày
 
 `CallHistoryPanel.fetchHistory` lấy snapshot RAM qua `historyService.getLocalHistory()` để hiển thị nhanh nếu có, sau đó gọi `historyService.getHistory({ forceRefresh })`. Giới hạn mặc định là 50 bản ghi gần nhất, kể cả sau khi ghép cuộc gọi tạm trong RAM. Màn hình tải lại khi được mở trong `KeepAlive`, hủy xác minh hồ sơ khi rời tab và kiểm tra thế hệ request trước khi cập nhật giao diện.

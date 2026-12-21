@@ -14,7 +14,7 @@
       >
         <UiIcon v-bind="tab.icon" width="16" height="16" />
         <span>{{ t(tab.label) }}</span>
-        <span class="tab-badge">{{ counts[tab.id] }}</span>
+        <span class="tab-badge">{{ callsByTab[tab.id].length }}</span>
       </button>
     </div>
 
@@ -164,13 +164,14 @@ import { logger } from '@/services/common/loggerService.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
 import { isWazoUserUuid } from '@/utils/contactMapper.js'
 import { normalizeExtension } from '@/utils/callPolicy.js'
+import { getCallHistoryCategory } from '@/utils/callHistoryMapper.js'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 
 const emit = defineEmits(['callback'])
 
 const loading = ref(false)
 const loadError = ref(null)
-const currentTab = ref('all') // 'all' | 'incomings' | 'outgoings' | 'missed'
+const currentTab = ref('all')
 const searchQuery = ref('')
 const historyCallIcons = {
   inbound: { name: 'call-inbound', class: 'history-icon-inbound' },
@@ -179,8 +180,8 @@ const historyCallIcons = {
 }
 const historyTabs = [
   { id: 'all', label: 'common.all', icon: { name: 'history-outline' } },
-  { id: 'incomings', label: 'historyUi.inboundTab', icon: historyCallIcons.inbound },
-  { id: 'outgoings', label: 'historyUi.outboundTab', icon: historyCallIcons.outbound },
+  { id: 'inbound', label: 'historyUi.inboundTab', icon: historyCallIcons.inbound },
+  { id: 'outbound', label: 'historyUi.outboundTab', icon: historyCallIcons.outbound },
   { id: 'missed', label: 'historyUi.missedTab', icon: historyCallIcons.missed },
 ]
 
@@ -427,31 +428,20 @@ onActivated(activateHistory)
 onDeactivated(deactivateHistory)
 onUnmounted(deactivateHistory)
 
-/** Kiểm tra bản ghi CDR có hướng gọi đến hay không. */
-function isInboundCall(call) {
-  return call.direction === 'inbound'
-}
-
-/** Kiểm tra bản ghi CDR có hướng gọi đi hay không. */
-function isOutboundCall(call) {
-  return call.direction === 'outbound'
-}
-
 /** Kiểm tra bản ghi CDR thuộc nhóm cuộc gọi nhỡ hay không. */
 function isMissedCall(call) {
-  return call.status === 'missed' || (call.direction === 'inbound' && !call.answered)
+  return getCallHistoryCategory(call) === 'missed'
 }
 
 /** Dùng nhãn gọi nhỡ khi chưa nghe máy, giữ chiều gọi cho các bản ghi còn lại. */
 function historyCallLabel(call) {
-  if (isMissedCall(call)) return t('historyUi.missedCall')
-  return t(isInboundCall(call) ? 'logic.history.inbound' : 'logic.history.outbound')
+  const category = getCallHistoryCategory(call)
+  return t(category === 'missed' ? 'historyUi.missedCall' : `logic.history.${category}`)
 }
 
-/** Dùng cùng phân loại với tab Nhỡ để chọn icon trước khi xét chiều gọi. */
+/** Chọn icon theo cùng nhóm với bộ lọc và bộ đếm. */
 function getHistoryCallIcon(call) {
-  if (isMissedCall(call)) return historyCallIcons.missed
-  return isInboundCall(call) ? historyCallIcons.inbound : historyCallIcons.outbound
+  return historyCallIcons[getCallHistoryCategory(call)]
 }
 
 /** Lọc lịch sử 7 ngày theo từ khóa để danh sách và số đếm tab dùng cùng một tập bản ghi. */
@@ -470,34 +460,20 @@ function computeSearchFilteredCalls() {
   return calls.value.filter(matchesHistorySearch)
 }
 
-/** Danh sách CDR đã qua tìm kiếm, dùng chung cho bảng và các bộ đếm tab. */
-const searchFilteredCalls = computed(computeSearchFilteredCalls)
-
-/** Đếm số lượng cuộc gọi theo từng tab trên tập dữ liệu khớp từ khóa. */
-function computeCallCounts() {
-  const list = searchFilteredCalls.value
-  return {
-    all: list.length,
-    incomings: list.filter(isInboundCall).length,
-    outgoings: list.filter(isOutboundCall).length,
-    missed: list.filter(isMissedCall).length,
+/** Chia các bản ghi đã qua tìm kiếm để số trên tab luôn khớp với số hàng hiển thị. */
+const callsByTab = computed(function groupHistoryByTab() {
+  const all = computeSearchFilteredCalls()
+  const groups = { all, inbound: [], outbound: [], missed: [] }
+  for (const call of all) {
+    groups[getCallHistoryCategory(call)].push(call)
   }
-}
-
-/** Bộ đếm hiển thị trên 4 tab lọc lịch sử cuộc gọi. */
-const counts = computed(computeCallCounts)
-
-/** Lọc tiếp danh sách CDR theo tab đang chọn (tất cả, gọi đến, gọi đi hoặc gọi nhỡ). */
-function computeFilteredCalls() {
-  const list = searchFilteredCalls.value
-  if (currentTab.value === 'incomings') return list.filter(isInboundCall)
-  if (currentTab.value === 'outgoings') return list.filter(isOutboundCall)
-  if (currentTab.value === 'missed') return list.filter(isMissedCall)
-  return list
-}
+  return groups
+})
 
 /** Danh sách cuộc gọi cuối cùng hiển thị trên giao diện lịch sử. */
-const filteredCalls = computed(computeFilteredCalls)
+const filteredCalls = computed(function getVisibleHistoryCalls() {
+  return callsByTab.value[currentTab.value]
+})
 
 /** Định dạng thời lượng cuộc gọi sang mm:ss thông qua HistoryService. */
 const formatDuration = (seconds) => {

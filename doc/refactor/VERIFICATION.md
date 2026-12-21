@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng vòng tải Admin và bộ lọc Lịch sử
+
+- Edge giữ phản hồi trạng thái Admin để kiểm tra vòng xoay 15 px nằm giữa nút, thay đổi góc xoay trong lúc chờ và được thay bằng icon Làm mới khi có kết quả.
+- CDR mẫu gồm gọi đi thành công, gọi đi bị từ chối, gọi đến đã nghe và gọi nhỡ. Ca kiểm thử xác nhận số hàng, số trên cả bốn tab, icon, kết quả sau khi tìm kiếm và bộ lọc đọc từ RAM.
+- 365 ca frontend, lint, kiến trúc, từ điển, định dạng và bản dựng đạt.
+
 ## Kiểm chứng Làm mới trạng thái trong Admin
 
 - Kiểm thử mở Thống kê, chờ 60 giây, chuyển trạng thái hiển thị của tab trình duyệt, bấm Làm mới thống kê và đổi site. Các thao tác này không gọi API trạng thái. Bấm nút riêng gửi đúng site và hiển thị số mới.

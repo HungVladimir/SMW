@@ -2901,10 +2901,13 @@ onUnmounted(cleanupAdminView)
 
 .admin-btn-icon,
 .admin-tab-icon {
-  display: block;
   width: 15px;
   height: 15px;
   flex-shrink: 0;
+}
+
+.admin-btn-icon.loading-indicator {
+  font-size: 15px;
 }
 
 .admin-btn-danger-outline {

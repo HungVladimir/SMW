@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Vòng tải Admin và bộ lọc Lịch sử
+
+- Nút tải Admin giữ căn giữa cho vòng xoay chung trong khi chờ phản hồi.
+- Lịch sử phân loại theo ba nhóm riêng: gọi đến đã nghe, gọi đi và gọi đến bị nhỡ. Danh sách, số trên tab, icon và bộ lọc của service dùng cùng một quy tắc.
+
 ## Làm mới trạng thái Admin theo yêu cầu
 
 - Phần Trạng thái hiện tại có nút Làm mới riêng. Lượt bấm đọc lại trạng thái Chatd của site đang chọn. Khi mở tab hoặc đổi site, phần này chờ người dùng bấm nút. Báo cáo theo ngày có nút riêng và vẫn tải khi mở tab.

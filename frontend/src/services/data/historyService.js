@@ -1,6 +1,6 @@
 import { localizedError, t, translateError } from '@/i18n/index.js'
 import { reactive } from 'vue'
-import { mapCallHistoryRecord } from '../../utils/callHistoryMapper.js'
+import { getCallHistoryCategory, mapCallHistoryRecord } from '../../utils/callHistoryMapper.js'
 import { userSessionState } from '../../state/sessionState.js'
 import {
   captureSessionContext,
@@ -59,21 +59,6 @@ function resolveHistoryLoadMessage(error) {
     return ['logic.history.loadTimedOut']
   }
   return ['logic.history.connectionFailed']
-}
-
-/** Kiểm tra bản ghi có phải cuộc gọi đến để lọc tab danh sách lịch sử. */
-function isInboundRecord(record) {
-  return record.direction === 'inbound'
-}
-
-/** Kiểm tra bản ghi có phải cuộc gọi đi để lọc tab danh sách lịch sử. */
-function isOutboundRecord(record) {
-  return record.direction === 'outbound'
-}
-
-/** Kiểm tra bản ghi có phải cuộc gọi nhỡ (trạng thái missed hoặc gọi đến chưa bắt máy). */
-function isMissedRecord(record) {
-  return record.status === 'missed' || (record.direction === 'inbound' && !record.answered)
 }
 
 /** So sánh hai bản ghi CDR theo thời gian giảm dần để bản ghi mới nhất hiển thị đầu tiên. */
@@ -374,16 +359,15 @@ export class HistoryService {
       return timestamp >= cutoffMs && timestamp < endMs
     }
     const scopedList = list.filter(matchesRange)
-    if (tab === 'inbound' || tab === 'incomings') {
-      return scopedList.filter(isInboundRecord)
+    // Giữ tên tab cũ của service và dùng chung cách phân loại với giao diện.
+    const category = { incomings: 'inbound', outgoings: 'outbound' }[tab] || tab
+    if (!['inbound', 'outbound', 'missed'].includes(category)) return scopedList
+
+    /** Chỉ nhận bản ghi thuộc nhóm đã chọn sau khi lọc theo mốc ngày. */
+    function matchesCategory(record) {
+      return getCallHistoryCategory(record) === category
     }
-    if (tab === 'outbound' || tab === 'outgoings') {
-      return scopedList.filter(isOutboundRecord)
-    }
-    if (tab === 'missed') {
-      return scopedList.filter(isMissedRecord)
-    }
-    return scopedList
+    return scopedList.filter(matchesCategory)
   }
 
   /**
