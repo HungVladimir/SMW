@@ -259,11 +259,16 @@ function getNotifiableIncomingCall() {
     : null
 }
 
+/** Dùng cùng mã SIP với luồng nhận cuộc gọi để nhận ra sự kiện lặp dù SDK đổi object phiên. */
+function getNotificationSipId(session) {
+  return callService.getSipSessionId(session)
+}
+
 const {
   status: callNotificationStatus,
   requesting: requestingCallNotifications,
   toggle: toggleCallNotifications,
-} = useIncomingCallNotification(getNotifiableIncomingCall)
+} = useIncomingCallNotification(getNotifiableIncomingCall, getNotificationSipId)
 
 /** Chỉ đo lượt Web sau khi mở được giao diện gọi, bỏ qua Admin và màn chọn site. */
 function canRecordWebUsage() {

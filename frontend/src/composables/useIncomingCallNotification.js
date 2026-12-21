@@ -50,7 +50,7 @@ function waitForWorker(registration) {
 }
 
 /** Theo dõi cuộc gọi trong tab đã đăng nhập, gửi tối đa một banner cho mỗi lần đổ chuông. */
-export function useIncomingCallNotification(getIncomingCall) {
+export function useIncomingCallNotification(getIncomingCall, getSipId) {
   const preference = ref(readPreference())
   const status = ref('unsupported')
   const requesting = ref(false)
@@ -60,6 +60,7 @@ export function useIncomingCallNotification(getIncomingCall) {
   let mounted = false
   let pageHidden = false
   let ring = null
+  let lastAnnouncement = null
 
   /** Kiểm tra quyền và API thông báo, kể cả khi trình duyệt không hỗ trợ worker. */
   function syncStatus() {
@@ -105,6 +106,7 @@ export function useIncomingCallNotification(getIncomingCall) {
     if (ring?.banner) {
       ring.banner.onclick = null
       ring.banner.onerror = null
+      ring.banner.onshow = null
       ring.banner.close()
       ring.banner = null
     }
@@ -120,7 +122,8 @@ export function useIncomingCallNotification(getIncomingCall) {
 
   /** Giữ đồng nhất theo SIP session khi tên người gọi hoặc danh sách nhóm vừa được bổ sung. */
   function getIdentity(incoming) {
-    return incoming?.rawSession || incoming?.session || incoming
+    const session = incoming?.rawSession || incoming?.session
+    return session ? getSipId?.(session) || session : incoming
   }
 
   /** Hiện banner từ tab hiện tại để trình duyệt có thể focus lại tab khi người dùng bấm. */
@@ -132,6 +135,14 @@ export function useIncomingCallNotification(getIncomingCall) {
     })
     callRing.banner = banner
 
+    /** Ghi số mili giây từ lúc gửi đến khi trình duyệt báo banner trực tiếp đã hiện. */
+    banner.onshow = function reportTabBannerShown() {
+      logger.info('SYSTEM', 'Trình duyệt báo đã hiện banner cuộc gọi', {
+        mode: 'tab',
+        elapsedMs: Math.round(performance.now() - callRing.sentAt),
+      })
+    }
+
     /** Giữ cú bấm trong tab hiện có và bỏ qua sự kiện đến sau khi cuộc gọi đã kết thúc. */
     banner.onclick = function focusIncomingTab(event) {
       // Chỉ yêu cầu focus cửa sổ của tab này, tránh để cú bấm kích hoạt thêm hành động mặc định.
@@ -141,10 +152,14 @@ export function useIncomingCallNotification(getIncomingCall) {
         !pageHidden &&
         ring === callRing &&
         callRing.banner === banner &&
+        !callRing.clicked &&
         getIdentity(getIncomingCall()) === callRing.identity &&
         preference.value &&
         callRing.expiresAt > Date.now()
       ) {
+        callRing.clickedAt = performance.now()
+        callRing.clicked = true
+        logger.info('SYSTEM', 'Đã bấm banner, yêu cầu mở tab cuộc gọi', { mode: 'tab' })
         window.focus()
       }
       banner.close()
@@ -155,6 +170,7 @@ export function useIncomingCallNotification(getIncomingCall) {
       if (ring !== callRing || callRing.banner !== banner) return
       closeBanner()
       callRing.id = null
+      if (lastAnnouncement === callRing) lastAnnouncement = null
       markNotificationUnavailable(new Error('Trình duyệt từ chối hiện banner từ tab'))
     }
   }
@@ -165,19 +181,30 @@ export function useIncomingCallNotification(getIncomingCall) {
     syncStatus()
     const incoming = getIncomingCall()
     const identity = getIdentity(incoming)
+    const foreground = document.visibilityState === 'visible' && document.hasFocus()
     if (ring?.identity !== identity) {
       closeBanner()
       ring = incoming && { identity, expiresAt: Date.now() + INCOMING_RING_TIMEOUT_MS }
     }
-    if (
-      !ring ||
-      status.value !== 'on' ||
-      (document.visibilityState === 'visible' && document.hasFocus())
-    ) {
+    if (foreground && ring?.clickedAt != null) {
+      logger.info('SYSTEM', 'Tab SmartCall đã lấy lại tiêu điểm', {
+        mode: 'tab',
+        elapsedMs: Math.round(performance.now() - ring.clickedAt),
+      })
+      ring.clickedAt = null
+    }
+    if (!ring || status.value !== 'on' || foreground) {
       closeBanner()
       return
     }
-    if (ring.id || ring.expiresAt <= Date.now()) return
+    const now = Date.now()
+    // Cùng nhánh SIP có thể được SDK báo lại sau lúc state đã dọn; không dựng banner thứ hai.
+    if (
+      ring.id ||
+      ring.expiresAt <= now ||
+      (lastAnnouncement?.identity === identity && lastAnnouncement.expiresAt > now)
+    )
+      return
 
     try {
       const extension = normalizeExtension(incoming.extension || incoming.number)
@@ -190,6 +217,7 @@ export function useIncomingCallNotification(getIncomingCall) {
       const body = name
         ? t('incomingUi.notificationCaller', { name })
         : t('incomingUi.notificationBody')
+      ring.sentAt = performance.now()
       // Worker đã bị thay thế không còn nhận lời nhắn; thử hiện từ tab để cuộc gọi vẫn có banner.
       if (readyWorker && readyWorker.state !== 'redundant') {
         try {
@@ -210,10 +238,32 @@ export function useIncomingCallNotification(getIncomingCall) {
       }
       if (!ring.worker) showTabBanner(ring, id, title, body)
       ring.id = id
+      lastAnnouncement = ring
+      logger.info('SYSTEM', 'Đã gửi banner cuộc gọi tới trình duyệt', {
+        mode: ring.worker ? 'worker' : 'tab',
+      })
     } catch (error) {
       // Lỗi banner không đổi phiên gọi. Cho phép bật lại trong Cài đặt.
       markNotificationUnavailable(error)
     }
+  }
+
+  /** Nhận thời gian xử lý từ worker hiện tại, bỏ qua phản hồi đã thuộc cuộc gọi cũ. */
+  function handleWorkerTiming(event) {
+    const { data, source } = event
+    if (
+      source !== readyWorker ||
+      data?.type !== 'incoming-call:timing' ||
+      !ring?.id ||
+      ring.id !== data.id ||
+      !Number.isFinite(data.elapsedMs)
+    )
+      return
+    const details = { mode: 'worker', elapsedMs: data.elapsedMs }
+    if (data.stage === 'show')
+      logger.info('SYSTEM', 'Worker đã gửi banner cho trình duyệt', details)
+    if (data.stage === 'focus')
+      logger.info('SYSTEM', 'Worker đã đưa tab SmartCall lên trước', details)
   }
 
   /** Ghi lỗi phát banner để người dùng có thể thử bật lại từ Cài đặt. */
@@ -280,6 +330,7 @@ export function useIncomingCallNotification(getIncomingCall) {
     mounted = true
     syncStatus()
     if (status.value === 'on') prepareWorker()
+    navigator.serviceWorker?.addEventListener?.('message', handleWorkerTiming)
     document.addEventListener('visibilitychange', syncBanner)
     window.addEventListener('focus', syncBanner)
     window.addEventListener('blur', syncBanner)
@@ -292,6 +343,7 @@ export function useIncomingCallNotification(getIncomingCall) {
   function stop() {
     mounted = false
     hidePage()
+    navigator.serviceWorker?.removeEventListener?.('message', handleWorkerTiming)
     document.removeEventListener('visibilitychange', syncBanner)
     window.removeEventListener('focus', syncBanner)
     window.removeEventListener('blur', syncBanner)
@@ -299,7 +351,8 @@ export function useIncomingCallNotification(getIncomingCall) {
     window.removeEventListener('pageshow', resumePage)
   }
 
-  watch(getIncomingCall, syncBanner)
+  // Sự kiện SIP đã cập nhật state; gửi banner trước khi render modal hoặc tra hồ sơ bất đồng bộ.
+  watch(getIncomingCall, syncBanner, { flush: 'sync' })
   onMounted(start)
   onUnmounted(stop)
   return { status, requesting, toggle }

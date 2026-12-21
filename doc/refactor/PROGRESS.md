@@ -17,6 +17,7 @@
 - Dọn banner khi hết đổ chuông, quay về tab, đóng trang hoặc tắt thông báo. Service Worker chỉ xử lý banner và chọn tab hiện có, không chặn request hay tạo phiên gọi.
 - Quyền và lựa chọn Bật được lưu ngay trong Cài đặt. Khi trình duyệt từ chối đăng ký Service Worker, SmartCall thử hiện banner trực tiếp từ tab đang đổ chuông. Console ghi lỗi worker để kiểm tra HTTPS hoặc tệp tĩnh lúc triển khai.
 - Chuẩn bị worker từ lúc mở trang hoặc bật thông báo. Nếu có cuộc gọi trong lúc worker chưa sẵn sàng, hiện banner từ tab ngay và không tải ảnh cho banner đó. Cú bấm banner trực tiếp chặn hành động mặc định và chỉ yêu cầu focus cửa sổ đang có cuộc gọi.
+- Gửi banner ngay khi trạng thái SIP báo đổ chuông và bỏ ảnh tải qua mạng cả trên luồng worker. Trong cùng khoảng đổ chuông, mã SIP đã phát banner được giữ để sự kiện lặp không hiện lần hai. Console ghi mốc SDK nhận cuộc gọi, gửi banner, phản hồi trình duyệt và lấy lại tiêu điểm để phân biệt bước nào đến chậm.
 
 ## Xác minh liên hệ gần đây
 
