@@ -831,6 +831,8 @@
     }
   },
   "navigationUi": {
+    "admin": "관리자",
+    "openAdmin": "새 탭에서 관리자 페이지 열기",
     "calls": "통화 및 연락처",
     "creditsLabel": "개발",
     "groups": "그룹 통화",

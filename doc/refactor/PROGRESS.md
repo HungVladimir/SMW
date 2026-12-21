@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Lối tắt Quản trị trong màn hình gọi
+
+- Thanh điều hướng có mục Quản trị dưới Lịch sử cuộc gọi cho phiên Web được backend xác nhận có vai trò `admin` hoặc `super_admin`. Backend lấy email từ phiên Single ID, đối chiếu bảng `admin_users` và chỉ trả quyền hiển thị nếu tài khoản có UUID liên kết. Frontend kiểm tra UUID khớp phiên gọi trước khi hiện mục.
+- Lối tắt mở `/admin` trong tab mới. Trang quản trị dùng luồng Single ID và kiểm tra quyền ở backend như trước. Lỗi tra quyền hoặc phiên Single ID hết hạn khi tải màn gọi làm lối tắt ẩn, người dùng vẫn dùng màn gọi theo phiên hiện tại.
+
 ## Tổng tài khoản theo ngày và căn phím số 1
 
 - Backend lưu mẫu tổng tài khoản V1 và V3 vào dòng ngày/site hiện có của `usage_daily`, mỗi 5 phút và thêm một lần ngay trước nửa đêm Việt Nam. Mỗi dòng giữ mẫu mới nhất trong ngày. Tác vụ chạy cả khi Admin đóng và bước chốt hoạt động vẫn giữ nguyên dữ liệu tài khoản đã ghi.

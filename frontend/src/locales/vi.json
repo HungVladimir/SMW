@@ -831,6 +831,8 @@
     }
   },
   "navigationUi": {
+    "admin": "Quản trị",
+    "openAdmin": "Mở trang quản trị trong tab mới",
     "calls": "Gọi điện & Danh bạ",
     "creditsLabel": "Phát triển bởi",
     "groups": "Gọi nhóm",

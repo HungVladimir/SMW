@@ -81,6 +81,11 @@ export async function requestSingleId(path, options = {}, context = captureSessi
   return data
 }
 
+/** Đọc quyền hiển thị lối tắt Admin của phiên Web bằng cookie Single ID hiện hành. */
+export function fetchAdminShortcutAccess(signal) {
+  return requestSingleId('admin-access', { signal })
+}
+
 /** Tải danh sách site tổng đài công khai; trả rỗng an toàn nếu backend/mock cũ trả 404. */
 export async function fetchPublicSites() {
   const response = await globalThis.fetch('/api/sites', {

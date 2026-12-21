@@ -1,5 +1,10 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng lối tắt Quản trị
+
+- Backend kiểm tra phiên Web hợp lệ của cả hai vai trò, nhân viên thường, email lấy từ hồ sơ Single ID, tài khoản chuyển site đang chờ và phiên Admin độc lập. Gọi API lối tắt không cấp cookie phiên Admin.
+- Frontend kiểm tra lối tắt chỉ hiện sau khi backend xác nhận UUID, dùng `_blank` và `noopener noreferrer`, rồi ẩn khi phiên gọi bị thu hồi. 196 ca backend và 363 ca frontend đạt. Định dạng, lint, kiểm tra kiến trúc, từ điển và bản dựng Vite đạt.
+
 ## Kiểm chứng tổng tài khoản theo ngày và phím số 1
 
 - PostgreSQL/PGlite kiểm tra ngày thiếu mẫu, site có 0 tài khoản, cộng V1 và V3 khi cả hai có số, giữ giá trị đã lưu trước lượt ghi cũ đến muộn, và giữ tổng tài khoản khi chốt hoạt động bổ sung. Báo cáo thử cho hôm qua 500 và hôm nay 600. Kiểm tra lịch ghi gần nửa đêm theo giờ Việt Nam.

@@ -14,6 +14,20 @@
           <span>{{ t('navigationUi.history') }}</span>
         </router-link>
       </li>
+
+      <li v-if="showAdminShortcut">
+        <router-link
+          to="/admin"
+          class="nav-btn"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="t('navigationUi.openAdmin')"
+          :title="t('navigationUi.openAdmin')"
+        >
+          <UiIcon name="lock" class="icon" />
+          <span>{{ t('navigationUi.admin') }}</span>
+        </router-link>
+      </li>
     </ul>
 
     <div class="sidebar-footer">
@@ -32,6 +46,8 @@
 import '@/assets/shell-theme.css'
 import { APP_BRAND, t } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
+
+defineProps({ showAdminShortcut: Boolean })
 </script>
 
 <style scoped>

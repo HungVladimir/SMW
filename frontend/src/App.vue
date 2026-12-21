@@ -14,7 +14,7 @@
       />
 
       <div class="app-body">
-        <AppSidebar />
+        <AppSidebar :show-admin-shortcut="showAdminShortcut && !loggingOut" />
 
         <main class="app-content">
           <router-view v-slot="{ Component }">
@@ -106,6 +106,7 @@ import { useIncomingCallNotification } from '@/composables/useIncomingCallNotifi
 import { t } from '@/i18n/index.js'
 import { isWazoUserUuid, resolveCallParticipantName } from '@/utils/contactMapper.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
+import { fetchAdminShortcutAccess } from '@/services/auth/singleIdApi.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -116,6 +117,7 @@ const showSettings = ref(false)
 const loggingOut = ref(false)
 const showKickedModal = ref(false)
 const showSiteSelector = ref(false)
+const showAdminShortcut = ref(false)
 const availableSites = ref([])
 const defaultSiteKey = ref('')
 let unmounted = false
@@ -251,6 +253,44 @@ function checkStandalonePage() {
 }
 /** Phân biệt nhóm route công khai/quản trị độc lập với các màn hình nội bộ cần phiên Wazo. */
 const isStandalonePage = computed(checkStandalonePage)
+
+/** Chỉ kiểm tra quyền sau khi đã mở giao diện gọi cho một UUID xác định. */
+function getAdminShortcutUser() {
+  if (!isLoggedIn.value || loggingOut.value || isStandalonePage.value) return ''
+  return userSessionState.userUuid
+}
+
+/** Ẩn lối tắt khi đổi phiên, chỉ hiện theo phản hồi khớp UUID của tab gọi đang hoạt động. */
+async function refreshAdminShortcut(userUuid, _previousUuid, onCleanup) {
+  showAdminShortcut.value = false
+  if (!userUuid) return
+  const request = new AbortController()
+  const context = captureSessionContext()
+
+  /** Hủy tra quyền khi rời giao diện gọi, đăng xuất hoặc đổi tài khoản trong lúc chờ. */
+  function cancelShortcutRequest() {
+    request.abort()
+  }
+
+  onCleanup(cancelShortcutRequest)
+  try {
+    const access = await fetchAdminShortcutAccess(
+      AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
+    )
+    // Lượt tra cũ không được hiện nút cho một người khác sau khi chuyển tài khoản.
+    if (
+      request.signal.aborted ||
+      !isSessionContextCurrent(context) ||
+      getAdminShortcutUser() !== userUuid
+    )
+      return
+    showAdminShortcut.value = access?.can_open_admin === true && access.wazo_user_uuid === userUuid
+  } catch {
+    // Quyền chưa xác nhận thì giữ lối tắt ẩn và tiếp tục sử dụng màn gọi.
+  }
+}
+
+watch(getAdminShortcutUser, refreshAdminShortcut)
 
 /** Lấy cuộc gọi của tab đang đăng nhập, bỏ qua các trang nằm ngoài phiên gọi. */
 function getNotifiableIncomingCall() {

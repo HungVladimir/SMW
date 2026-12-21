@@ -831,6 +831,8 @@
     }
   },
   "navigationUi": {
+    "admin": "Admin",
+    "openAdmin": "Open administration in a new tab",
     "calls": "Calls & Directory",
     "creditsLabel": "Developed by",
     "groups": "Group calls",

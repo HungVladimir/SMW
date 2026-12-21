@@ -360,6 +360,31 @@ async def require_session(request: Request, csrf: bool = False):
     return session
 
 
+# Chỉ trả khả năng hiện lối tắt từ hồ sơ Single ID của phiên Web, không cấp phiên quản trị.
+@auth_router.get("/admin-access")
+async def web_admin_access(request: Request):
+    session = await require_session(request)
+    store = request.app.state.store
+    email = (session.get("profile") or {}).get("email")
+    admin = await store.get_active_admin_by_email(email)
+    if (admin or {}).get("role") not in ("admin", "super_admin"):
+        return {"can_open_admin": False}
+
+    # Đối chiếu UUID để cookie Single ID dùng chung không làm hiện lối tắt trong tab gọi của tài khoản khác.
+    assignment = await store.get_site_assignment(session["identity"])
+    if assignment:
+        user_uuid = assignment.get("user_uuid") if assignment.get("status") == "active" else None
+    else:
+        settings = request.app.state.settings
+        selected_key = str(session.get("selected_site") or "").strip().lower()
+        site = settings.site_by_key(selected_key) or settings.default_site_config()
+        mapping = await store.mapping(session["identity"], site.tenant_uuid) if site.tenant_uuid else None
+        user_uuid = (mapping or {}).get("user_uuid")
+    if not user_uuid:
+        return {"can_open_admin": False}
+    return {"can_open_admin": True, "wazo_user_uuid": user_uuid}
+
+
 # Báo sự cố thiết bị từ Web sau xác thực phiên và CSRF; không thu thập payload hay định danh thiết bị.
 @auth_router.post("/incidents", status_code=204)
 async def report_client_incident(body: ClientIncidentRequest, request: Request):
