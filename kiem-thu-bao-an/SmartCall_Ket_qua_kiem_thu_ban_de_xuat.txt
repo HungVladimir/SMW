@@ -1,0 +1,31 @@
+SmartCall | Kết quả kiểm thử bản đề xuất bảo an
+Thời điểm chạy: 2026-12-21 08:41:27 +07:00
+Phạm vi: bộ test fixture cục bộ của kiem-thu-bao-an.
+Mã khắc phục lấy từ thư mục đề xuất, phần phụ thuộc dùng workspace.
+Không kết nối dịch vụ công ty. APK, tổng đài và dữ liệu xác thực sử dụng mô phỏng trong các ca liên quan.
+Lệnh: python -X utf8 kiem-thu-bao-an/test_candidate.py -v
+Mã thoát: 0
+
+test_account_credentials_are_separated (__main__.CandidateTests.test_account_credentials_are_separated) ... ok
+test_android_transfer_requires_admin (__main__.CandidateTests.test_android_transfer_requires_admin) ... ok
+test_apk_policy (__main__.CandidateTests.test_apk_policy) ... ok
+test_avatar_policy (__main__.CandidateTests.test_avatar_policy) ... [HTTP 401] GET /api/v1/avatar -> code=- message=Unauthorized
+[HTTP 401] GET /api/v1/avatar -> code=- message=Unauthorized
+[HTTP 404] GET /api/v1/avatar -> code=- message=File not found
+ok
+test_payload_time_window (__main__.CandidateTests.test_payload_time_window) ... ok
+test_shared_approval_gate (__main__.CandidateTests.test_shared_approval_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.359s
+
+OK
+
+SHA-256 của bộ test và các file chính được dùng khi chạy
+ce1fa528b88076648b836d61d47b7ea56cdf35cc349bbd60e620d606a7c7b9ac  kiem-thu-bao-an/test_candidate.py
+02faea18e5f373fe20e485c28a9677d7717963a4bf27cf127b57f1b07dd36951  backend/payload_crypto.py
+a5f0db366dee4e51772ebb0ae52651001f2dede43b3be093ae956a20b5389838  kiem-thu-bao-an/files/backend/config.py
+24063e386fb57d3a14dd59936513acc32c5b69cf9187ed8740a86a7b224a3e70  kiem-thu-bao-an/files/backend/main.py
+2bb440f0b6193986f41f64615af48242aa00995d12922980ef8621cd8cb53d35  kiem-thu-bao-an/files/backend/wazo.py
+ed6c7712c2e583b31a843e92fa7508285a8f66a8d761163a0521d636cda210e2  kiem-thu-bao-an/files/backend/avatar.py
+9f3ef571f598d506039a5e1d80cf2986c79c8cceb2ad7a23f95dd27538ad7da8  kiem-thu-bao-an/files/backend/releases.py
