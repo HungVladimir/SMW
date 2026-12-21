@@ -432,6 +432,8 @@ Event tới trước Promise call được giữ tạm và chỉ phát lại khi
 
 Người dùng nhập số trên `DialerPanel` rồi bấm Gọi; bấm nút gọi ở liên hệ trong `DirectoryPanel`; gọi một nhóm đã lưu ở `CallGroupsView`; hoặc bấm gọi lại ở `HistoryView`. Những màn hình khác điều hướng sang `/calls` với query (`number`, `autocall`, ...) để `CallsView` bắt đầu thao tác, không tự tạo một `CallService` khác.
 
+Để nhận banner khi đang dùng tab khác, thu nhỏ Chrome/Edge hoặc làm việc ở ứng dụng khác trên Windows, bật **Thông báo cuộc gọi trên Windows** trong Cài đặt và cấp quyền cho trang. `useIncomingCallNotification` đọc cuộc gọi đang đổ chuông từ App và gửi thông báo qua `frontend/public/incoming-call-worker.js`. Worker lấy ID tab từ nguồn gửi do trình duyệt xác nhận và khi người dùng bấm banner, đưa đúng tab đó lên trước để hiện `IncomingCallModal`. Trang triển khai cần HTTPS và phục vụ `incoming-call-worker.js` như file JavaScript tĩnh cùng origin. Bật banner của trình duyệt trong Windows khi kiểm thử. SmartCall cần còn mở và còn kết nối cuộc gọi.
+
 `DialerPanel` nhận `modelValue`/`contact`/`isCalling`/`isDialing` qua props. Khi bấm phím, nó emit `digit`; khi bấm Gọi, nó emit `dial`. `CallsView` nhận sự kiện và `handleDial` gọi `callService.startCall(targetExtension)`. Service gọi là nơi kiểm tra nghiệp vụ cuối cùng.
 
 Khi người dùng ngừng gõ khoảng 300 ms, `CallsView` tra đúng máy lẻ qua `ContactService`, kể cả khi người nhận nằm ngoài trang danh bạ đang mở. Bàn phím, danh bạ và modal mời người dùng chung chấm xanh khi đã xác nhận liên hệ đang kết nối (kể cả khi đang bận ở cuộc gọi khác). Chấm xám dùng khi ngoại tuyến hoặc khi chưa xác nhận được kết nối.

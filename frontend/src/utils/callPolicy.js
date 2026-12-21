@@ -1,6 +1,7 @@
 import { t } from '@/i18n/index.js'
 
 const CALL_ROSTER_SLOT_LIMIT = 4
+export const INCOMING_RING_TIMEOUT_MS = 30_000
 
 /** Chia hàng danh sách cuộc gọi thành tối đa bốn ô, dành ô cuối cho nút +N khi có người bị ẩn. */
 export function getCallRosterPreview(members) {

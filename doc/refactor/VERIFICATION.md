@@ -1,5 +1,18 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng âm thanh và nhãn cuộc gọi nhỡ
+
+- Kiểm tra mic mặc định và mic đã chọn đều yêu cầu tự cân mức thu. Khởi tạo thiết bị phát đặt âm lượng của SDK ở `1`. Ca nghe máy khi bên gọi hủy vẫn giải phóng track mic.
+- Kiểm tra ba CDR gồm cuộc gọi nhỡ, cuộc gọi đến đã nghe và cuộc gọi đi bị từ chối. Chỉ cuộc gọi nhỡ có lớp chữ đỏ và nhãn riêng. Giờ gọi và thời lượng vẫn nằm ở cột phải.
+- 361 ca kiểm thử frontend đạt. Kiểm tra lint, kiến trúc, từ điển, định dạng và bản dựng Vite đều đạt.
+- Chưa đo âm lượng thực tế trên tai nghe của người dùng. Để đối chiếu, thử nghe một cuộc gọi đến và thực hiện một cuộc gọi đi trên thiết bị đang nghe nhỏ.
+
+## Kiểm chứng thông báo cuộc gọi trên Windows
+
+- Kiểm tra bốn ca cho phép theo thao tác người dùng, chỉ hiện một banner mỗi cuộc gọi, bỏ qua yêu cầu đến sau khi cuộc gọi kết thúc và chỉ focus đúng tab gốc trong mô phỏng nhiều tab. Worker bỏ qua lượt bấm đã hết hạn hoặc khi tab gốc đã đóng.
+- 359 test frontend, lint, kiến trúc, i18n, định dạng và bản dựng Vite đều đạt. Edge headless đã đăng ký worker từ bản build và xác nhận tạo, đóng được thông báo qua API trình duyệt.
+- Để kiểm tra thao tác thực tế, bật thông báo trong Cài đặt, chuyển sang một ứng dụng khác rồi nhận cuộc gọi. Bấm banner khi còn đổ chuông và kiểm tra trình duyệt đưa đúng tab SmartCall lên trước cùng popup Nghe / Từ chối. Chưa kiểm tra thao tác này trên Windows với máy chủ công ty.
+
 ## Kiểm chứng Liên hệ gần đây và Yêu thích sau khi xóa tài khoản hoặc máy lẻ
 
 - Kiểm tra một lô gồm UUID đã xóa, tài khoản mất máy lẻ và tài khoản còn tồn tại. Phản hồi lỗi giữ danh sách hiện có. Phản hồi thành công gỡ đúng mục, cập nhật máy lẻ mới và giữ liên hệ được chọn trong lúc đang chờ. Sau khi xóa cache RAM, danh sách vẫn đọc đúng từ bộ nhớ trình duyệt.

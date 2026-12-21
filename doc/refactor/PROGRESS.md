@@ -1,5 +1,15 @@
 # Nhật ký refactor SmartCall Web
 
+## Mức âm thanh Web và nhãn cuộc gọi nhỡ
+
+- Tăng chuông đến và tiếng chờ gọi đi. Luồng giọng thoại chính và thẻ phát dự phòng dùng mức `1` của trình phát Web. Khi xin mic, Web đề nghị trình duyệt tự cân mức thu nếu thiết bị hỗ trợ. Âm lượng thiết bị và bộ trộn Windows do người dùng điều khiển.
+- Lịch sử dùng nhãn **Cuộc gọi nhỡ** và màu đỏ cho tên, bộ phận và nhãn của dòng gọi nhỡ. Nền thẻ, chiều gọi trong dữ liệu và bộ lọc vẫn theo quy tắc hiện hành.
+
+## Banner cuộc gọi đến trên Windows
+
+- Thêm lựa chọn thông báo trong Cài đặt. Khi tab SmartCall mất tiêu điểm và nhận cuộc gọi, tab gửi một banner hệ thống qua Service Worker. Bấm banner chỉ đưa đúng cửa sổ và tab đã gửi banner lên trước, sau đó sử dụng popup Nghe máy và Từ chối của phiên đang có.
+- Dọn banner khi hết đổ chuông, quay về tab, đóng trang hoặc tắt thông báo. Service Worker chỉ xử lý banner và chọn tab hiện có, không chặn request hay tạo phiên gọi.
+
 ## Xác minh liên hệ gần đây
 
 - Màn Gọi điện và Danh bạ xác minh tối đa 10 UUID khi mở lại danh sách Gần đây hoặc lấy lại focus. Backend trả hồ sơ trong site của phiên hiện tại. Nếu tài khoản đã xóa, chuyển site hoặc mất máy lẻ, mục đó được gỡ khỏi danh sách và bộ nhớ trình duyệt sau phản hồi hợp lệ. Khi đọc lỗi, danh sách hiện có được giữ để thử lại ở lượt sau.

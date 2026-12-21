@@ -28,7 +28,13 @@
         </main>
       </div>
 
-      <SettingsModal :is-open="showSettings" @close="showSettings = false" />
+      <SettingsModal
+        :is-open="showSettings"
+        :notification-status="callNotificationStatus"
+        :notification-requesting="requestingCallNotifications"
+        @toggle-notifications="toggleCallNotifications"
+        @close="showSettings = false"
+      />
 
       <IncomingCallModal
         :is-open="showIncomingModal"
@@ -96,6 +102,7 @@ import SiteSelectorShell from '@/components/common/SiteSelectorShell.vue'
 import IncomingCallModal from '@/components/call/IncomingCallModal.vue'
 import LanguageSelector from '@/components/common/LanguageSelector.vue'
 import { useWebUsage } from '@/composables/useWebUsage.js'
+import { useIncomingCallNotification } from '@/composables/useIncomingCallNotification.js'
 import { t } from '@/i18n/index.js'
 import { isWazoUserUuid, resolveCallParticipantName } from '@/utils/contactMapper.js'
 import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/sessionScope.js'
@@ -244,6 +251,19 @@ function checkStandalonePage() {
 }
 /** Phân biệt nhóm route công khai/quản trị độc lập với các màn hình nội bộ cần phiên Wazo. */
 const isStandalonePage = computed(checkStandalonePage)
+
+/** Lấy cuộc gọi của tab đang đăng nhập, bỏ qua các trang nằm ngoài phiên gọi. */
+function getNotifiableIncomingCall() {
+  return isLoggedIn.value && !loggingOut.value && !isStandalonePage.value
+    ? callState.incomingCall
+    : null
+}
+
+const {
+  status: callNotificationStatus,
+  requesting: requestingCallNotifications,
+  toggle: toggleCallNotifications,
+} = useIncomingCallNotification(getNotifiableIncomingCall)
 
 /** Chỉ đo lượt Web sau khi mở được giao diện gọi, bỏ qua Admin và màn chọn site. */
 function canRecordWebUsage() {

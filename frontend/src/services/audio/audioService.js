@@ -6,6 +6,10 @@
 
 import { logger } from '../common/loggerService.js'
 
+// Chuông đến ghép hai sóng, mỗi sóng tối đa 0.5 để tổng không vượt biên độ 1.
+const INCOMING_RING_GAIN = 0.5
+const OUTGOING_RINGBACK_GAIN = 0.3
+
 /** Bỏ qua lỗi phát tiếng phím để người dùng vẫn có thể nhập số. */
 function ignoreKeypadPlaybackError() {
   /* Autoplay hoặc thiết bị audio lỗi chỉ làm mất tiếng phím cục bộ. */
@@ -97,8 +101,8 @@ class CallToneService {
 
         // Tăng/giảm âm lượng mềm (fade in / fade out) để không bị tiếng "bụp"
         gainNode.gain.setValueAtTime(0, ctx.currentTime)
-        gainNode.gain.linearRampToValueAtTime(0.25, ctx.currentTime + 0.1)
-        gainNode.gain.setValueAtTime(0.25, ctx.currentTime + 1.5)
+        gainNode.gain.linearRampToValueAtTime(INCOMING_RING_GAIN, ctx.currentTime + 0.1)
+        gainNode.gain.setValueAtTime(INCOMING_RING_GAIN, ctx.currentTime + 1.5)
         gainNode.gain.linearRampToValueAtTime(0, ctx.currentTime + 1.6)
 
         osc1.connect(gainNode)
@@ -202,8 +206,8 @@ class CallToneService {
       osc.frequency.setValueAtTime(425, ctx.currentTime) // 425 Hz tiêu chuẩn ITU-T
 
       gain.gain.setValueAtTime(0, ctx.currentTime)
-      gain.gain.linearRampToValueAtTime(0.15, ctx.currentTime + 0.05)
-      gain.gain.setValueAtTime(0.15, ctx.currentTime + 0.95)
+      gain.gain.linearRampToValueAtTime(OUTGOING_RINGBACK_GAIN, ctx.currentTime + 0.05)
+      gain.gain.setValueAtTime(OUTGOING_RINGBACK_GAIN, ctx.currentTime + 0.95)
       gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 1.0)
 
       osc.connect(gain)

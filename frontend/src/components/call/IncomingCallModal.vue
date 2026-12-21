@@ -144,7 +144,7 @@ import UserAvatar from '@/components/common/UserAvatar.vue'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { callToneService } from '@/services/audio/audioService.js'
 import { getAvatarInitials, getAvatarColor } from '@/utils/avatar.js'
-import { getCallRosterPreview } from '@/utils/callPolicy.js'
+import { getCallRosterPreview, INCOMING_RING_TIMEOUT_MS } from '@/utils/callPolicy.js'
 
 const props = defineProps({
   isOpen: {
@@ -254,7 +254,7 @@ function handleIncomingModalVisibility(isModalOpen) {
     hasActiveRingtone = true
     callToneService.startIncomingRingtone()
     // Tự động chuyển thành cuộc gọi nhỡ nếu đổ chuông quá 30 giây.
-    ringTimer = setTimeout(handleTimeout, 30000)
+    ringTimer = setTimeout(handleTimeout, INCOMING_RING_TIMEOUT_MS)
   } else {
     clearIncomingRingState()
     closeMemberList()

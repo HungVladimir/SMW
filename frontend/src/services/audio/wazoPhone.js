@@ -1,6 +1,8 @@
 import { localizedError, t, translateError } from '@/i18n/index.js'
 import { logger } from '../common/loggerService.js'
 
+const MAX_CALL_OUTPUT_VOLUME = 1
+
 /** Trình duyệt dùng chuỗi rỗng để chọn đầu ra mặc định của hệ thống. */
 function normalizeSpeakerId(deviceId) {
   return deviceId && deviceId !== 'default' ? deviceId : ''
@@ -40,10 +42,12 @@ export class PhoneAdapter {
     this.activeSpeakerId = ''
   }
 
-  /** Dùng cùng thiết bị ghi âm cho bước kiểm tra và cấu hình thoại của SDK. */
+  /** Dùng cùng thiết bị ghi âm và đề nghị trình duyệt tự cân mức mic khi kiểm tra và gọi. */
   getCallMediaConstraints(microphoneId) {
     const mic = microphoneId || localStorage.getItem('smartcall_selected_mic') || 'default'
-    return { audio: mic === 'default' ? true : { deviceId: { exact: mic } }, video: false }
+    const audio = { autoGainControl: true }
+    if (mic !== 'default') audio.deviceId = { exact: mic }
+    return { audio, video: false }
   }
 
   /** Thử mở mic thực tế trước khi nghe máy và trả thiết bị ngay để SDK có thể mở lại. */
@@ -85,10 +89,11 @@ export class PhoneAdapter {
     }
   }
 
-  /** Nếu chọn loa lỗi sau khi SIP đã đăng ký, thử loa mặc định và giữ phiên thoại đang hoạt động. */
+  /** Đặt mức phát tối đa của trình duyệt và thử loa mặc định nếu thiết bị đã chọn gặp lỗi. */
   async applyStartupSpeaker({ speakerId, error: probeError }) {
     const phone = this.sdk.Phone?.phone
     try {
+      phone?.changeAudioVolume?.(MAX_CALL_OUTPUT_VOLUME)
       await this.routeCallAudio(speakerId)
       return probeError
     } catch (error) {
@@ -295,6 +300,7 @@ export class PhoneAdapter {
       document.body.appendChild(audioElement)
     }
     audioElement.autoplay = false
+    audioElement.volume = MAX_CALL_OUTPUT_VOLUME
     const speaker = this.activeSpeakerId
     audioElement.srcObject = stream
     try {

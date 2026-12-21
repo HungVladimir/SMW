@@ -83,6 +83,30 @@
             </button>
           </div>
         </div>
+
+        <div class="st-notifications">
+          <div>
+            <p class="st-label">{{ t('settingsUi.callNotifications') }}</p>
+            <p class="st-notifications-help" role="status">
+              {{ t(`settingsUi.callNotificationStatus.${notificationStatus}`) }}
+            </p>
+          </div>
+          <button
+            v-if="notificationStatus !== 'blocked' && notificationStatus !== 'unsupported'"
+            class="btn-secondary"
+            type="button"
+            :disabled="notificationRequesting"
+            @click="$emit('toggle-notifications')"
+          >
+            {{
+              t(
+                notificationStatus === 'on'
+                  ? 'settingsUi.disableCallNotifications'
+                  : 'settingsUi.enableCallNotifications',
+              )
+            }}
+          </button>
+        </div>
       </div>
 
       <div class="modal-foot">
@@ -111,9 +135,11 @@ import { captureSessionContext, isSessionContextCurrent } from '@/services/auth/
 
 const props = defineProps({
   isOpen: Boolean,
+  notificationStatus: { type: String, default: 'unsupported' },
+  notificationRequesting: Boolean,
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'toggle-notifications'])
 
 // Danh sách thiết bị thật từ máy tính
 const availableMics = ref([])
@@ -412,6 +438,24 @@ const handleSave = async () => {
 
 .st-panel-title .ui-icon {
   color: #1d4ed8;
+}
+
+.st-notifications {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.st-notifications-help {
+  max-width: 23rem;
+  color: #475569;
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 .st-field-group {

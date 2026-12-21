@@ -84,7 +84,12 @@
           </div>
 
           <ul v-else class="history-list" role="list">
-            <li v-for="call in filteredCalls" :key="call.id" class="history-card">
+            <li
+              v-for="call in filteredCalls"
+              :key="call.id"
+              class="history-card"
+              :class="{ 'history-card-missed': isMissedCall(call) }"
+            >
               <div class="avatar-box">
                 <UserAvatar
                   v-if="showHistoryProfile(call)"
@@ -119,15 +124,11 @@
               <div class="history-details">
                 <span class="call-direction">
                   <UiIcon v-bind="getHistoryCallIcon(call)" width="16" height="16" />
-                  {{
-                    t(
-                      call.direction === 'inbound'
-                        ? 'logic.history.inbound'
-                        : 'logic.history.outbound',
-                    )
-                  }}
+                  {{ historyCallLabel(call) }}
                 </span>
-                <span class="call-result" :class="call.status">{{ historyStatus(call) }}</span>
+                <span v-if="!isMissedCall(call)" class="call-result" :class="call.status">{{
+                  historyStatus(call)
+                }}</span>
                 <time
                   class="call-date"
                   :datetime="call.date?.replace(' ', 'T')"
@@ -444,6 +445,12 @@ function isOutboundCall(call) {
 /** Kiểm tra bản ghi CDR thuộc nhóm cuộc gọi nhỡ hay không. */
 function isMissedCall(call) {
   return call.status === 'missed' || (call.direction === 'inbound' && !call.answered)
+}
+
+/** Dùng nhãn gọi nhỡ khi chưa nghe máy, giữ chiều gọi cho các bản ghi còn lại. */
+function historyCallLabel(call) {
+  if (isMissedCall(call)) return t('historyUi.missedCall')
+  return t(isInboundCall(call) ? 'logic.history.inbound' : 'logic.history.outbound')
 }
 
 /** Dùng cùng phân loại với tab Nhỡ để chọn icon trước khi xét chiều gọi. */
@@ -817,7 +824,10 @@ const handleCallback = (call) => {
   color: #047857;
 }
 
-.history-icon-missed {
+.history-icon-missed,
+.history-card-missed .contact-name,
+.history-card-missed .contact-dept,
+.history-card-missed .call-direction {
   color: #b91c1c;
 }
 
@@ -831,18 +841,23 @@ const handleCallback = (call) => {
   color: #047857;
 }
 
-.call-result.missed,
 .call-result.declined {
   color: #b91c1c;
 }
 
 .call-date,
 .call-duration {
+  grid-column: 2;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
+.call-date {
+  grid-row: 1;
+}
+
 .call-duration {
+  grid-row: 2;
   font-size: 0.78rem;
 }
 
