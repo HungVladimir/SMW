@@ -1,5 +1,13 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng thống kê cuộc gọi, banner, tổng trạng thái và danh bạ bộ phận
+
+- Worker và banner trực tiếp chỉ đóng khi bấm. Các ca kiểm thử xác nhận không focus, không gọi mở tab, vẫn đóng được banner và không phát trùng khi SDK gửi lại cùng SIP ID. Edge headless gửi và đóng được banner bằng worker mới.
+- Thống kê chỉ trả các số tổng theo site và thời điểm đọc. Ca kiểm thử phân biệt ngoại tuyến với thiếu trạng thái và kiểm tra API không cần tham số lọc người hoặc phân trang. Bảng theo ngày và bảng sao chép tiếp tục có số liệu tài khoản.
+- Kiểm tra truy vấn CDR bằng PostgreSQL/PGlite. Sáu kết quả đối chiếu bao gồm nhóm 5 người nghe và 5 người nhỡ, thiếu participant nguồn, trùng mã hội thoại giữa hai tenant, cuộc bị chặn, máy lẻ nguồn trống và ranh giới 00:00 giờ Việt Nam.
+- PostgreSQL/PGlite đối chiếu 11 ca truy vấn trước và sau khi lọc sớm, gồm bộ phận 66 người, giới hạn kết quả tìm có từ khóa, bộ phận trống, khác tenant và trang theo offset. Câu SQL trong hướng dẫn DBeaver được thử với hai dạng JSON Chatd. Frontend hiển thị lỗi hết hạn và cho thử lại đúng bộ phận.
+- 196 ca backend, 364 ca frontend, lint, kiến trúc, từ điển, định dạng và build đạt. Chưa đo thời gian truy vấn trên dữ liệu công ty.
+
 ## Kiểm chứng lối tắt Quản trị
 
 - Backend kiểm tra phiên Web hợp lệ của cả hai vai trò, nhân viên thường, email lấy từ hồ sơ Single ID, tài khoản chuyển site đang chờ và phiên Admin độc lập. Gọi API lối tắt không cấp cookie phiên Admin.

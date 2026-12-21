@@ -1009,7 +1009,6 @@
           <AdminStatisticsPanel
             :sites="adminSites"
             :site="statisticsSite"
-            :status="statisticsStatus"
             :range="statisticsRange"
             :daily="dailyStatistics"
             :presence="statisticsPresence"
@@ -1020,10 +1019,8 @@
             :copying="copyingStatistics"
             :copy-error="statisticsCopyError"
             @site="selectStatisticsSite"
-            @status="selectStatisticsStatus"
             @apply-range="applyStatisticsRange"
             @copy="handleCopyStatistics"
-            @page="loadStatisticsPresence"
           />
         </section>
 
@@ -1151,7 +1148,6 @@ function isStatisticsTabActive() {
 const {
   site: statisticsSite,
   range: statisticsRange,
-  status: statisticsStatus,
   daily: dailyStatistics,
   presence: statisticsPresence,
   loadingDaily: loadingDailyStatistics,
@@ -1164,8 +1160,6 @@ const {
   selectSite: selectStatisticsSite,
   applyRange: applyStatisticsRange,
   copyReport: copyStatistics,
-  selectStatus: selectStatisticsStatus,
-  loadPresence: loadStatisticsPresence,
 } = useAdminStatistics(isStatisticsTabActive, handleAdminUnauthorized)
 
 /** Chỉ hiện toast sau khi trình duyệt xác nhận đã sao chép đúng báo cáo của phiên Admin. */

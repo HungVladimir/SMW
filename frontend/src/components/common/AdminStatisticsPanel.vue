@@ -129,57 +129,21 @@
         </p>
         <dl v-else class="statistics-site-values">
           <div v-for="key in presenceStatuses" :key="key">
-            <dt><span class="statistics-dot" :class="key"></span>{{ statusLabel(key) }}</dt>
+            <dt><span class="statistics-dot" :class="key"></span>{{ t(`presenceUi.${key}`) }}</dt>
             <dd>{{ summary[key] }}</dd>
           </div>
         </dl>
+        <p v-if="summary.available && summary.unknown" class="statistics-note">
+          {{ t('admin.statistics.presencePartial') }}
+        </p>
       </div>
     </div>
-
-    <template v-if="presence?.sites.some(isAvailableSummary)">
-      <div class="statistics-filters" role="group" :aria-label="t('admin.statistics.statusFilter')">
-        <button
-          v-for="key in statusOptions"
-          :key="key"
-          type="button"
-          :class="{ selected: status === key }"
-          :aria-pressed="status === key"
-          @click="$emit('status', key)"
-        >
-          {{ statusLabel(key) }}
-        </button>
-      </div>
-      <ul v-if="presence.items.length" class="statistics-people" :aria-busy="loadingPresence">
-        <li v-for="person in presence.items" :key="`${person.site}:${person.uuid}`">
-          <div>
-            <strong>
-              <span>{{ person.name || person.number }}</span>
-              <MobileOnlineBadge v-if="person.presence === 'online' && person.mobile_online" />
-            </strong>
-            <small>{{ [person.department, person.number].filter(Boolean).join(' · ') }}</small>
-          </div>
-          <span class="statistics-person-site">{{ siteLabel(person.site) }}</span>
-          <span class="statistics-person-state">
-            <span class="statistics-dot" :class="person.presence"></span>
-            {{ statusLabel(person.presence) }}
-          </span>
-        </li>
-      </ul>
-      <p v-else-if="!loadingPresence" class="statistics-note">{{ t('admin.statistics.empty') }}</p>
-      <AdminHistoryPager
-        :history="presence"
-        :loading="loadingPresence"
-        @change-page="$emit('page', $event)"
-      />
-    </template>
   </section>
 </template>
 
 <script setup>
 import { computed, reactive, ref } from 'vue'
-import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import MobileOnlineBadge from '@/components/common/MobileOnlineBadge.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { languageTag, t } from '@/i18n/index.js'
 import { formatStatisticsDate, getVietnamDate } from '@/utils/statisticsDate.js'
@@ -188,7 +152,6 @@ import { statisticsMetrics as metrics } from '@/utils/statisticsMetrics.js'
 const props = defineProps({
   sites: { type: Array, required: true },
   site: { type: String, required: true },
-  status: { type: String, required: true },
   range: { type: Object, required: true },
   daily: { type: Object, default: null },
   presence: { type: Object, default: null },
@@ -199,11 +162,10 @@ const props = defineProps({
   copying: Boolean,
   copyError: Boolean,
 })
-const emit = defineEmits(['site', 'status', 'apply-range', 'copy', 'page'])
+const emit = defineEmits(['site', 'apply-range', 'copy'])
 const draft = reactive({ ...props.range })
 const invalidRange = ref(false)
-const presenceStatuses = ['online', 'offline', 'unknown']
-const statusOptions = ['all', ...presenceStatuses]
+const presenceStatuses = ['online', 'offline']
 /** Hiển thị tổng tài khoản của ngày cuối kỳ và các chỉ số hoạt động của toàn bộ kỳ. */
 function metricValue(metric) {
   return props.dailyError ? null : props.daily?.[metric.group]?.[metric.key]
@@ -218,16 +180,6 @@ const siteOptions = computed(getSiteOptions)
 /** Giới hạn bộ lọc vào site V1/V3 dù cổng Admin còn quản lý các tenant khác. */
 function isStatisticsSite(site) {
   return site.key === 'v1' || site.key === 'v3'
-}
-
-/** Dùng nhãn site của hệ thống, giữ mã site nếu dữ liệu danh mục chưa tới. */
-function siteLabel(key) {
-  return siteOptions.value.find((site) => site.key === key)?.label || key.toUpperCase()
-}
-
-/** Chỉ hiển thị danh sách khi có ít nhất một danh bạ site đã đọc được. */
-function isAvailableSummary(summary) {
-  return summary.available
 }
 
 /** Cộng hai site khi cả hai khả dụng; site lỗi vẫn có thẻ riêng để nhận ra dữ liệu thiếu. */
@@ -245,6 +197,7 @@ function summarizeSites() {
   for (const summary of summaries) {
     combined.available &&= summary.available
     for (const status of presenceStatuses) combined[status] += summary[status]
+    combined.unknown += summary.unknown
   }
   return [combined, ...summaries]
 }
@@ -259,12 +212,6 @@ function displayCheckedTime() {
   }).format(new Date(props.presence.checked_at))
 }
 const checkedTime = computed(displayCheckedTime)
-
-/** Dịch tên trạng thái chung cho bộ lọc và bảng kết nối. */
-function statusLabel(key) {
-  if (key === 'all' || key === 'unknown') return t(`admin.statistics.${key}`)
-  return t(`presenceUi.${key}`)
-}
 
 /** Hiển thị ngày báo cáo theo ngôn ngữ của Admin và giữ nguyên ngày theo múi giờ Việt Nam. */
 function displayDate(day) {
@@ -421,8 +368,7 @@ function applyFilters() {
   font-size: 0.84rem;
 }
 .statistics-site-values dt,
-.statistics-metric dt,
-.statistics-person-state {
+.statistics-metric dt {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -455,7 +401,6 @@ function applyFilters() {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #b45309;
 }
 .statistics-dot.online {
   background: #15803d;
@@ -463,56 +408,9 @@ function applyFilters() {
 .statistics-dot.offline {
   background: #64748b;
 }
-.statistics-people {
-  list-style: none;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 0;
-}
-.statistics-people li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(8rem, auto);
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-}
-.statistics-people li + li {
-  border-top: 1px solid #e2e8f0;
-}
-.statistics-people strong {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-wrap: anywhere;
-}
-.statistics-people small {
-  display: block;
-  overflow-wrap: anywhere;
-}
-.statistics-people small,
-.statistics-person-state {
-  color: #475569;
-  font-size: 0.8rem;
-}
-.statistics-person-site {
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: #eaf2ff;
-  color: #1e40af;
-  font-size: 0.8rem;
-}
 @media (max-width: 900px) {
   .statistics-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 560px) {
-  .statistics-people li {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 4px 8px;
-  }
-  .statistics-person-state {
-    grid-column: 1 / -1;
   }
 }
 </style>

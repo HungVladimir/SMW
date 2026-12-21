@@ -44,9 +44,11 @@ export function createSessionFetch(context = captureSessionContext()) {
   return async (url, options = {}) => {
     assertSessionContext(context)
     const controller = new AbortController()
-    /** Chuyển tín hiệu hủy từ caller sang AbortController của request đang được service quản lý. */
-    const abort = () => controller.abort()
-    if (options.signal?.aborted) controller.abort()
+    /** Giữ lý do hủy từ caller để phân biệt hết thời gian chờ với đổi truy vấn hoặc rời trang. */
+    function abort() {
+      controller.abort(options.signal?.reason)
+    }
+    if (options.signal?.aborted) abort()
     else options.signal?.addEventListener('abort', abort, { once: true })
     pending.add(controller)
     try {
@@ -62,7 +64,7 @@ export function createSessionFetch(context = captureSessionContext()) {
             return async (...args) => {
               assertSessionContext(context)
               pending.add(controller)
-              if (options.signal?.aborted) controller.abort()
+              if (options.signal?.aborted) abort()
               else options.signal?.addEventListener('abort', abort, { once: true })
               try {
                 const value = await target[key](...args)

@@ -7,12 +7,10 @@
       "refresh": "통계 새로 고침",
       "current": "현재 접속 상태",
       "checkedAt": "{time}에 확인함 (베트남 시간)",
-      "unknown": "확인되지 않음",
-      "statusFilter": "상태 필터",
+      "presencePartial": "일부 계정의 접속 상태를 확인할 수 없습니다.",
       "siteUnavailable": "사이트 데이터를 불러올 수 없습니다.",
       "presenceFailed": "상태를 새로 고칠 수 없습니다. 연결을 확인하고 다시 시도하세요.",
       "noSites": "V1 또는 V3 사이트가 구성되지 않았습니다.",
-      "empty": "필터에 해당하는 계정이 없습니다.",
       "daily": "일별 활동",
       "fromDate": "시작일",
       "toDate": "종료일",
@@ -32,8 +30,8 @@
       "accountTotalHint": "전체 계정 수 카드는 선택한 기간의 마지막 날 수치를 표시합니다. 대시는 해당 날짜의 집계가 없음을 뜻합니다.",
       "total_calls": "전체 통화",
       "outgoing_calls": "발신 통화",
-      "answered_calls": "응답한 수신 통화",
-      "missed_calls": "부재중 통화"
+      "answered_calls": "수신자별 응답 건수",
+      "missed_calls": "수신자별 부재중 건수"
     },
     "incidents": {
       "tab": "오류 기록",
@@ -663,7 +661,7 @@
     "groupTitle": "그룹 통화 수신",
     "notificationTitle": "수신 전화",
     "notificationCaller": "{name}님에게 전화가 왔습니다. 클릭하여 SmartCall로 돌아가세요.",
-    "notificationBody": "클릭하여 SmartCall에서 전화를 확인하세요.",
+    "notificationBody": "SmartCall에 수신 전화가 있습니다.",
     "reject": "거절",
     "rejectTitle": "통화 거절",
     "title": "수신 전화",
@@ -768,6 +766,7 @@
       "invalidSourcePage": "{brand} 주소록 원본에서 올바르지 않은 페이지를 반환했습니다.",
       "limitedResults": "처음 {count}개의 결과가 표시됩니다. 검색어를 더 구체적으로 입력하세요.",
       "loadFailed": "주소록을 불러오지 못했습니다.",
+      "loadTimedOut": "주소록 응답 시간이 초과되었습니다. 다시 시도하세요.",
       "minimumSearch": "검색하려면 2자 이상 입력하세요.",
       "partialResults": "일부 주소록 데이터를 사용할 수 없습니다.",
       "sessionInvalid": "주소록 세션이 더 이상 유효하지 않습니다.",
@@ -856,7 +855,7 @@
     "disableCallNotifications": "알림 끄기",
     "callNotificationStatus": {
       "off": "SmartCall을 열어 둔 상태에서 다른 탭이나 앱을 사용할 때 배너를 받습니다.",
-      "on": "알림이 켜져 있습니다. 배너를 클릭하면 통화 화면으로 돌아갑니다.",
+      "on": "알림이 켜져 있습니다. 다른 탭이나 앱을 사용할 때 수신 전화를 알려줍니다.",
       "blocked": "이 사이트의 권한 설정에서 알림을 허용하세요.",
       "unsupported": "현재 사이트 또는 브라우저에서는 시스템 알림을 지원하지 않습니다.",
       "unavailable": "사이트 알림 권한은 허용되었지만 브라우저에서 알림을 표시할 수 없습니다. Windows의 브라우저 알림 설정을 확인한 후 다시 시도하세요."

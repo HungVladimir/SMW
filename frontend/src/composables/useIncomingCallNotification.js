@@ -18,9 +18,11 @@ function readPreference() {
 
 /** Chờ worker thực sự sẵn sàng để tab mở lần đầu cũng có thể hiện thông báo. */
 function waitForWorker(registration) {
-  if (registration.active) return Promise.resolve(registration.active)
   const worker = registration.installing || registration.waiting
-  if (!worker) return Promise.reject(new Error('Notification worker unavailable'))
+  if (!worker) {
+    if (registration.active) return Promise.resolve(registration.active)
+    return Promise.reject(new Error('Notification worker unavailable'))
+  }
 
   return new Promise(function waitForActivation(resolve, reject) {
     /** Gỡ listener sau khi cài đặt xong hoặc hết hạn chờ. */
@@ -104,7 +106,6 @@ export function useIncomingCallNotification(getIncomingCall, getSipId) {
   /** Đóng banner đã gửi cho cuộc gọi đang theo dõi mà không thay đổi trạng thái SIP. */
   function closeBanner() {
     if (ring?.banner) {
-      ring.banner.onclick = null
       ring.banner.onerror = null
       ring.banner.close()
       ring.banner = null
@@ -125,7 +126,7 @@ export function useIncomingCallNotification(getIncomingCall, getSipId) {
     return session ? getSipId?.(session) || session : incoming
   }
 
-  /** Hiện banner từ tab hiện tại để trình duyệt có thể focus lại tab khi người dùng bấm. */
+  /** Hiện banner trực tiếp; chặn hành động mặc định kể cả khi sự kiện bấm đến trễ. */
   function showTabBanner(callRing, id, title, body) {
     const banner = new window.Notification(title, {
       body,
@@ -134,23 +135,9 @@ export function useIncomingCallNotification(getIncomingCall, getSipId) {
     })
     callRing.banner = banner
 
-    /** Giữ cú bấm trong tab hiện có và bỏ qua sự kiện đến sau khi cuộc gọi đã kết thúc. */
-    banner.onclick = function focusIncomingTab(event) {
-      // Chỉ yêu cầu focus cửa sổ của tab này, tránh để cú bấm kích hoạt thêm hành động mặc định.
+    /** Chỉ đóng banner vì trình duyệt mặc định có thể focus tab đã tạo thông báo. */
+    banner.onclick = function dismissTabBanner(event) {
       event.preventDefault()
-      if (
-        mounted &&
-        !pageHidden &&
-        ring === callRing &&
-        callRing.banner === banner &&
-        !callRing.clicked &&
-        getIdentity(getIncomingCall()) === callRing.identity &&
-        preference.value &&
-        callRing.expiresAt > Date.now()
-      ) {
-        callRing.clicked = true
-        window.focus()
-      }
       banner.close()
     }
 

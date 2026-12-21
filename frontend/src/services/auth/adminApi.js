@@ -48,9 +48,9 @@ export function fetchAdminStatistics({ site, from, to }, signal) {
   return requestAdmin('/statistics?' + new URLSearchParams({ site, from, to }), { signal })
 }
 
-/** Đọc bộ đếm trạng thái toàn site và trang người dùng đã lọc. */
-export function fetchAdminStatisticsPresence({ site, status, page }, signal) {
-  return requestAdmin('/statistics/presence?' + new URLSearchParams({ site, status, page }), {
+/** Đọc bộ đếm trạng thái của site đang chọn. */
+export function fetchAdminStatisticsPresence(site, signal) {
+  return requestAdmin('/statistics/presence?' + new URLSearchParams({ site }), {
     signal,
   })
 }

@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef, watch, onScopeDispose } from 'vue'
-import { translateError } from '@/i18n/index.js'
+import { t, translateError } from '@/i18n/index.js'
 import { logger } from '@/services/common/loggerService.js'
 
 /** Chuẩn hóa khóa truy vấn để phân biệt giữ nguyên kết quả KeepAlive với truy vấn mới. */
@@ -20,9 +20,11 @@ export function useDirectoryResults(
 
   /** Dịch lỗi của truy vấn hiện tại khi giao diện đọc hoặc người dùng đổi ngôn ngữ. */
   function readError() {
-    return requestFailure.value
-      ? translateError(requestFailure.value, 'logic.directory.loadFailed')
-      : ''
+    const failure = requestFailure.value
+    if (!failure) return ''
+    if (failure.name === 'TimeoutError' || failure.status === 504)
+      return t('logic.directory.loadTimedOut')
+    return translateError(failure, 'logic.directory.loadFailed')
   }
 
   /** Đọc cảnh báo từ kết quả gốc để cập nhật bản dịch mà không gửi lại truy vấn. */

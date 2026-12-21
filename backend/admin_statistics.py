@@ -8,14 +8,12 @@ from uuid import UUID
 
 from fastapi import HTTPException
 
-from directory import public_contact
 from oidc import fail
 from postgres_store import StorageDatabaseUnavailable
 from wazo_directory_db import DirectoryDatabaseUnavailable
 
 STATISTICS_SITE_KEYS = ("v1", "v3")
 VIETNAM_TIME = timezone(timedelta(hours=7))
-PRESENCE_PAGE_SIZE = 20
 REPORT_MAX_DAYS = 366
 WEB_COUNTS = {"web_visits": 0, "web_online": 0}
 ANDROID_COUNTS = {"android_logins": 0}
@@ -115,31 +113,18 @@ async def activity_statistics(store, directory_db, sites, site_key, start_day, e
     }
 
 
-# Tạo danh sách toàn site từ danh bạ, rồi đọc trạng thái riêng của từng UUID theo đúng tenant.
+# Đếm trạng thái toàn site từ UUID danh bạ, không lấy hồ sơ cá nhân để trả cho giao diện.
 async def site_presence(directory, site):
     summary = {"key": site.key, "label": site.label, "online": 0, "offline": 0, "unknown": 0}
     try:
         snapshot, _ = await directory.admin_contacts(site=site)
     except (DirectoryDatabaseUnavailable, HTTPException):
-        return {**summary, "available": False}, []
-    contacts = {row["uuid"]: row for row in snapshot.rows if row.get("uuid")}
-    presences = await directory.admin_presences(contacts, site=site, registration=True)
-    items = []
-    for user_uuid, row in contacts.items():
-        presence = presences.get(user_uuid, {})
-        status = presence.get("presence", "unknown")
-        summary[status] += 1
-        contact = public_contact(row)
-        items.append({
-            "uuid": user_uuid,
-            "site": site.key,
-            "name": contact["name"],
-            "number": contact["number"],
-            "department": contact["department"],
-            "presence": status,
-            "mobile_online": presence.get("mobile_online", False),
-        })
-    return {**summary, "available": True}, items
+        return {**summary, "available": False}
+    user_uuids = list(dict.fromkeys(row["uuid"] for row in snapshot.rows if row.get("uuid")))
+    presences = await directory.admin_presences(user_uuids, site=site, registration=True)
+    for user_uuid in user_uuids:
+        summary[presences.get(user_uuid, "unknown")] += 1
+    return {**summary, "available": True}
 
 
 # Đọc tổng tài khoản độc lập với danh bạ có máy lẻ. Khi DB lỗi, trả giá trị thiếu thay vì báo 0.
@@ -199,29 +184,12 @@ async def account_snapshot_worker(store, directory_db, sites):
         await asyncio.gather(task, return_exceptions=True)
 
 
-# Giữ nguyên tổng theo tenant dù danh sách đang lọc trạng thái hoặc đang mở trang sau.
-async def presence_statistics(directory, directory_db, sites, status, page):
-    total_accounts, *results = await asyncio.gather(
-        count_current_accounts(directory_db, sites),
+# Chỉ trả các số tổng và thời điểm đọc, không sắp xếp, phân trang hoặc serialize hồ sơ người dùng.
+async def presence_statistics(directory, sites):
+    summaries = await asyncio.gather(
         *(site_presence(directory, site) for site in sites),
     )
-    summaries = [summary for summary, _ in results]
-    items = [item for _, contacts in results for item in contacts if status == "all" or item["presence"] == status]
-
-    # Sắp xếp ổn định để một lần làm mới không đảo thứ tự các liên hệ có cùng tên.
-    def item_order(item):
-        return item["name"].casefold(), item["site"], item["number"], item["uuid"]
-
-    items.sort(key=item_order)
-    pages = max(1, (len(items) + PRESENCE_PAGE_SIZE - 1) // PRESENCE_PAGE_SIZE)
-    page = min(page, pages)
-    offset = (page - 1) * PRESENCE_PAGE_SIZE
     return {
         "sites": summaries,
-        "items": items[offset:offset + PRESENCE_PAGE_SIZE],
-        "page": page,
-        "pages": pages,
-        "total": len(items),
-        "total_accounts": total_accounts,
         "checked_at": datetime.now(timezone.utc),
     }

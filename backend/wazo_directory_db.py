@@ -31,6 +31,7 @@ ORDER BY u.id ASC, l.id ASC, e.id ASC;
 
 # Giữ máy lẻ đầu tiên của từng user trước khi tìm kiếm, như danh bạ Web dùng snapshot.
 # Schema SmartCall lấy từ cấu hình đã kiểm tra tên định danh, mọi giá trị tìm kiếm đi qua tham số.
+# Lọc mã bộ phận trước khi sắp xếp máy lẻ và chuẩn hóa các trường tìm kiếm còn lại.
 # Wazo lưu UUID dạng varchar. Để PostgreSQL suy kiểu tham số từ cột Wazo, chỉ đổi sang text khi ghép bảng SmartCall.
 WEB_CONTACTS_SQL = r"""
 WITH contacts AS (
@@ -41,6 +42,7 @@ WITH contacts AS (
         u.email,
         u.description,
         e.exten,
+        department_key.value AS department_key,
         profile.employee_id
     FROM userfeatures u
     JOIN user_line ul ON u.id = ul.user_id
@@ -49,17 +51,29 @@ WITH contacts AS (
     JOIN extensions e ON le.extension_id = e.id
         AND e.commented = 0
         AND BTRIM(e.exten) <> ''
+    CROSS JOIN LATERAL (
+        SELECT LOWER(TRANSLATE(
+            REGEXP_REPLACE(
+                NORMALIZE(BTRIM(REGEXP_REPLACE(COALESCE(u.description, ''), '[[:space:]]+', ' ', 'g')), NFD),
+                U&'[\0300-\036F\1AB0-\1AFF\1DC0-\1DFF\20D0-\20FF\FE20-\FE2F]', '', 'g'
+            ), 'Đđ', 'dd'
+        )) AS value
+    ) department_key
     LEFT JOIN {schema}.directory_employee_ids profile
         ON profile.tenant = u.tenant_uuid::text AND profile.user_uuid = u.uuid::text
     WHERE u.tenant_uuid = $1 AND u.commented = 0 AND u.uuid <> $2
+      AND (
+          $5 NOT IN ('', 'department')
+          OR ($5 = '' AND $4 = '' AND NOT $9::boolean)
+          OR department_key.value = $4
+      )
     ORDER BY u.id, l.id, e.id
 ), normalized AS (
     SELECT contacts.*,
         search_keys[1] AS name_key,
         search_keys[2] AS email_key,
-        search_keys[3] AS department_key,
-        search_keys[4] AS extension_key,
-        search_keys[5] AS employee_key
+        search_keys[3] AS extension_key,
+        search_keys[4] AS employee_key
     FROM contacts
     CROSS JOIN LATERAL (
         SELECT ARRAY(
@@ -69,7 +83,7 @@ WITH contacts AS (
                     U&'[\0300-\036F\1AB0-\1AFF\1DC0-\1DFF\20D0-\20FF\FE20-\FE2F]', '', 'g'
                 ), 'Đđ', 'dd'
             ))
-            FROM UNNEST(ARRAY[CONCAT_WS(' ', lastname, firstname), email, description, exten, employee_id])
+            FROM UNNEST(ARRAY[CONCAT_WS(' ', lastname, firstname), email, exten, employee_id])
                 WITH ORDINALITY AS fields(value, ordinal)
             ORDER BY ordinal
         ) AS search_keys
@@ -83,7 +97,7 @@ WITH contacts AS (
         END AS search_rank
     FROM normalized
     WHERE CASE $5
-        WHEN 'department' THEN department_key = $4
+        WHEN 'department' THEN TRUE
         WHEN 'extension' THEN extension_key = $3
         WHEN 'extension_contains' THEN STRPOS(extension_key, $3) > 0
         WHEN 'name' THEN $3 <> '' AND STRPOS(name_key, $3) > 0
@@ -92,7 +106,7 @@ WITH contacts AS (
             STRPOS(email_key, $3) > 0
             OR ($8 <> '' AND STRPOS(email_key, '@') = 0 AND STRPOS(email_key, $8) > 0)
         )
-        ELSE ($4 = '' OR department_key = $4) AND (
+        ELSE (
             $3 = ''
             OR STRPOS(name_key, $3) > 0
             OR STRPOS(email_key, $3) > 0
@@ -101,7 +115,6 @@ WITH contacts AS (
             OR STRPOS(employee_key, $3) > 0
         )
     END
-    AND (NOT $9::boolean OR department_key = '')
 ), result_count AS (
     SELECT COUNT(*)::integer AS total FROM matched
 )
@@ -490,34 +503,38 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
     def pool_status(self) -> dict:
         return self._base_pool_status()
 
-    # Đếm cuộc theo conversation_id của từng tenant và tổng hợp lượt nhận theo từng ngày Việt Nam.
+    # Đếm mỗi cuộc nội bộ có máy lẻ nguồn một lần, kể cả khi CDR thiếu participant nguồn.
+    # Lượt nghe và nhỡ được tính theo từng người nhận trong mỗi cuộc, theo ngày Việt Nam.
     async def call_statistics(self, tenant_uuids, starts_at, ends_at):
         rows = await self._fetch_records(
             """WITH calls AS (
-                SELECT id, tenant_uuid, ("date" AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS date, COALESCE(
+                SELECT id, tenant_uuid, direction, source_exten,
+                       ("date" AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS date, COALESCE(
                     'conversation:' || NULLIF(BTRIM(conversation_id), ''), 'cdr:' || id::text
                 ) AS call_key
                 FROM public.call_logd_call_log
                 WHERE tenant_uuid = ANY($1::uuid[]) AND "date" >= $2 AND "date" < $3
                   AND blocked IS NOT TRUE
             ), call_counts AS (
-                SELECT date, COUNT(DISTINCT (tenant_uuid, call_key)) AS total_calls
+                SELECT date, COUNT(DISTINCT (tenant_uuid, call_key)) AS total_calls,
+                       COUNT(DISTINCT (tenant_uuid, call_key)) FILTER (
+                           WHERE direction = 'internal' AND NULLIF(BTRIM(source_exten), '') IS NOT NULL
+                       ) AS outgoing_calls
                 FROM calls GROUP BY date
             ), participants AS (
-                SELECT c.date, c.tenant_uuid, c.call_key, p.user_uuid, p.role::text AS role,
+                SELECT c.date, c.tenant_uuid, c.call_key, p.user_uuid,
                        BOOL_OR(p.answered IS TRUE) AS answered,
                        BOOL_OR(p.answered IS FALSE) AS unanswered
                 FROM calls AS c
                 JOIN public.call_logd_call_log_participant AS p ON p.call_log_id = c.id
-                WHERE p.user_uuid IS NOT NULL AND p.role IN ('source', 'destination')
-                GROUP BY c.date, c.tenant_uuid, c.call_key, p.user_uuid, p.role
+                WHERE p.user_uuid IS NOT NULL AND p.role = 'destination'
+                GROUP BY c.date, c.tenant_uuid, c.call_key, p.user_uuid
             ), participant_counts AS (
-                SELECT date, COUNT(*) FILTER (WHERE role = 'source') AS outgoing_calls,
-                       COUNT(*) FILTER (WHERE role = 'destination' AND answered) AS answered_calls,
-                       COUNT(*) FILTER (WHERE role = 'destination' AND NOT answered AND unanswered) AS missed_calls
+                SELECT date, COUNT(*) FILTER (WHERE answered) AS answered_calls,
+                       COUNT(*) FILTER (WHERE NOT answered AND unanswered) AS missed_calls
                 FROM participants GROUP BY date
             )
-            SELECT c.date, c.total_calls, COALESCE(p.outgoing_calls, 0) AS outgoing_calls,
+            SELECT c.date, c.total_calls, c.outgoing_calls,
                    COALESCE(p.answered_calls, 0) AS answered_calls, COALESCE(p.missed_calls, 0) AS missed_calls
             FROM call_counts AS c LEFT JOIN participant_counts AS p ON p.date = c.date""",
             tenant_uuids, starts_at, ends_at,

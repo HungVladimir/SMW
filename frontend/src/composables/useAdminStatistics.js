@@ -24,7 +24,6 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   const site = ref('all')
   const today = getVietnamDate()
   const range = ref({ from: today, to: today })
-  const status = ref('all')
   const daily = ref(null)
   const presence = ref(null)
   const loadingDaily = ref(false)
@@ -73,15 +72,15 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     }
   }
 
-  /** Tải trang người dùng và bộ đếm toàn site; giữ ảnh chụp trước nếu lượt tự làm mới lỗi. */
-  async function loadPresence(page = 1) {
+  /** Tải bộ đếm toàn site; giữ ảnh chụp trước nếu lượt tự làm mới lỗi. */
+  async function loadPresence() {
     presenceRequest?.abort()
     const request = new AbortController()
     presenceRequest = request
     loadingPresence.value = true
     try {
       const result = await fetchAdminStatisticsPresence(
-        { site: site.value, status: status.value, page },
+        site.value,
         AbortSignal.any([request.signal, AbortSignal.timeout(25000)]),
       )
       if (presenceRequest !== request || !isActive()) return
@@ -102,10 +101,10 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   function refresh() {
     copyError.value = false
     void loadDaily()
-    void loadPresence(presence.value?.page || 1)
+    void loadPresence()
   }
 
-  /** Đổi site cho cả hai phần và quay lại trang danh sách đầu tiên. */
+  /** Tải báo cáo theo ngày và bộ đếm kết nối của site mới chọn. */
   function selectSite(value) {
     if (value === site.value) return
     site.value = value
@@ -153,20 +152,9 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     return copied
   }
 
-  /** Đổi bộ lọc danh sách mà vẫn giữ tổng trạng thái toàn site trong lúc chờ phản hồi. */
-  function selectStatus(value) {
-    if (value === status.value) return
-    status.value = value
-    if (presence.value)
-      presence.value = { ...presence.value, items: [], total: 0, page: 1, pages: 1 }
-    presenceError.value = false
-    void loadPresence()
-  }
-
   /** Tránh mạng nền và tránh chồng request nếu lần làm mới trước chưa xong. */
   function pollPresence() {
-    if (isActive() && document.visibilityState !== 'hidden' && !presenceRequest)
-      void loadPresence(presence.value?.page || 1)
+    if (isActive() && document.visibilityState !== 'hidden' && !presenceRequest) void loadPresence()
   }
 
   /** Dừng đo khi đóng tab hoặc mất quyền để dữ liệu cũ không ghi vào giao diện hiện tại. */
@@ -204,7 +192,6 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
   return {
     site,
     range,
-    status,
     daily,
     presence,
     loadingDaily,
@@ -217,7 +204,5 @@ export function useAdminStatistics(isActive, handleUnauthorized) {
     selectSite,
     applyRange,
     copyReport,
-    selectStatus,
-    loadPresence,
   }
 }

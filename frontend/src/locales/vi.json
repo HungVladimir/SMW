@@ -7,12 +7,10 @@
       "refresh": "Làm mới thống kê",
       "current": "Trạng thái hiện tại",
       "checkedAt": "Kiểm tra lúc {time} (giờ Việt Nam)",
-      "unknown": "Chưa xác định",
-      "statusFilter": "Lọc theo trạng thái",
+      "presencePartial": "Một số tài khoản chưa có dữ liệu trạng thái.",
       "siteUnavailable": "Chưa tải được dữ liệu site.",
       "presenceFailed": "Chưa cập nhật được trạng thái. Kiểm tra kết nối rồi thử lại.",
       "noSites": "Chưa cấu hình site V1 hoặc V3.",
-      "empty": "Không có tài khoản khớp bộ lọc.",
       "daily": "Hoạt động trong ngày",
       "fromDate": "Từ ngày",
       "toDate": "Đến ngày",
@@ -32,8 +30,8 @@
       "accountTotalHint": "Thẻ Tổng tài khoản lấy số của ngày cuối kỳ. Dấu — nghĩa là ngày đó chưa có số liệu.",
       "total_calls": "Tổng cuộc gọi",
       "outgoing_calls": "Cuộc gọi đi",
-      "answered_calls": "Cuộc gọi đến đã nghe",
-      "missed_calls": "Cuộc gọi nhỡ"
+      "answered_calls": "Lượt gọi đến đã nghe",
+      "missed_calls": "Lượt gọi nhỡ"
     },
     "incidents": {
       "tab": "Sự cố",
@@ -663,7 +661,7 @@
     "groupTitle": "CUỘC GỌI NHÓM ĐẾN",
     "notificationTitle": "Có cuộc gọi đến",
     "notificationCaller": "{name} đang gọi. Bấm để về SmartCall.",
-    "notificationBody": "Bấm để xem cuộc gọi trong SmartCall.",
+    "notificationBody": "Bạn có cuộc gọi đến trên SmartCall.",
     "reject": "Từ chối",
     "rejectTitle": "Từ chối cuộc gọi",
     "title": "CUỘC GỌI ĐẾN",
@@ -768,6 +766,7 @@
       "invalidSourcePage": "Nguồn {brand} trả trang danh bạ không hợp lệ.",
       "limitedResults": "Đang hiện {count} kết quả đầu. Hãy nhập cụ thể hơn để thu hẹp.",
       "loadFailed": "Chưa tải được danh bạ.",
+      "loadTimedOut": "Danh bạ phản hồi quá lâu. Vui lòng thử lại.",
       "minimumSearch": "Nhập ít nhất 2 ký tự để tìm.",
       "partialResults": "Một phần dữ liệu danh bạ chưa có.",
       "sessionInvalid": "Phiên danh bạ không còn hiệu lực.",
@@ -856,7 +855,7 @@
     "disableCallNotifications": "Tắt thông báo",
     "callNotificationStatus": {
       "off": "Nhận banner khi SmartCall vẫn mở và bạn đang dùng tab hoặc ứng dụng khác.",
-      "on": "Đang bật. Bấm banner để quay lại cuộc gọi.",
+      "on": "Đang bật. SmartCall sẽ báo khi có cuộc gọi đến lúc bạn dùng tab hoặc ứng dụng khác.",
       "blocked": "Hãy cho phép thông báo trong cài đặt quyền của trang.",
       "unsupported": "Trang hoặc trình duyệt hiện tại chưa hỗ trợ thông báo hệ thống.",
       "unavailable": "Đã cấp quyền trang nhưng trình duyệt chưa hiện được thông báo. Hãy kiểm tra thông báo của trình duyệt trong Windows rồi thử lại."

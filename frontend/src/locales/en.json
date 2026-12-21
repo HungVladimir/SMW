@@ -7,12 +7,10 @@
       "refresh": "Refresh statistics",
       "current": "Current status",
       "checkedAt": "Checked at {time} (Vietnam time)",
-      "unknown": "Unknown",
-      "statusFilter": "Filter by status",
+      "presencePartial": "Status data is unavailable for some accounts.",
       "siteUnavailable": "Site data is unavailable.",
       "presenceFailed": "Could not refresh status. Check your connection and try again.",
       "noSites": "Neither V1 nor V3 is configured.",
-      "empty": "No accounts match the filter.",
       "daily": "Daily activity",
       "fromDate": "From",
       "toDate": "To",
@@ -32,8 +30,8 @@
       "accountTotalHint": "The Total accounts card shows the last day of the range. A dash means there is no count for that day.",
       "total_calls": "Total calls",
       "outgoing_calls": "Outgoing calls",
-      "answered_calls": "Answered incoming calls",
-      "missed_calls": "Missed calls"
+      "answered_calls": "Answered incoming attempts",
+      "missed_calls": "Missed incoming attempts"
     },
     "incidents": {
       "tab": "Incidents",
@@ -663,7 +661,7 @@
     "groupTitle": "INCOMING GROUP CALL",
     "notificationTitle": "Incoming call",
     "notificationCaller": "{name} is calling. Click to return to SmartCall.",
-    "notificationBody": "Click to view the call in SmartCall.",
+    "notificationBody": "You have an incoming call in SmartCall.",
     "reject": "Decline",
     "rejectTitle": "Decline call",
     "title": "INCOMING CALL",
@@ -768,6 +766,7 @@
       "invalidSourcePage": "The {brand} directory source returned an invalid page.",
       "limitedResults": "Showing the first {count} results. Refine your search to narrow them down.",
       "loadFailed": "Could not load the directory.",
+      "loadTimedOut": "The directory took too long to respond. Try again.",
       "minimumSearch": "Enter at least 2 characters to search.",
       "partialResults": "Some directory data is unavailable.",
       "sessionInvalid": "The directory session is no longer valid.",
@@ -856,7 +855,7 @@
     "disableCallNotifications": "Disable notifications",
     "callNotificationStatus": {
       "off": "Get a banner while SmartCall is open and you use another tab or app.",
-      "on": "Enabled. Click the banner to return to the call.",
+      "on": "Enabled. SmartCall will notify you of incoming calls while you use another tab or app.",
       "blocked": "Allow notifications in this site's permissions settings.",
       "unsupported": "System notifications are unavailable on this site or browser.",
       "unavailable": "Site permission was granted, but the browser could not display the notification. Check Windows notifications for your browser and try again."

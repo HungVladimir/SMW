@@ -920,19 +920,15 @@ async def admin_statistics(
     return await activity_statistics(request.app.state.store, request.app.state.directory_db, sites, site, start, end)
 
 
-# Đếm trạng thái toàn site và trả một trang liên hệ đã lọc, chỉ sau khi xác minh quyền Admin.
+# Trả số tổng kết nối theo site sau khi xác minh quyền Admin.
 @admin_router.get("/statistics/presence")
 async def admin_statistics_presence(
     request: Request,
     site: Literal["all", "v1", "v3"] = "all",
-    status: Literal["all", "online", "offline", "unknown"] = "all",
-    page: int = Query(1, ge=1),
 ):
     await require_admin_session(request)
     sites = statistics_sites(request.app.state.settings, site)
-    return await presence_statistics(
-        request.app.state.directory, request.app.state.directory_db, sites, status, page,
-    )
+    return await presence_statistics(request.app.state.directory, sites)
 
 
 # Web Admin — yêu cầu cấp tài khoản và chuyển site

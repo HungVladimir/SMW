@@ -16,7 +16,6 @@ async function updateNotification(tag, clientId, data) {
     body: data.body,
     tag,
     silent: true,
-    data: { clientId, expiresAt: data.expiresAt },
   })
 }
 
@@ -54,23 +53,18 @@ function receiveNotificationRequest(event) {
   event.waitUntil(task)
 }
 
-// Đưa đúng tab gốc lên trước, giữ nguyên phiên SIP và vị trí điều hướng của tab.
-async function focusCallTab({ clientId, expiresAt }) {
-  if (!clientId || expiresAt <= Date.now()) return
-  const client = await self.clients.get(clientId)
-  if (client?.type !== 'window' || expiresAt <= Date.now()) return
-  await client.focus()
-}
-
-// Bấm thông báo chỉ đưa tab lên trước. Tab đã đóng hoặc cuộc gọi hết hạn thì dừng ở đây.
+// Bấm banner chỉ đóng thông báo, không yêu cầu mở hoặc chuyển tab.
 function handleNotificationClick(event) {
   const notification = event.notification
   if (!notification.tag.startsWith('smartcall-incoming:')) return
   notification.close()
-  if (Number.isFinite(notification.data?.expiresAt)) {
-    event.waitUntil(focusCallTab(notification.data))
-  }
 }
 
+// Worker chỉ xử lý thông báo nên có thể thay bản cũ ngay mà không chờ đóng hết các tab gọi.
+function activateNotificationUpdate(event) {
+  event.waitUntil(self.skipWaiting())
+}
+
+self.addEventListener('install', activateNotificationUpdate)
 self.addEventListener('message', receiveNotificationRequest)
 self.addEventListener('notificationclick', handleNotificationClick)

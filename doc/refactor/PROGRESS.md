@@ -1,5 +1,12 @@
 # Nhật ký refactor SmartCall Web
 
+## Thống kê cuộc gọi, tổng trạng thái và banner cuộc gọi đến
+
+- Banner Windows chỉ báo cuộc gọi đến. Bấm banner chỉ đóng thông báo và chặn hành động mặc định của tab. Worker không tìm tab để focus và không giữ dữ liệu điều hướng trong banner.
+- Thống kê Admin chỉ hiện số online/offline theo site và nhắc khi thiếu dữ liệu. API trả tổng thay cho danh sách, bỏ lọc trạng thái, phân trang và lượt đếm tổng tài khoản trùng với báo cáo ngày. Backend vẫn đọc Chatd để xác định trạng thái hiện tại. [SQL đối chiếu DBeaver](DOI_CHIEU_TRANG_THAI_SQL.md)
+- Cuộc gọi đi đếm mỗi cuộc nội bộ có máy lẻ nguồn một lần theo tenant và mã hội thoại. Các CDR thiếu participant nguồn vẫn được tính. Lượt đã nghe và lượt nhỡ tiếp tục đếm theo người nhận, với nhãn tương ứng trên màn hình và bảng sao chép.
+- Danh bạ Web lọc bộ phận trước khi sắp xếp và chuẩn hóa những trường còn lại. Chọn bộ phận mà không nhập từ khóa tiếp tục tải cả bộ phận. Tìm có từ khóa giữ giới hạn hiển thị hiện tại. Yêu cầu hết thời gian nhận cảnh báo riêng.
+
 ## Lối tắt Quản trị trong màn hình gọi
 
 - Thanh điều hướng có mục Quản trị dưới Lịch sử cuộc gọi cho phiên Web được backend xác nhận có vai trò `admin` hoặc `super_admin`. Backend lấy email từ phiên Single ID, đối chiếu bảng `admin_users` và chỉ trả quyền hiển thị nếu tài khoản có UUID liên kết. Frontend kiểm tra UUID khớp phiên gọi trước khi hiện mục.
@@ -16,7 +23,7 @@
 - Tăng chuông đến và tiếng chờ gọi đi. Luồng giọng thoại chính và thẻ phát dự phòng dùng mức `1` của trình phát Web. Khi xin mic, Web đề nghị trình duyệt tự cân mức thu nếu thiết bị hỗ trợ. Âm lượng thiết bị và bộ trộn Windows do người dùng điều khiển.
 - Lịch sử dùng nhãn **Cuộc gọi nhỡ** và màu đỏ cho tên, bộ phận và nhãn của dòng gọi nhỡ. Nền thẻ, chiều gọi trong dữ liệu và bộ lọc vẫn theo quy tắc hiện hành.
 
-## Banner cuộc gọi đến trên Windows
+## Các bước triển khai banner cuộc gọi trước khi bỏ điều hướng
 
 - Thêm lựa chọn thông báo trong Cài đặt. Khi tab SmartCall mất tiêu điểm và nhận cuộc gọi, tab gửi một banner hệ thống qua Service Worker. Bấm banner chỉ đưa đúng cửa sổ và tab đã gửi banner lên trước, sau đó sử dụng popup Nghe máy và Từ chối của phiên đang có.
 - Dọn banner khi hết đổ chuông, quay về tab, đóng trang hoặc tắt thông báo. Service Worker chỉ xử lý banner và chọn tab hiện có, không chặn request hay tạo phiên gọi.
