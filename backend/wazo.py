@@ -1,4 +1,5 @@
 """Cấp tài khoản WebRTC qua Confd theo site/tenant; chỉ trả token của user, tuyệt đối không trả token quản trị."""
+import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 import logging
@@ -15,6 +16,8 @@ from postgres_store import encode_identity, normalize_pg_identity, split_identit
 
 logger = logging.getLogger(__name__)
 APP_SITE_IDENTITY_ISSUER = "smartcall:app"
+# Chờ tổng cộng 15 giây giữa 11 lần thử lại khóa kho máy lẻ. Thời gian Redis và Wazo xử lý tính riêng.
+PROVISION_LOCK_RETRY_DELAYS_SECONDS = (0.25, 0.5, 0.75, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0)
 
 
 # Giữ đường dẫn mẫu, site và mã HTTP gốc của lỗi tổng đài mà không lưu body upstream vào tab Admin.
@@ -419,6 +422,20 @@ class WazoClient:
             return
         if response.status_code >= 400:
             logger.warning("Không thu hồi được %s (HTTP %s).", label, response.status_code)
+
+    # Thử lấy khóa kho máy lẻ theo lịch chờ, rồi trả 409 nếu khóa tiếp tục bận.
+    async def _acquire_provision_lock(self, site, busy_message, *, retry_delays=None):
+        delays = PROVISION_LOCK_RETRY_DELAYS_SECONDS if retry_delays is None else retry_delays
+        lock = self.store.redis.lock(
+            self.store.key("provision", site.tenant_uuid), timeout=180, blocking_timeout=0,
+        )
+        if await lock.acquire(blocking=False):
+            return lock
+        for delay in delays:
+            await asyncio.sleep(delay)
+            if await lock.acquire(blocking=False):
+                return lock
+        fail("WAZO_PROVISION_BUSY", busy_message, 409)
 
     # Giải phóng khóa cấp phát theo cơ chế best-effort; bỏ qua LockNotOwnedError/RedisError sau khi hết hạn 180s để không làm hỏng phản hồi.
     async def _release_lock_best_effort(self, lock):
@@ -1082,9 +1099,9 @@ class WazoClient:
 
     # Cấp mới tại site đã cấu hình, kiểm tra lại trùng email/username trong khóa kho số.
     async def _create_mobile_account(self, profile, site):
-        lock = self.store.redis.lock(self.store.key("provision", site.tenant_uuid), timeout=180, blocking_timeout=0)
-        if not await lock.acquire(blocking=False):
-            fail("WAZO_PROVISION_BUSY", "Site đang cấp phát tài khoản. Vui lòng thử lại.", 409)
+        lock = await self._acquire_provision_lock(
+            site, "Site đang cấp phát tài khoản. Vui lòng thử lại.",
+        )
         try:
             async with self.admin_token_scope("smartcall-mobile-create", site=site) as admin_token:
                 email = profile["email"]
@@ -1429,11 +1446,9 @@ class WazoClient:
             fail("REGISTER_NAME_INVALID", "Cần nhập đầy đủ họ và tên.", 422)
         username = self.username_from_email(email)
         marker = "smartcall:register:admin:" + hashlib.sha256(email.encode()).hexdigest()
-        lock = self.store.redis.lock(
-            self.store.key("provision", site.tenant_uuid), timeout=180, blocking_timeout=0,
+        lock = await self._acquire_provision_lock(
+            site, "Đang cập nhật tài khoản trong site. Vui lòng thử lại.",
         )
-        if not await lock.acquire(blocking=False):
-            fail("WAZO_PROVISION_BUSY", "Đang cập nhật tài khoản trong site. Vui lòng thử lại.", 409)
         try:
             async with self.admin_token_scope("smartcall-admin-create", site=site) as token:
                 assignment = await self.store.get_site_assignment_by_email(email)
@@ -1481,9 +1496,9 @@ class WazoClient:
     # Xóa đúng UUID trong site và giữ email để thử lại việc dọn DB nếu bước trung gian thất bại.
     async def delete_admin_user(self, site, user_uuid):
         tenant = site.tenant_uuid
-        lock = self.store.redis.lock(self.store.key("provision", tenant), timeout=180, blocking_timeout=0)
-        if not await lock.acquire(blocking=False):
-            fail("WAZO_PROVISION_BUSY", "Đang cập nhật tài khoản trong site. Vui lòng thử lại.", 409)
+        lock = await self._acquire_provision_lock(
+            site, "Đang cập nhật tài khoản trong site. Vui lòng thử lại.",
+        )
         transfer_lock = None
         try:
             async with self.admin_token_scope("smartcall-admin-delete", expiration=120, site=site) as token:
@@ -1644,22 +1659,23 @@ class WazoClient:
             self._ensure_admin_configured(site=from_site)
         return from_site, to_site
 
-    # Bước 3: Giữ lần lượt khóa danh tính chuyển site và khóa kho máy lẻ site đích; luôn nhả khóa đầu nếu khóa sau bận hoặc ném lỗi.
-    async def _acquire_site_change_locks(self, identity: str, to_site):
-        # Khóa theo từng danh tính và kho số site đích để chặn duyệt trùng hoặc cấp trùng máy lẻ đồng thời.
+    # Giữ khóa danh tính dùng chung giữa cấp phiên Web và chuyển site, trả lỗi ngay nếu đang có thao tác khác.
+    async def _acquire_site_change_lock(self, identity: str):
         site_lock = self.store.redis.lock(self.store.key("site_change", identity), timeout=180, blocking_timeout=0)
         if not await site_lock.acquire(blocking=False):
             fail("SITE_CHANGE_BUSY", "Đang xử lý yêu cầu chuyển site cho tài khoản này. Vui lòng thử lại sau.", 409)
-        # Bọc toàn bộ phần lấy khóa site đích: nếu Redis ném lỗi hoặc khóa đang bận, phải nhả ngay site_lock thay vì giữ tới hết TTL 180s.
+        return site_lock
+
+    # Bước 3: Giữ khóa danh tính và khóa kho số site đích; nhả khóa đầu nếu không lấy được khóa sau.
+    async def _acquire_site_change_locks(self, identity: str, to_site, *, provision_retry_delays=None):
+        site_lock = await self._acquire_site_change_lock(identity)
+        # Nhả khóa danh tính khi khóa đích bận, Redis lỗi hoặc request bị hủy trong lúc chờ.
         try:
-            provision_lock = self.store.redis.lock(
-                self.store.key("provision", to_site.tenant_uuid),
-                timeout=180,
-                blocking_timeout=0,
+            provision_lock = await self._acquire_provision_lock(
+                to_site, "Đang cấp phát tài khoản khác ở site đích. Vui lòng thử lại sau.",
+                retry_delays=provision_retry_delays,
             )
-            if not await provision_lock.acquire(blocking=False):
-                fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác ở site đích. Vui lòng thử lại sau.", 409)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             await self._release_lock_best_effort(site_lock)
             raise
         return site_lock, provision_lock
@@ -1809,6 +1825,7 @@ class WazoClient:
         req = await self._load_executable_site_change(request_id)
         from_site, to_site = self._resolve_site_change_endpoints(req)
         identity = normalize_pg_identity(req["identity"])
+        # Cả Android và Admin chuyển site đều chờ ngắn theo PROVISION_LOCK_RETRY_DELAYS_SECONDS khi kho số site đích bận.
         site_lock, provision_lock = await self._acquire_site_change_locks(identity, to_site)
         try:
             # Đọc lại yêu cầu bên trong khóa để tránh chạy lặp khi hai yêu cầu duyệt đến sát nhau.
@@ -1973,36 +1990,17 @@ class WazoClient:
                     detail=_build_site_change_conflict_detail(candidate_site, target_site, pending_req),
                 )
 
-    # Chuẩn bị thông tin site đích và kiểm tra phân bổ site để chặn sớm đăng nhập chéo site trước khi giữ khóa kho số.
-    async def _prepare_provision_target(self, session, site):
-        settings = self.settings
-        if not settings.wazo_provisioning_enabled:
-            fail("WAZO_DISABLED", "Đã xác thực Single ID. Cấp phiên Wazo đang tắt trong cấu hình backend.", 409)
-        target_site = self._resolve_site(site or session.get("selected_site"))
-        self._ensure_admin_configured(site=target_site)
-
-        identity = normalize_pg_identity(session["identity"])
-        profile = session["profile"]
-        clean_email = str(profile.get("email") or "").strip().casefold()
-        multi_site = len(settings.get_sites()) > 1
-
-        # Kiểm tra phân bổ site trước khi khóa kho số của site đích để chặn sớm trường hợp lệch site.
+    # Đọc phân bổ hiện tại và trả thông tin chuyển site nếu yêu cầu cấp phiên không còn đúng khu vực.
+    async def _require_provision_site_assignment(self, identity: str, target_site):
         assignment = await self.store.get_site_assignment(identity)
+        # Site có thể đổi trong khi chờ khóa, nên kiểm tra lại trước khi dùng phân bổ để cấp phiên.
         if assignment is not None and assignment.get("site_key") != target_site.key:
-            current_site = settings.site_by_key(assignment.get("site_key"))
+            current_site = self.settings.site_by_key(assignment.get("site_key"))
             if current_site is None:
                 fail("SITE_INVALID", "Site hiện tại của tài khoản không còn trong cấu hình hệ thống.", 409)
             pending_req = await self.store.get_open_site_change_request(identity)
             raise HTTPException(409, detail=_build_site_change_conflict_detail(current_site, target_site, pending_req))
-
-        was_pending_provision = bool(
-            assignment is not None
-            and assignment.get("site_key") == target_site.key
-            and assignment.get("status") == "pending_provision"
-        )
-        if assignment is None and multi_site:
-            await self._backfill_assignment_from_other_site_mappings(identity, clean_email, target_site)
-        return target_site, identity, profile, clean_email, assignment, was_pending_provision, multi_site
+        return assignment
 
     # Tìm tài khoản Wazo trên site đích (hoặc phát hiện xung đột site/tenant khác) và kiểm tra cổng phê duyệt đăng ký mới.
     async def _resolve_or_gate_provision_user(
@@ -2244,25 +2242,29 @@ class WazoClient:
 
     # Cấp phát có khóa phân tán theo site đích; kiểm tra gán site chống đăng nhập chéo site và giữ tương thích đơn site.
     async def provision(self, session, client_id, *, site=None):
-        (
-            target_site,
-            identity,
-            profile,
-            clean_email,
-            assignment,
-            was_pending_provision,
-            multi_site,
-        ) = await self._prepare_provision_target(session, site)
+        settings = self.settings
+        if not settings.wazo_provisioning_enabled:
+            fail("WAZO_DISABLED", "Đã xác thực Single ID. Cấp phiên Wazo đang tắt trong cấu hình backend.", 409)
+        target_site = self._resolve_site(site or session.get("selected_site"))
+        self._ensure_admin_configured(site=target_site)
+        identity = normalize_pg_identity(session["identity"])
+        profile = session["profile"]
+        clean_email = str(profile.get("email") or "").strip().casefold()
+        multi_site = len(settings.get_sites()) > 1
+        await self._require_provision_site_assignment(identity, target_site)
 
-        # Khóa tenant của site đích bảo vệ cả kho máy lẻ, không chỉ việc tạo trùng cùng một người.
-        lock = self.store.redis.lock(
-            self.store.key("provision", target_site.tenant_uuid),
-            timeout=180,
-            blocking_timeout=0,
+        # Khóa tenant bảo vệ kho máy lẻ trước khi đọc và cấp tài khoản.
+        lock = await self._acquire_provision_lock(
+            target_site, "Đang cấp phát tài khoản khác. Vui lòng thử lại sau.",
         )
-        if not await lock.acquire(blocking=False):
-            fail("WAZO_PROVISION_BUSY", "Đang cấp phát tài khoản khác. Vui lòng thử lại sau.", 409)
+        site_lock = None
         try:
+            # Lấy khóa danh tính không chờ vì luồng chuyển site có thể đang giữ khóa này và đợi kho số.
+            site_lock = await self._acquire_site_change_lock(identity)
+            assignment = await self._require_provision_site_assignment(identity, target_site)
+            was_pending_provision = bool(assignment and assignment.get("status") == "pending_provision")
+            if assignment is None and multi_site:
+                await self._backfill_assignment_from_other_site_mappings(identity, clean_email, target_site)
             async with self.admin_token_scope("smartcall-provision", expiration=3600, site=target_site) as admin_token:
                 (
                     user,
@@ -2313,4 +2315,8 @@ class WazoClient:
                     was_pending_provision,
                 )
         finally:
-            await self._release_lock_best_effort(lock)
+            try:
+                if site_lock is not None:
+                    await self._release_lock_best_effort(site_lock)
+            finally:
+                await self._release_lock_best_effort(lock)

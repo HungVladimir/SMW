@@ -1,5 +1,18 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng thử lại khóa cấp phát thống nhất 15 giây
+
+- Mô phỏng hai tài khoản Android cấp mới trên cùng site và luồng Web `provision()` gặp khóa bận một lần. Cả hai chờ khóa nhả rồi hoàn tất cấp phát an toàn, không còn khóa treo.
+- Khi khóa bận xuyên suốt, xác nhận 12 lượt lấy khóa, 11 khoảng chờ có tổng 15 giây, phản hồi `409 WAZO_PROVISION_BUSY` và không gửi yêu cầu tạo user lên Wazo. Hủy chuyển site đang chờ kho số nhả khóa danh tính và giữ khóa của tác vụ đang cấp phát. Chuyển site Admin gặp khóa bận cũng nhả khóa danh tính.
+- Mô phỏng chuyển V1 sang V3 trong lúc Web chờ kho số V1. Web trả `SITE_CHANGE_REQUIRED`, phân bổ vẫn là V3 và chỉ còn tài khoản V3. Nếu luồng chuyển site đang giữ khóa danh tính, Web trả `SITE_CHANGE_BUSY` và nhả khóa kho số.
+- Đạt **202/202 ca backend** và `pip check`. Các ca dùng dịch vụ mô phỏng. Thời gian phản hồi qua proxy, Android và Wazo công ty cần được đo tại môi trường triển khai.
+
+## Kiểm chứng ô tìm kiếm và nút X trong Admin
+
+- Kiểm tra tra cứu người dùng, lịch sử Phê duyệt, lịch sử Chuyển site và Sự cố bằng component thật. Gõ liên tiếp chỉ gửi từ khóa cuối sau 300 ms, bắt đầu ở trang đầu. Bấm X xóa từ khóa và đưa focus về ô nhập.
+- Kiểm tra Sự cố tự tìm theo bộ lọc đã áp dụng. Bấm Lọc áp dụng lựa chọn mới, sau đó xóa từ khóa vẫn giữ site vừa chọn.
+- Mở bản xem trước trình duyệt để kiểm tra icon đỏ nằm trong ô Danh bạ và lịch sử Admin. Đạt 365 ca frontend, lint, kiểm tra kiến trúc, từ điển và build Vite.
+
 ## Kiểm chứng vòng tải Admin và bộ lọc Lịch sử
 
 - Edge giữ phản hồi trạng thái Admin để kiểm tra vòng xoay 15 px nằm giữa nút, thay đổi góc xoay trong lúc chờ và được thay bằng icon Làm mới khi có kết quả.

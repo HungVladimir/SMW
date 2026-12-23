@@ -1,5 +1,17 @@
 # Nhật ký refactor SmartCall Web
 
+## Thử lại khóa cấp phát 15 giây thống nhất cho toàn bộ luồng dùng khóa kho số
+
+- Dùng `PROVISION_LOCK_RETRY_DELAYS_SECONDS = (0.25, 0.5, 0.75, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0)` trong `backend/wazo.py`, tương ứng 11 lần thử lại và 15 giây chờ giữa các lượt.
+- Áp dụng chung `_acquire_provision_lock()` cho cả 5 luồng giữ khóa `provision:<tenant_uuid>`: `_create_mobile_account()`, `execute_site_change()` (Android & Admin, luôn nhả `site_lock` khi lỗi hoặc `CancelledError`), `provision()` (Web), `create_admin_user()` và `delete_admin_user()`.
+- Web giữ khóa danh tính dùng chung với luồng chuyển site rồi đọc lại phân bổ. Nếu tài khoản đã chuyển sang khu vực khác trong lúc chờ kho số, Web trả `SITE_CHANGE_REQUIRED` với thông tin mới. Nếu danh tính đang được chuyển, Web trả `SITE_CHANGE_BUSY` và nhả khóa kho số.
+- Mỗi payload Android chỉ dùng một lần. Nếu API trả `409 WAZO_PROVISION_BUSY`, App chờ ngắn rồi đăng nhập lại bằng payload mới. Xem [Tài liệu App](../TAI_LIEU_API_PUBLIC_CHO_APP.md).
+
+## Nút xóa và tự tìm trong Admin
+
+- Ô Danh bạ, nhóm gọi, Lịch sử và các ô tìm kiếm trong Admin dùng nút X nét đỏ nằm bên phải trong ô nhập. Bấm X xóa từ khóa và đưa focus về ô nhập.
+- Tra cứu người dùng trong Admin tiếp tục tìm sau khi ngừng gõ. Lịch sử Phê duyệt, lịch sử Chuyển site và ô Sự cố tự tìm sau 300 ms, về trang đầu khi đổi từ khóa. Ô Sự cố tìm theo bộ lọc đã áp dụng. Nút Lọc gửi các lựa chọn site, nhóm và thời gian trong form.
+
 ## Vòng tải Admin và bộ lọc Lịch sử
 
 - Nút tải Admin giữ căn giữa cho vòng xoay chung trong khi chờ phản hồi.

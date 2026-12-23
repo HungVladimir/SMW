@@ -88,11 +88,14 @@ Phiên đăng nhập dùng được khi `authenticated` bằng `true` và `token
 
 Khi có đủ hai trường SIP, App đăng ký bằng SIP `REGISTER` từ thiết bị. Chỉ bật nghe gọi khi SIP báo đã đăng ký. Nếu tổng đài thiếu cấu hình hoặc tạm lỗi khi đọc, hai trường SIP đều là `null`. App vẫn có thể vào danh bạ, giữ kênh thoại ở trạng thái chưa sẵn sàng và dùng luồng thử lại phù hợp. Giữ bí mật `sip_password`, `token` và `refresh_token` khi ghi log hoặc chia sẻ kết quả Postman.
 
+Ở phía App, phản hồi SIP `401/407` đầu tiên có challenge hợp lệ có thể được trả lời trong cùng lượt đăng ký. Nếu yêu cầu đã mang xác thực vẫn bị từ chối, dừng lượt đăng ký và kiểm tra cấu hình SIP của site đang dùng trước khi mở lượt mới. Với mất kết nối tạm thời, giới hạn số lần thử và tăng khoảng chờ giữa các lần. Khi host hoặc tài khoản đổi sau khi chuyển site, dừng lượt thử của phiên cũ và dùng thông tin SIP của phiên mới.
+
 | HTTP | Mã lỗi tiêu biểu | App xử lý |
 | --- | --- | --- |
 | 400 / 422 | `APP_PAYLOAD_INVALID` | Kiểm tra JSON và định dạng payload. |
 | 401 | `APP_PAYLOAD_UNVERIFIED`, `APP_PAYLOAD_EXPIRED` | Lấy payload mới. Nếu tiếp tục lỗi, kiểm tra cấu hình giữa hai bên. |
 | 403 | `APP_PACKAGE_FORBIDDEN`, `EMAIL_NOT_ALLOWED`, `WAZO_USER_UNAVAILABLE` | Hiện thông báo người dùng chưa được cấp quyền hoặc tài khoản bị khóa. |
+| 409 | `WAZO_PROVISION_BUSY` | Nếu kho số đang bận, backend thử lấy khóa lần đầu ngay lập tức rồi thử lại tối đa 11 lần trong cùng request. Tổng thời gian chờ giữa các lượt là 15 giây, cộng thời gian Redis và Wazo xử lý. Nếu vẫn nhận `409`, App chờ ngắn rồi đăng nhập lại bằng payload mới từ Launcher vì payload cũ đã được dùng. |
 | 409 | `APP_PAYLOAD_REPLAYED`, `APP_AUTH_BUSY`, `SITE_CHANGE_CONFLICT`, `WAZO_EMAIL_OTHER_TENANT` | Payload cũ không được dùng lại. Với xung đột site hoặc tenant, báo người vận hành. |
 | 502 / 503 | Lỗi tổng đài, DB hoặc cấu hình xác thực | Cho phép thử lại bằng payload mới sau khi hệ thống sẵn sàng. |
 
