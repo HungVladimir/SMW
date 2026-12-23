@@ -1,28 +1,14 @@
 <template>
   <section ref="groupList" class="groups-view" tabindex="-1">
     <header class="groups-header">
-      <div class="group-search" role="search" :aria-label="t('groupsUi.search')">
-        <UiIcon name="search-outline" />
-        <input
-          ref="groupSearchInput"
-          v-model="groupSearchQuery"
-          type="search"
-          inputmode="search"
-          :aria-label="t('groupsUi.search')"
-          :placeholder="t('groupsUi.search')"
-          :disabled="!groups.length"
-        />
-        <button
-          v-if="groupSearchQuery"
-          type="button"
-          class="group-search-clear"
-          :aria-label="t('groupsUi.clearSearch')"
-          :title="t('groupsUi.clearSearch')"
-          @click="clearGroupSearch"
-        >
-          <UiIcon name="close" width="16" height="16" />
-        </button>
-      </div>
+      <SearchInput
+        v-model="groupSearchQuery"
+        class="group-search"
+        role="search"
+        :aria-label="t('groupsUi.search')"
+        :label="t('groupsUi.search')"
+        :disabled="!groups.length"
+      />
       <button
         class="group-button group-primary"
         type="button"
@@ -235,6 +221,7 @@ import {
 } from 'vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import UserAvatar from '@/components/common/UserAvatar.vue'
 import ContactPresenceDot from '@/components/contacts/ContactPresenceDot.vue'
 import DirectoryPanel from '@/components/contacts/DirectoryPanel.vue'
@@ -252,7 +239,6 @@ import { logger } from '@/services/common/loggerService.js'
 const emit = defineEmits(['called'])
 const groups = ref([])
 const groupSearchQuery = ref('')
-const groupSearchInput = ref(null)
 const groupList = ref(null)
 const groupDialog = ref(null)
 const editor = ref(null)
@@ -275,12 +261,6 @@ const visibleGroups = computed(function findGroupsByName() {
   }
   return groups.value.filter(matchesGroupName)
 })
-
-/** Xóa từ khóa và trả focus về ô tìm kiếm để tiếp tục nhập bằng bàn phím. */
-function clearGroupSearch() {
-  groupSearchQuery.value = ''
-  groupSearchInput.value?.focus()
-}
 
 let version = 0
 let groupsLoadVersion = 0
@@ -692,57 +672,7 @@ function refreshPresence(contacts, force) {
   border-bottom: 1px solid var(--group-line);
 }
 .group-search {
-  display: flex;
   flex: 1 1 136px;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 20px;
-  background: #fff;
-}
-.group-search:focus-within {
-  border-color: #60a5fa;
-  box-shadow: 0 0 0 3px #dbeafe;
-}
-.group-search > svg {
-  flex-shrink: 0;
-}
-.group-search input {
-  width: 100%;
-  min-width: 0;
-  padding: 8px 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 0.88rem;
-}
-.group-search input::-webkit-search-cancel-button {
-  display: none;
-}
-.group-search-clear {
-  display: inline-grid;
-  flex: 0 0 26px;
-  place-items: center;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--group-muted);
-  cursor: pointer;
-}
-.group-search-clear:hover {
-  background: var(--group-blue-soft);
-  color: var(--group-blue);
-}
-.group-search-clear:focus-visible {
-  outline: 2px solid #327fdb;
-  outline-offset: 2px;
 }
 .group-search-empty {
   margin: 0;

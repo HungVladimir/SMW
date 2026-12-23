@@ -170,7 +170,6 @@
     "historyPrevious": "이전 페이지",
     "historyNext": "다음 페이지",
     "historySearchPlaceholder": "이메일, 이름 또는 사번으로 검색",
-    "historyClearSearch": "검색 지우기",
     "historyNoMatches": "조건에 맞는 처리 내역이 없습니다.",
     "approvalApproved": "승인 완료",
     "approvalPending": "승인 대기",
@@ -418,6 +417,7 @@
   "common": {
     "all": "전체",
     "cancel": "취소",
+    "clearSearch": "검색어 지우기",
     "close": "닫기",
     "email": "이메일",
     "language": "언어",
@@ -589,7 +589,6 @@
     "callFailed": "통화를 시작하지 못했습니다. 상대방 상태를 확인하고 다시 시도해 주세요.",
     "chooseColleagues": "동료 선택",
     "chooseFromDirectory": "연락처에서 동료를 선택하세요.",
-    "clearSearch": "그룹 검색어 지우기",
     "confirmDelete": "{name} 그룹을 삭제하시겠습니까?",
     "confirmRemaining": "{notice}. 나머지 {count}명에게 전화하시겠습니까?",
     "confirmSingle": "통화 가능한 사람이 한 명입니다. 이 사람에게만 전화하시겠습니까?",
@@ -639,7 +638,6 @@
   "historyUi": {
     "callBack": "다시 전화 걸기",
     "callBackTitle": "지금 다시 전화 걸기",
-    "clearSearch": "검색어 지우기",
     "date": "날짜:",
     "direction": "통화 방향:",
     "duration": "통화 시간:",

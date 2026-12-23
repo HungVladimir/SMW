@@ -19,26 +19,7 @@
     </div>
 
     <div class="history-toolbar">
-      <div class="history-search">
-        <UiIcon name="search-outline" />
-        <input
-          v-model="searchQuery"
-          type="search"
-          inputmode="search"
-          :aria-label="t('historyUi.search')"
-          :placeholder="t('historyUi.search')"
-        />
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="btn-clear-filter"
-          :aria-label="t('historyUi.clearSearch')"
-          :title="t('historyUi.clearSearch')"
-          @click="clearSearchQuery"
-        >
-          <UiIcon name="close" width="16" height="16" />
-        </button>
-      </div>
+      <SearchInput v-model="searchQuery" class="history-search" :label="t('historyUi.search')" />
 
       <button
         type="button"
@@ -158,6 +139,7 @@
 import { t, translateError, languageTag } from '@/i18n/index.js'
 import UiIcon from '@/components/common/UiIcon.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import { ref, shallowRef, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { contactService, historyService } from '@/services/index.js'
 import { logger } from '@/services/common/loggerService.js'
@@ -371,11 +353,6 @@ async function fetchHistory({ force = false, verifyProfiles = false } = {}) {
       loading.value = false
     }
   }
-}
-
-/** Xóa từ khóa tìm kiếm đang nhập trên thanh lọc lịch sử. */
-function clearSearchQuery() {
-  searchQuery.value = ''
 }
 
 /** Làm mới cả CDR và hồ sơ của người trong lịch sử khi bấm Làm mới hoặc Thử lại. */
@@ -596,60 +573,11 @@ function handleCallback(call) {
   background: var(--history-surface);
 }
 
-.history-search {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  min-height: 40px;
-  padding: 0 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 20px;
-  background: #fff;
-}
-
-.history-search:focus-within {
-  border-color: #60a5fa;
-  box-shadow: 0 0 0 3px #dbeafe;
-}
-
-.history-search input {
-  width: 100%;
-  min-width: 0;
-  padding: 8px 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 0.88rem;
-}
-
-.history-search input::-webkit-search-cancel-button {
-  display: none;
-}
-
-.btn-clear-filter,
 .btn-refresh,
 .btn-callback {
   display: inline-grid;
   place-items: center;
   padding: 0;
-}
-
-.btn-clear-filter {
-  flex: 0 0 26px;
-  height: 26px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--history-muted);
-  cursor: pointer;
-}
-
-.btn-clear-filter:hover {
-  background: #eaf3ff;
-  color: var(--history-blue);
 }
 
 .btn-refresh {

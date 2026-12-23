@@ -170,7 +170,6 @@
     "historyPrevious": "Trang trước",
     "historyNext": "Trang sau",
     "historySearchPlaceholder": "Tìm theo email, tên hoặc mã nhân viên",
-    "historyClearSearch": "Xóa tìm kiếm",
     "historyNoMatches": "Không tìm thấy bản ghi phù hợp trong lịch sử.",
     "approvalApproved": "Đã phê duyệt",
     "approvalPending": "Chờ phê duyệt",
@@ -418,6 +417,7 @@
   "common": {
     "all": "Tất cả",
     "cancel": "Hủy",
+    "clearSearch": "Xóa tìm kiếm",
     "close": "Đóng",
     "email": "Email",
     "language": "Ngôn ngữ",
@@ -589,7 +589,6 @@
     "callFailed": "Chưa bắt đầu được cuộc gọi. Kiểm tra trạng thái rồi thử lại.",
     "chooseColleagues": "Chọn đồng nghiệp",
     "chooseFromDirectory": "Chọn đồng nghiệp từ danh bạ.",
-    "clearSearch": "Xóa từ khóa tìm nhóm",
     "confirmDelete": "Xóa nhóm {name}?",
     "confirmRemaining": "{notice}. Tiếp tục gọi {count} người còn lại?",
     "confirmSingle": "Chỉ còn một người khả dụng. Gọi riêng người này?",
@@ -639,7 +638,6 @@
   "historyUi": {
     "callBack": "Gọi lại",
     "callBackTitle": "Gọi lại ngay",
-    "clearSearch": "Xóa nội dung tìm kiếm",
     "date": "Ngày:",
     "direction": "Hướng gọi:",
     "duration": "Thời lượng:",

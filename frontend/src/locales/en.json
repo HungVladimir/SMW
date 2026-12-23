@@ -170,7 +170,6 @@
     "historyPrevious": "Previous",
     "historyNext": "Next",
     "historySearchPlaceholder": "Search by email, name, or employee ID",
-    "historyClearSearch": "Clear search",
     "historyNoMatches": "No matching records in the history.",
     "approvalApproved": "Approved",
     "approvalPending": "Pending approval",
@@ -418,6 +417,7 @@
   "common": {
     "all": "All",
     "cancel": "Cancel",
+    "clearSearch": "Clear search",
     "close": "Close",
     "email": "Email",
     "language": "Language",
@@ -589,7 +589,6 @@
     "callFailed": "Could not start the call. Check availability and try again.",
     "chooseColleagues": "Choose colleagues",
     "chooseFromDirectory": "Choose colleagues from the directory.",
-    "clearSearch": "Clear group search",
     "confirmDelete": "Delete the group {name}?",
     "confirmRemaining": "{notice}. Call the remaining {count} people?",
     "confirmSingle": "Only one person is available. Call this person?",
@@ -639,7 +638,6 @@
   "historyUi": {
     "callBack": "Call back",
     "callBackTitle": "Call back now",
-    "clearSearch": "Clear search",
     "date": "Date:",
     "direction": "Direction:",
     "duration": "Duration:",

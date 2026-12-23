@@ -245,9 +245,11 @@ Trong Admin, tab Tìm kiếm có nút Thêm người dùng và icon xóa trên t
 
 Trong Admin, View phát toast sau khi nhận xác nhận thành công. Cảnh báo lỗi vẫn nằm trong biểu mẫu hoặc tab để hỗ trợ thử lại. Console gửi `history_page` khi đọc danh sách Phê duyệt và Chuyển site để nhận toàn bộ hàng chờ, tối đa 20 bản ghi lịch sử của trang đang xem và tổng số bản ghi lịch sử. `AdminHistoryPager` chỉ phát yêu cầu đổi trang sang View.
 
-`AdminHistorySearch` chỉ xuất hiện ở **Đã phê duyệt** và **Đã xử lý**. View gửi `history_query` để PostgreSQL tra email, tên hoặc mã nhân viên trong lịch sử trước khi đếm và phân trang. Bộ lọc site vẫn áp dụng và hàng chờ không bị lọc theo từ khóa lịch sử.
+`AdminHistorySearch` chỉ xuất hiện ở **Đã phê duyệt** và **Đã xử lý**. Sau khi ngừng gõ 300 ms, View gửi `history_query` từ trang đầu để PostgreSQL tra email, tên hoặc mã nhân viên trước khi đếm và phân trang. Bộ lọc site vẫn áp dụng và hàng chờ không bị lọc theo từ khóa lịch sử. `SearchInput.vue` dùng chung cho Danh bạ, nhóm gọi, Lịch sử và Admin. Nút X trong ô xóa từ khóa và trả focus để tiếp tục gõ.
 
 Tab **Sự cố** gọi `GET /api/admin/incidents` qua `adminApi.js`. Admin và Super Admin xem cùng dữ liệu đã lọc. `AdminView` sở hữu trạng thái lọc, phân trang và hủy request khi đổi phiên. `AdminIncidentsPanel` hiển thị thời gian UTC+7, mã tra cứu, trạng thái HTTP và hướng xử lý bằng bản dịch tương ứng. Lỗi chuyển site dở có lối sang tab Chuyển site để mở yêu cầu và thử lại.
+
+Ô mã Sự cố tự tìm với site, nhóm và thời gian đã áp dụng. Bấm **Lọc** để dùng các lựa chọn mới trong form. Cả hai thao tác bắt đầu lại từ trang đầu.
 
 Backend chuẩn hóa sự cố trong `incidents.py`, sinh `X-Request-ID` ở đầu request và giữ lỗi gốc khi ghi sự cố thất bại. Web đã có phiên Single ID ghi mã mic, loa và kết nối vào `POST /api/auth/incidents`. Các endpoint public Android giữ nguyên định dạng. Log proxy hoặc sự cố xảy ra khi Web mất mạng hoàn toàn vẫn cần kiểm tra tại hạ tầng hoặc nhật ký trình duyệt.
 

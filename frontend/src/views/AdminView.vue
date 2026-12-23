@@ -474,7 +474,7 @@
           </div>
 
           <AdminHistorySearch
-            v-if="approvalSubTab === 'approved'"
+            v-if="activeMainTab === 'approvals' && approvalSubTab === 'approved'"
             :keyword="approvalHistoryKeyword"
             @search="searchApprovalHistory"
           />
@@ -668,7 +668,7 @@
           </div>
 
           <AdminHistorySearch
-            v-if="siteChangeSubTab === 'processed'"
+            v-if="activeMainTab === 'site-changes' && siteChangeSubTab === 'processed'"
             :keyword="siteChangeHistoryKeyword"
             @search="searchSiteChangeHistory"
           />

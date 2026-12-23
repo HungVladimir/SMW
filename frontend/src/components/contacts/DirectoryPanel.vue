@@ -29,17 +29,13 @@
       <slot v-if="historyEnabled" name="history" :active="active && activeTab === 'history'" />
       <template v-if="showsDirectoryResults">
         <div v-if="activeTab !== 'department' || department" class="directory-toolbar">
-          <div class="directory-search">
-            <UiIcon name="search-outline" />
-            <input
-              v-model="term"
-              type="search"
-              inputmode="search"
-              :aria-label="searchPlaceholder"
-              :placeholder="searchPlaceholder"
-              @search="clearUrlSearch"
-            />
-          </div>
+          <SearchInput
+            v-model="term"
+            class="directory-search"
+            :label="searchPlaceholder"
+            @clear="clearUrlSearch"
+            @keydown.enter="clearUrlSearch"
+          />
           <button
             v-if="activeTab !== 'department'"
             type="button"
@@ -197,6 +193,7 @@ import { t, translateError } from '@/i18n/index.js'
 import { computed, ref, shallowRef, watch, onMounted, onUnmounted, useSlots } from 'vue'
 import ContactCard from './ContactCard.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { useDirectoryResults } from '@/composables/useDirectoryResults.js'
 import { normalizeDirectoryText } from '@/utils/contactMapper.js'
@@ -683,34 +680,7 @@ onUnmounted(stopPresenceRefresh)
   background: #f8fafc;
 }
 .directory-search {
-  display: flex;
   flex: 1;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  min-width: 0;
-  min-height: 40px;
-  border: 1px solid #cbd5e1;
-  border-radius: 20px;
-  background: #fff;
-}
-.directory-search:focus-within {
-  border-color: #60a5fa;
-  box-shadow: 0 0 0 3px #dbeafe;
-}
-.directory-search > svg {
-  flex-shrink: 0;
-}
-.directory-search input {
-  width: 100%;
-  min-width: 0;
-  padding: 8px 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 0.88rem;
 }
 .directory-tabs {
   display: grid;

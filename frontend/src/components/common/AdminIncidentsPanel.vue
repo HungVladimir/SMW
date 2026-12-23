@@ -1,14 +1,16 @@
 <template>
   <form class="incident-filters" @submit.prevent="applyFilters">
-    <label>
-      <span>{{ t('admin.incidents.search') }}</span>
-      <input
-        v-model.trim="draft.q"
-        type="search"
-        maxlength="80"
+    <div class="incident-search">
+      <label for="admin-incident-search">{{ t('admin.incidents.search') }}</label>
+      <SearchInput
+        v-model="keyword"
+        input-id="admin-incident-search"
+        :label="t('admin.incidents.search')"
+        :maxlength="80"
         :placeholder="t('admin.incidents.searchPlaceholder')"
+        @clear="submitSearch"
       />
-    </label>
+    </div>
     <label>
       <span>{{ t('admin.incidents.site') }}</span>
       <select v-model="draft.site">
@@ -145,10 +147,12 @@
 
 <script setup>
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { i18n, languageTag, t } from '@/i18n/index.js'
 import AdminHistoryPager from '@/components/common/AdminHistoryPager.vue'
+import SearchInput from '@/components/common/SearchInput.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
+import { useDebouncedSearch } from '@/composables/useDebouncedSearch.js'
 
 const props = defineProps({
   filters: { type: Object, required: true },
@@ -159,7 +163,12 @@ const props = defineProps({
   error: { type: String, default: '' },
 })
 const emit = defineEmits(['apply', 'change-page', 'open-site-changes'])
-const draft = reactive({ ...props.filters })
+const keyword = ref(props.filters.q)
+const draft = reactive({
+  site: props.filters.site,
+  category: props.filters.category,
+  days: props.filters.days,
+})
 const categories = [
   'identity',
   'account',
@@ -173,9 +182,17 @@ const categories = [
 ]
 const timeWindows = [1, 7, 30]
 
-/** Phát bộ lọc cho View để tải dữ liệu đúng phiên và về trang đầu. */
+/** Tra mã trong site, nhóm và khoảng thời gian đã áp dụng. Các lựa chọn trong form có nút Lọc riêng. */
+function searchIncidents(query) {
+  if (query !== props.filters.q) emit('apply', { ...props.filters, q: query })
+}
+
+const { submitSearch, cancelPendingSearch } = useDebouncedSearch(keyword, searchIncidents)
+
+/** Áp dụng cả form khi bấm Lọc hoặc nhấn Enter, hủy lượt tự tìm đang chờ để tránh gọi trùng. */
 function applyFilters() {
-  emit('apply', { ...draft })
+  cancelPendingSearch()
+  emit('apply', { ...draft, q: keyword.value.trim() })
 }
 
 /** Phát trang người dùng muốn xem, giữ bộ lọc đang áp dụng. */
@@ -242,14 +259,19 @@ function displayTime(value) {
   gap: 10px;
   margin: 14px 0 20px;
 }
-.incident-filters label {
+.incident-filters label,
+.incident-search {
   display: grid;
   gap: 5px;
   color: #475569;
   font-size: 0.82rem;
   font-weight: 600;
 }
-.incident-filters input,
+.incident-search {
+  --search-input-height: 36px;
+  --search-input-radius: 8px;
+}
+
 .incident-filters select,
 .incident-filter-submit {
   min-height: 36px;
@@ -432,7 +454,7 @@ function displayTime(value) {
   .incident-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .incident-filters label:first-child {
+  .incident-search {
     grid-column: 1 / -1;
   }
 }
