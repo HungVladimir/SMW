@@ -791,8 +791,8 @@ class Store:
         )
         return [{**_serialize_approval_row(row), "rejected": True} for row in rows], paging
 
-    # Đánh dấu phê duyệt (hoặc hoàn tác duyệt) cho yêu cầu đã tồn tại.
-    async def set_registration_approved(self, tenant, email, approved_by, approved=True):
+    # Đổi trạng thái hồ sơ đã tồn tại; Android chỉ cập nhật hồ sơ còn chờ để giữ người duyệt cũ.
+    async def set_registration_approved(self, tenant, email, approved_by, approved=True, *, only_pending=False):
         clean_tenant = clean_pg_text(tenant)
         clean_email = _normalize_email(email)
         if not clean_tenant or not clean_email:
@@ -801,18 +801,21 @@ class Store:
         approved_flag = bool(approved)
         approved_at = now if approved_flag else ""
         actor = clean_pg_text(approved_by).strip() if approved_flag else ""
+        previous_states = [False] if only_pending else [False, True]
         schema = self.pg.schema
         async with self.pg.transaction() as conn:
+            # Lọc trạng thái ngay khi ghi để hai lượt duyệt đồng thời không ghi đè người đã duyệt.
             status = await conn.execute(
                 f"""UPDATE {schema}.sso_registration_requests
                 SET approved = $1, approved_by = $2, approved_at = $3, updated_at = $4
-                WHERE tenant = $5 AND email = $6""",
+                WHERE tenant = $5 AND email = $6 AND approved = ANY($7::boolean[])""",
                 approved_flag,
                 actor,
                 approved_at,
                 now,
                 clean_tenant,
                 clean_email,
+                previous_states,
             )
             if affected_rows(status) != 1:
                 return None

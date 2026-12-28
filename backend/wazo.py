@@ -12,10 +12,11 @@ from httpx import BasicAuth
 from redis.exceptions import RedisError
 from oidc import fail
 from incidents import annotate_incident, safe_upstream_route
-from postgres_store import encode_identity, normalize_pg_identity, split_identity
+from postgres_store import StorageDatabaseUnavailable, encode_identity, normalize_pg_identity, split_identity
 
 logger = logging.getLogger(__name__)
 APP_SITE_IDENTITY_ISSUER = "smartcall:app"
+ANDROID_REVIEWER = "smartcall-android"
 # Chờ tổng cộng 15 giây giữa 11 lần thử lại khóa kho máy lẻ. Thời gian Redis và Wazo xử lý tính riêng.
 PROVISION_LOCK_RETRY_DELAYS_SECONDS = (0.25, 0.5, 0.75, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0)
 
@@ -1137,7 +1138,7 @@ class WazoClient:
         )
         return request
 
-    # Mở phiên từ payload đã xác minh, tuần tự hóa theo email để hai điện thoại không chuyển đồng thời.
+    # Mở phiên từ payload đã xác minh rồi cập nhật hồ sơ Web cùng site; tuần tự hóa đăng nhập theo email.
     async def authenticate_mobile_user(self, mobile, target_site, invalidate_tenant):
         if not self.settings.wazo_provisioning_enabled:
             fail("WAZO_DISABLED", "Cấp tài khoản tổng đài đang tắt.", 409)
@@ -1156,9 +1157,17 @@ class WazoClient:
         if not await lock.acquire(blocking=False):
             fail("APP_AUTH_BUSY", "Tài khoản đang được xử lý. Vui lòng thử lại.", 409)
         try:
-            return await self._authenticate_mobile_account(
+            result = await self._authenticate_mobile_account(
                 profile, mobile.client_id, target_site, invalidate_tenant,
             )
+            # Chỉ duyệt hồ sơ đã có sau khi hoàn tất cấp phiên. Nếu DB lỗi, lượt đăng nhập sau sẽ thử lại.
+            try:
+                await self.store.set_registration_approved(
+                    target_site.tenant_uuid, email, ANDROID_REVIEWER, only_pending=True,
+                )
+            except StorageDatabaseUnavailable as error:
+                logger.warning("Không cập nhật được phê duyệt Android ở site %s (%s).", target_site.key, type(error).__name__)
+            return result
         finally:
             await self._release_lock_best_effort(lock)
 
@@ -1185,7 +1194,7 @@ class WazoClient:
                 transfer = await self._prepare_mobile_transfer(profile, user, current_site, target_site, assignment)
                 old_uuid = user["uuid"]
             try:
-                await self.execute_site_change(transfer["id"], "smartcall-android", expected_source_uuid=old_uuid)
+                await self.execute_site_change(transfer["id"], ANDROID_REVIEWER, expected_source_uuid=old_uuid)
             finally:
                 source_site = self.settings.site_by_key(transfer["from_site"])
                 if source_site:

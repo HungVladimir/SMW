@@ -1,5 +1,10 @@
 # Nhật ký refactor SmartCall Web
 
+## Ghi nhận hồ sơ Web sau khi Android đăng nhập
+
+- Sau khi Android xác thực với Wazo thành công, backend duyệt hồ sơ đăng ký Web đang chờ của cùng email và tenant với người duyệt `smartcall-android`. Chỉ cập nhật hồ sơ đã có và còn chờ. Nếu PostgreSQL tạm lỗi khi ghi phê duyệt, phiên Android vẫn được trả về và lần đăng nhập sau sẽ thử ghi lại.
+- Web đăng nhập qua Single ID có thể dùng tài khoản Wazo đã được cấp trên cùng site, kể cả khi hồ sơ đăng ký còn chờ. Admin đọc lại trạng thái khi bấm vào tab hoặc nút Làm mới.
+
 ## Làm mới hàng chờ Admin và lưu lịch sử từ chối
 
 - Khi vào console, Web đọc hai hàng chờ để hiển thị số yêu cầu trên thanh tab. Bấm vào Phê duyệt, Chuyển site hoặc nút Làm mới chỉ đọc lại danh sách tương ứng, giữ bộ lọc, từ khóa và trang hiện tại. Hai danh sách không tải định kỳ.

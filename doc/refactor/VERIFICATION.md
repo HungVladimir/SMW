@@ -1,5 +1,11 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng phê duyệt Web qua đăng nhập Android
+
+- Mô phỏng Web gửi hồ sơ V1 rồi Android cấp tài khoản và đăng nhập thành công. Xác nhận hồ sơ có thời điểm duyệt và người duyệt `smartcall-android`. Khi chuyển sang V3, hồ sơ V1 được dọn và yêu cầu chuyển vẫn hoàn tất theo luồng hiện có.
+- Xác nhận lỗi cấp phiên Android không duyệt hồ sơ. Mô phỏng lỗi PostgreSQL chỉ ở bước ghi trạng thái, sau đó kiểm tra Web lấy đúng UUID Wazo V1 dù hồ sơ còn chờ. Lần đăng nhập Android tiếp theo cập nhật hồ sơ V1, giữ hồ sơ chờ ở V3 và giữ người duyệt nếu hồ sơ V1 đã được duyệt.
+- Đạt 203 ca backend, `pip check` và `git diff --check`. Các ca dùng Wazo và PostgreSQL mô phỏng.
+
 ## Kiểm chứng làm mới Admin và lịch sử từ chối
 
 - Mô phỏng Web gửi hồ sơ phê duyệt ở V1, Android đăng nhập V1, Web gửi yêu cầu chuyển V3 và Android hoàn tất. Xác nhận hồ sơ V1 rời hàng chờ, yêu cầu Web chuyển sang Đã xử lý với người xử lý `smartcall-android` và Web đăng nhập lại bằng UUID V3.
