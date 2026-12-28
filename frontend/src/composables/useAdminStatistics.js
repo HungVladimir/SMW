@@ -8,7 +8,9 @@ import { statisticsMetrics } from '@/utils/statisticsMetrics.js'
 function buildStatisticsClipboardText(report) {
   const siteLabel = report.site === 'all' ? t('admin.statistics.all') : report.site.toUpperCase()
   const header = [t('admin.statistics.sites'), t('admin.statistics.day')]
-  for (const { key } of statisticsMetrics) header.push(t(`admin.statistics.${key}`))
+  for (const { key, clipboardLabel } of statisticsMetrics) {
+    header.push(t(`admin.statistics.${clipboardLabel || key}`))
+  }
 
   const lines = [header.join('\t')]
   for (const day of report.days) {

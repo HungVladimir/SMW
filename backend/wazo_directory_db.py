@@ -541,6 +541,91 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         )
         return [dict(row) for row in rows]
 
+    # Cộng phần thời gian đã kết nối theo ngày Việt Nam, gộp phần chồng lấn của từng hội thoại trong cùng tenant.
+    async def call_talk_statistics(self, tenant_uuids, starts_at, ends_at):
+        # Lọc theo khoảng kết nối để lấy cả cuộc bắt máy trước đầu kỳ hoặc kéo dài qua cuối kỳ.
+        # Cộng giây thực trước rồi mới làm tròn ở tổng ngày để không lệch tích lũy trên hàng nghìn cuộc gọi
+        # và giúp số giây dán vào Excel không vướng dấu thập phân theo ngôn ngữ.
+        # CDR đã kết nối nhưng thiếu conversation_id hoặc có date_end lỗi làm ngày liên quan trả NULL thay vì đoán trùng/thiếu.
+        rows = await self._fetch_records(
+            """WITH candidates AS (
+                SELECT id, tenant_uuid, NULLIF(BTRIM(conversation_id), '') AS conversation_id,
+                       GREATEST(date_answer, $2) AS starts_at, LEAST(date_end, $3) AS ends_at,
+                       date_end IS NULL OR date_end < date_answer AS invalid_end
+                FROM public.call_logd_call_log
+                WHERE tenant_uuid = ANY($1::uuid[]) AND blocked IS NOT TRUE
+                  AND date_answer < $3 AND (date_end > $2 OR date_answer >= $2)
+            ), connected AS (
+                SELECT * FROM candidates WHERE NOT invalid_end AND starts_at < ends_at
+            ), previous_coverage AS (
+                SELECT starts_at, ends_at, MAX(ends_at) OVER (
+                    PARTITION BY tenant_uuid, conversation_id
+                    ORDER BY starts_at, ends_at, id
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+                ) AS previous_end
+                FROM connected WHERE conversation_id IS NOT NULL
+            ), uncovered AS (
+                SELECT GREATEST(starts_at, previous_end) AS starts_at, ends_at,
+                       TRUE AS complete, 0 AS missing_conversation_count, 0 AS invalid_end_count
+                FROM previous_coverage WHERE previous_end IS NULL OR ends_at > previous_end
+                UNION ALL
+                SELECT starts_at, ends_at,
+                       FALSE AS complete, 1 AS missing_conversation_count, 0 AS invalid_end_count
+                FROM connected WHERE conversation_id IS NULL
+            ), local_intervals AS (
+                SELECT starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS starts_at,
+                       ends_at AT TIME ZONE 'Asia/Ho_Chi_Minh' AS ends_at,
+                       complete, missing_conversation_count, invalid_end_count
+                FROM uncovered
+            ), daily_parts AS (
+                SELECT day.midnight::date AS date, connected.complete,
+                       connected.missing_conversation_count, connected.invalid_end_count,
+                       EXTRACT(EPOCH FROM LEAST(connected.ends_at, day.midnight + INTERVAL '1 day')
+                           - GREATEST(connected.starts_at, day.midnight)) AS seconds
+                FROM local_intervals AS connected
+                CROSS JOIN LATERAL GENERATE_SERIES(
+                    DATE_TRUNC('day', connected.starts_at),
+                    DATE_TRUNC('day', connected.ends_at),
+                    INTERVAL '1 day'
+                ) AS day(midnight)
+                WHERE day.midnight < connected.ends_at
+                UNION ALL
+                SELECT (starts_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS date,
+                       FALSE AS complete, 0 AS missing_conversation_count, 1 AS invalid_end_count,
+                       0 AS seconds
+                FROM candidates WHERE invalid_end
+            )
+            SELECT date,
+                   CASE WHEN BOOL_AND(complete) THEN ROUND(SUM(seconds))::bigint END AS talk_seconds,
+                   SUM(missing_conversation_count)::bigint AS missing_conversation_count,
+                   SUM(invalid_end_count)::bigint AS invalid_end_count
+            FROM daily_parts GROUP BY date""",
+            tenant_uuids, starts_at, ends_at,
+        )
+        incomplete_days = 0
+        missing_conversations = 0
+        invalid_ends = 0
+        results = []
+        for row in rows:
+            talk_seconds = row["talk_seconds"]
+            if talk_seconds is None:
+                incomplete_days += 1
+                missing_conversations += int(row.get("missing_conversation_count") or 0)
+                invalid_ends += int(row.get("invalid_end_count") or 0)
+            results.append({
+                "date": row["date"],
+                "talk_seconds": None if talk_seconds is None else int(talk_seconds),
+            })
+        if incomplete_days:
+            # Chỉ ghi tổng số dòng lỗi để chẩn đoán nguyên nhân trên server, không ghi UUID hay số máy lẻ.
+            logger.warning(
+                "Chưa tính được thời lượng đàm thoại cho %d ngày (thiếu conversation_id: %d, date_end lỗi: %d).",
+                incomplete_days,
+                missing_conversations,
+                invalid_ends,
+            )
+        return results
+
     # Thực thi câu truy vấn tham số hóa trên pool và chuẩn hóa lỗi DB thành DirectoryDatabaseUnavailable.
     async def _fetch_records(self, query: str, *args) -> list:
         timeout = self._pg_timeout_seconds()

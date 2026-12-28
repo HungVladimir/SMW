@@ -1,5 +1,12 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng tổng thời gian đàm thoại theo ngày (lưới 3×3)
+
+- Chạy trực tiếp SQL `call_talk_statistics` và `call_statistics` trên PostgreSQL WASM (PGlite) qua 7 nhóm tình huống: cuộc 1–1 loại bỏ thời gian đổ chuông / không nghe / 0 giây / cuộc bị chặn; cuộc gọi nhóm chồng lấn (trùng lặp, cùng giờ bắt đầu, lồng nhau, có khoảng nghỉ, đồng thời khác `conversation_id`, trùng `conversation_id` khác tenant); cuộc qua 00:00 Việt Nam, kết thúc đúng 00:00:00, kéo dài 3 ngày, nhập giờ UTC, cắt biên kỳ và truy vấn riêng ngày sau khi không có cuộc mới; dữ liệu lỗi (`date_end IS NULL`, `date_end < date_answer`, `conversation_id` rỗng/`NULL`, qua nửa đêm thiếu `conversation_id`, hội thoại lẫn nhánh hợp lệ và nhánh lỗi); **1.500 cuộc × 0,4 giây** trả chính xác `600` giây (`int`) trong ~13,4 ms; làm tròn tổng ngày (`10,6`s → `11`s); **1.500 dòng CDR hỗn hợp** (1.200 cuộc 1–1 + 100 nhóm × 3 nhánh chồng lấn) trả chính xác `90000` giây (`25:00:00`) trong ~11,9 ms trên PGlite.
+- Kiểm tra unit test backend `test_admin_call_talk.py`: ranh giới ngày Việt Nam, phân biệt ngày trống `0` và ngày thiếu dữ liệu `null`, cô lập lỗi khi `call_talk_statistics` hoặc `call_statistics` thất bại, cuộc xuyên đêm ở ngày không có cuộc mới, ép kiểu `int` và log cảnh báo không chứa PII.
+- Kiểm tra frontend `admin-approval.test.js`: 9 thẻ thống kê (`3×3` desktop, `2` cột màn nhỏ), hiển thị `41:05:05`, giữ số giây nguyên khi sao chép Excel, cảnh báo khi thiếu dữ liệu tổng đài, và định dạng an toàn với `0`, `3599.6`, `360000`, `null`, `undefined`, chuỗi rỗng, số âm, `NaN`/`Infinity`.
+- Đạt **209/209 ca backend** (`pip check` sạch) và **367/367 ca frontend / 33 file** (lint, kiến trúc 75 module, 812 key `vi`/`en`/`ko`, Prettier, bản dựng Vite 418 module). Đã đối chiếu chỉ đọc cấu trúc & số liệu CDR công ty (`0` lỗi `date_end`, `0` thiếu `conversation_id`, `1.104/1.104` ngày 27/12; `0/61` bridge `softmix` có ≥ 2 `linkedid`; 2 cặp mẫu `simple_bridge` 2 `linkedid` chỉ sinh 1 CDR; 30 ngày có `0` cặp cùng `conversation_id` và `19` cặp `simple_bridge` song song khác `conversation_id`). Chưa đo `EXPLAIN ANALYZE` cho khoảng 366 ngày trên DB công ty.
+
 ## Kiểm chứng phê duyệt Web qua đăng nhập Android
 
 - Mô phỏng Web gửi hồ sơ V1 rồi Android cấp tài khoản và đăng nhập thành công. Xác nhận hồ sơ có thời điểm duyệt và người duyệt `smartcall-android`. Khi chuyển sang V3, hồ sơ V1 được dọn và yêu cầu chuyển vẫn hoàn tất theo luồng hiện có.

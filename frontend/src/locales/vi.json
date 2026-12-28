@@ -25,6 +25,7 @@
       "loading": "Đang tải thống kê…",
       "dailyFailed": "Không tải được số liệu theo ngày. Vui lòng thử lại.",
       "callsUnavailable": "Chưa đọc được nhật ký tổng đài cho ngày đã chọn.",
+      "talkUnavailable": "Chưa đủ dữ liệu tổng đài để tính tổng thời gian đàm thoại cho kỳ này.",
       "web_visits": "Lượt truy cập Web",
       "android_logins": "Lượt đăng nhập Android",
       "users_online": "Người đã online (Web và Android)",
@@ -33,7 +34,9 @@
       "total_calls": "Tổng cuộc gọi",
       "outgoing_calls": "Cuộc gọi đi",
       "answered_calls": "Lượt gọi đến đã nghe",
-      "missed_calls": "Lượt gọi nhỡ"
+      "missed_calls": "Lượt gọi nhỡ",
+      "talk_seconds": "Tổng thời gian đàm thoại",
+      "talkSecondsClipboard": "Tổng thời gian đàm thoại (giây)"
     },
     "incidents": {
       "tab": "Sự cố",

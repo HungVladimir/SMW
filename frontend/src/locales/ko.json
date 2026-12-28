@@ -25,6 +25,7 @@
       "loading": "통계를 불러오는 중…",
       "dailyFailed": "일별 활동을 불러올 수 없습니다. 다시 시도하세요.",
       "callsUnavailable": "선택한 날짜의 통화 기록을 불러올 수 없습니다.",
+      "talkUnavailable": "이 기간의 총 통화 시간을 계산할 통화 기록이 부족합니다.",
       "web_visits": "웹 방문 횟수",
       "android_logins": "Android 로그인 횟수",
       "users_online": "접속한 사용자 수 (웹 및 Android)",
@@ -33,7 +34,9 @@
       "total_calls": "전체 통화",
       "outgoing_calls": "발신 통화",
       "answered_calls": "수신자별 응답 건수",
-      "missed_calls": "수신자별 부재중 건수"
+      "missed_calls": "수신자별 부재중 건수",
+      "talk_seconds": "총 통화 시간",
+      "talkSecondsClipboard": "총 통화 시간(초)"
     },
     "incidents": {
       "tab": "오류 기록",

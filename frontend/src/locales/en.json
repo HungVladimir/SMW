@@ -25,6 +25,7 @@
       "loading": "Loading statistics…",
       "dailyFailed": "Could not load daily activity. Try again.",
       "callsUnavailable": "Call logs for the selected date are unavailable.",
+      "talkUnavailable": "Call records are incomplete for calculating the total talk time in this period.",
       "web_visits": "Web visits",
       "android_logins": "Android sign-ins",
       "users_online": "Users who were online (Web and Android)",
@@ -33,7 +34,9 @@
       "total_calls": "Total calls",
       "outgoing_calls": "Outgoing calls",
       "answered_calls": "Answered incoming attempts",
-      "missed_calls": "Missed incoming attempts"
+      "missed_calls": "Missed incoming attempts",
+      "talk_seconds": "Total talk time",
+      "talkSecondsClipboard": "Total talk time (seconds)"
     },
     "incidents": {
       "tab": "Incidents",

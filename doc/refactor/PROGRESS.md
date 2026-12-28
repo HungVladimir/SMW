@@ -1,5 +1,13 @@
 # Nhật ký refactor SmartCall Web
 
+## Tổng thời gian đàm thoại theo ngày
+
+- Đọc `date_answer` và `date_end` trong PostgreSQL Wazo ở chế độ chỉ đọc. Gộp phần khoảng kết nối chồng lên nhau theo tenant và `conversation_id`, giữ riêng hội thoại đồng thời và tách phần qua 00:00 theo giờ Việt Nam. Quy tắc ngày bắt đầu của **Tổng cuộc gọi** giữ như trước.
+- Cộng giây thực trước rồi mới làm tròn `ROUND(SUM(seconds))::bigint` ở tổng ngày để tránh lệch tích lũy trên hàng nghìn cuộc gọi và giữ số nguyên an toàn khi dán vào Excel ở mọi ngôn ngữ.
+- Tách truy vấn thời lượng khỏi số đếm cuộc gọi. Khi thời lượng không xác định được, API trả `talk_seconds: null` cho ngày liên quan và cho tổng kỳ, đồng thời ghi log cảnh báo số dòng thiếu `conversation_id` / lỗi `date_end` (không ghi UUID hay máy lẻ). Nếu truy vấn thành công và không có khoảng kết nối trong ngày, ngày đó có 0 giây.
+- Thẻ thứ chín và bảng ngày hiển thị giờ:phút:giây (chặn giá trị âm, chuỗi rỗng, `NaN`/`Infinity`). Bảng sao chép giữ số giây nguyên với tiêu đề có đơn vị để Excel cộng được. Thẻ xếp 3×3 trên desktop và hai cột trên màn hình nhỏ; ô số trong bảng dùng `tabular-nums`.
+- Đã đối chiếu trực tiếp CDR công ty (chỉ đọc): `call_logd_call_log` có 26 cột và không có `duration`; ngày 27/12 có `0` dòng `date_end` lỗi, `0` dòng thiếu `conversation_id`, `1.104/1.104` dòng kết nối duy nhất theo `(tenant_uuid, conversation_id)`. Trên `public.cel` (~60 ngày, `28.296` lượt `BRIDGE_ENTER`), cả `61` bridge `softmix` đều chỉ có `1` `linkedid` (`0` bridge ≥ 2 `linkedid`), `64/13.927` `simple_bridge` có `2` `linkedid` (2 cặp mẫu chỉ tạo 1 dòng CDR); 30 ngày gần nhất có `0` cặp chồng giờ cùng `conversation_id` và `19` cặp `simple_bridge` song song khác `conversation_id` (~0,6 cặp/ngày). Giữ nguyên cách gộp theo `(tenant_uuid, conversation_id)` để phủ đủ 366 ngày, không phụ thuộc chu kỳ dọn `cel` 60 ngày và khớp `Tổng cuộc gọi`. Chưa đo `EXPLAIN ANALYZE` cho khoảng dài 366 ngày trên DB công ty.
+
 ## Ghi nhận hồ sơ Web sau khi Android đăng nhập
 
 - Sau khi Android xác thực với Wazo thành công, backend duyệt hồ sơ đăng ký Web đang chờ của cùng email và tenant với người duyệt `smartcall-android`. Chỉ cập nhật hồ sơ đã có và còn chờ. Nếu PostgreSQL tạm lỗi khi ghi phê duyệt, phiên Android vẫn được trả về và lần đăng nhập sau sẽ thử ghi lại.

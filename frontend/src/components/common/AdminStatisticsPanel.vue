@@ -70,13 +70,16 @@
     <dl v-if="daily" class="statistics-metrics">
       <div v-for="metric in metrics" :key="metric.key" class="statistics-metric">
         <dt><UiIcon :name="metric.icon" />{{ t(`admin.statistics.${metric.key}`) }}</dt>
-        <dd>{{ metricValue(metric) ?? '—' }}</dd>
+        <dd>{{ displayStatisticsMetric(dailyError ? null : daily, metric) }}</dd>
       </div>
     </dl>
     <template v-if="daily && !dailyError">
       <p class="statistics-note">{{ t('admin.statistics.accountTotalHint') }}</p>
       <p v-if="!daily.calls" class="statistics-note" role="status">
         {{ t('admin.statistics.callsUnavailable') }}
+      </p>
+      <p v-else-if="daily.calls.talk_seconds == null" class="statistics-note" role="status">
+        {{ t('admin.statistics.talkUnavailable') }}
       </p>
       <div v-if="daily.days.length > 1" class="statistics-table-scroll">
         <table class="statistics-table">
@@ -92,7 +95,7 @@
             <tr v-for="day in daily.days" :key="day.date">
               <th scope="row">{{ displayDate(day.date) }}</th>
               <td v-for="metric in metrics" :key="metric.key">
-                {{ day[metric.group]?.[metric.key] ?? '—' }}
+                {{ displayStatisticsMetric(day, metric) }}
               </td>
             </tr>
           </tbody>
@@ -146,7 +149,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { languageTag, t } from '@/i18n/index.js'
 import { formatStatisticsDate, getVietnamDate } from '@/utils/statisticsDate.js'
-import { statisticsMetrics as metrics } from '@/utils/statisticsMetrics.js'
+import { displayStatisticsMetric, statisticsMetrics as metrics } from '@/utils/statisticsMetrics.js'
 
 const props = defineProps({
   sites: { type: Array, required: true },
@@ -165,11 +168,6 @@ const emit = defineEmits(['site', 'apply-range', 'copy'])
 const draft = reactive({ ...props.range })
 const invalidRange = ref(false)
 const presenceStatuses = ['online', 'offline']
-/** Hiển thị tổng tài khoản của ngày cuối kỳ và các chỉ số hoạt động của toàn bộ kỳ. */
-function metricValue(metric) {
-  return props.dailyError ? null : props.daily?.[metric.group]?.[metric.key]
-}
-
 /** Lấy danh sách hai site thuộc báo cáo từ cấu hình đã tải cho Admin. */
 function getSiteOptions() {
   return [{ key: 'all', label: t('admin.statistics.all') }, ...props.sites.filter(isStatisticsSite)]
@@ -285,6 +283,9 @@ function applyFilters() {
   border-bottom: 1px solid #e2e8f0;
   text-align: right;
 }
+.statistics-table td {
+  font-variant-numeric: tabular-nums;
+}
 .statistics-table th:first-child {
   text-align: left;
 }
@@ -342,7 +343,7 @@ function applyFilters() {
   gap: 10px;
 }
 .statistics-metrics {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .statistics-site,
 .statistics-metric {
@@ -407,7 +408,7 @@ function applyFilters() {
 .statistics-dot.offline {
   background: #64748b;
 }
-@media (max-width: 900px) {
+@media (max-width: 640px) {
   .statistics-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
