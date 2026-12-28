@@ -420,9 +420,19 @@
                 @click="selectApprovalSubTab('approved')"
               >
                 <span>{{ t('admin.approvalApproved') }}</span>
-                <span class="admin-sub-badge is-approved">
+                <span v-if="approvalSubTab !== 'rejected'" class="admin-sub-badge is-approved">
                   {{ approvalHistory?.total ?? approvedApprovals.length }}
                 </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="admin-sub-tab"
+                :class="{ active: approvalSubTab === 'rejected' }"
+                :aria-selected="approvalSubTab === 'rejected'"
+                @click="selectApprovalSubTab('rejected')"
+              >
+                {{ t('admin.rejectedTab') }}
               </button>
             </div>
 
@@ -474,7 +484,7 @@
           </div>
 
           <AdminHistorySearch
-            v-if="activeMainTab === 'approvals' && approvalSubTab === 'approved'"
+            v-if="activeMainTab === 'approvals' && approvalSubTab !== 'pending'"
             :keyword="approvalHistoryKeyword"
             @search="searchApprovalHistory"
           />
@@ -498,7 +508,9 @@
                   ? 'admin.noPendingApprovals'
                   : approvalHistoryKeyword
                     ? 'admin.historyNoMatches'
-                    : 'admin.noApprovedAccounts',
+                    : approvalSubTab === 'rejected'
+                      ? 'admin.noRejectedApprovals'
+                      : 'admin.noApprovedAccounts',
               )
             }}
           </div>
@@ -515,15 +527,12 @@
                   <span v-if="item.site_label || item.site_key" class="approval-site-badge">
                     {{ item.site_label || item.site_key }}
                   </span>
-                  <span
-                    class="approval-status-badge"
-                    :class="item.approved ? 'is-approved' : 'is-pending'"
-                  >
-                    {{ t(item.approved ? 'admin.approvalApproved' : 'admin.approvalPending') }}
+                  <span class="approval-status-badge" :class="getApprovalStatusClass(item)">
+                    {{ getApprovalStatusLabel(item) }}
                   </span>
                 </div>
 
-                <div v-if="!item.approved" class="approval-actions">
+                <div v-if="isPendingApproval(item)" class="approval-actions">
                   <button
                     type="button"
                     class="admin-btn-approve"
@@ -543,18 +552,20 @@
                       :disabled="isApprovalSubmitting(item)"
                       @click="requestRejectConfirm(item)"
                     >
-                      {{ t('admin.rejectOrDelete') }}
+                      {{ t('admin.rejectApprovalAction') }}
                     </button>
                   </template>
                   <div v-else class="reject-confirm-group">
-                    <span class="reject-confirm-label">{{ t('admin.confirmDeleteQuestion') }}</span>
+                    <span class="reject-confirm-label">{{
+                      t('admin.confirmRejectApprovalQuestion')
+                    }}</span>
                     <button
                       type="button"
                       class="admin-btn-reject-confirm"
                       :disabled="isApprovalSubmitting(item)"
                       @click="handleReject(item)"
                     >
-                      {{ t('admin.confirmDelete') }}
+                      {{ t('admin.rejectApprovalAction') }}
                     </button>
                     <button
                       type="button"
@@ -585,7 +596,7 @@
                   <dt>{{ t('admin.createdAt') }}</dt>
                   <dd>{{ formatTimestamp(item.created_at) }}</dd>
                 </div>
-                <div class="approval-meta-item">
+                <div v-if="!item.rejected" class="approval-meta-item">
                   <dt>{{ t('admin.updatedAt') }}</dt>
                   <dd>{{ formatTimestamp(item.updated_at) }}</dd>
                 </div>
@@ -597,11 +608,19 @@
                   <dt>{{ t('admin.approvedAt') }}</dt>
                   <dd>{{ formatTimestamp(item.approved_at) }}</dd>
                 </div>
+                <div v-if="item.rejected" class="approval-meta-item">
+                  <dt>{{ t('admin.reviewedBy') }}</dt>
+                  <dd>{{ item.rejected_by || '---' }}</dd>
+                </div>
+                <div v-if="item.rejected" class="approval-meta-item">
+                  <dt>{{ t('admin.reviewedAt') }}</dt>
+                  <dd>{{ formatTimestamp(item.rejected_at) }}</dd>
+                </div>
               </dl>
             </article>
           </div>
           <AdminHistoryPager
-            v-if="approvalSubTab === 'approved'"
+            v-if="approvalSubTab !== 'pending'"
             :history="approvalHistory"
             :loading="loadingApprovals"
             @change-page="loadApprovalHistoryPage"
@@ -643,9 +662,19 @@
                 @click="selectSiteChangeSubTab('processed')"
               >
                 <span>{{ t('admin.siteChangesProcessedTab') }}</span>
-                <span class="admin-sub-badge is-approved">
+                <span v-if="siteChangeSubTab !== 'rejected'" class="admin-sub-badge is-approved">
                   {{ siteChangeHistory?.total ?? processedSiteChanges.length }}
                 </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="admin-sub-tab"
+                :class="{ active: siteChangeSubTab === 'rejected' }"
+                :aria-selected="siteChangeSubTab === 'rejected'"
+                @click="selectSiteChangeSubTab('rejected')"
+              >
+                {{ t('admin.rejectedTab') }}
               </button>
             </div>
 
@@ -668,7 +697,7 @@
           </div>
 
           <AdminHistorySearch
-            v-if="activeMainTab === 'site-changes' && siteChangeSubTab === 'processed'"
+            v-if="activeMainTab === 'site-changes' && siteChangeSubTab !== 'pending'"
             :keyword="siteChangeHistoryKeyword"
             @search="searchSiteChangeHistory"
           />
@@ -692,7 +721,9 @@
                   ? 'admin.noPendingSiteChanges'
                   : siteChangeHistoryKeyword
                     ? 'admin.historyNoMatches'
-                    : 'admin.noProcessedSiteChanges',
+                    : siteChangeSubTab === 'rejected'
+                      ? 'admin.noRejectedSiteChanges'
+                      : 'admin.noProcessedSiteChanges',
               )
             }}
           </div>
@@ -883,7 +914,7 @@
             </article>
           </div>
           <AdminHistoryPager
-            v-if="siteChangeSubTab === 'processed'"
+            v-if="siteChangeSubTab !== 'pending'"
             :history="siteChangeHistory"
             :loading="loadingSiteChanges"
             @change-page="loadSiteChangeHistoryPage"
@@ -1613,6 +1644,7 @@ async function runAdminListFetch({
   errorRef.value = null
   try {
     const data = await executeFetch()
+    // Bỏ phản hồi cũ nếu phiên Admin đã thay đổi hoặc đã có lượt tải mới hơn.
     if (!isCurrentAdminSession(sessionEpoch) || !isCurrentToken(requestToken)) return
     onSuccess(data)
   } catch (error) {
@@ -1852,8 +1884,9 @@ async function runAdminUserAction(request, site, successKey) {
 
 // ==================== Tab Phê duyệt đăng ký ====================
 
-/** Tạo khóa duy nhất theo site và email để tránh trùng thẻ khi cùng email tồn tại trên nhiều site. */
+/** Dùng ID lịch sử khi có, còn hồ sơ đang xử lý dùng khóa theo site và email. */
 function getApprovalKey(item) {
+  if (item?.rejected) return item.id
   const siteScope = String(item?.site_key || item?.tenant || '').trim()
   const email = String(item?.email || '').trim()
   return `${siteScope}:${email}`
@@ -1861,12 +1894,29 @@ function getApprovalKey(item) {
 
 /** Kiểm tra bản ghi đăng ký có đang chờ phê duyệt hay không. */
 function isPendingApproval(item) {
-  return item?.approved !== true
+  return item?.approved !== true && item?.rejected !== true
 }
 
 /** Kiểm tra bản ghi đăng ký đã được quản trị viên phê duyệt hay không. */
 function isApprovedRecord(item) {
   return item?.approved === true
+}
+
+/** Kiểm tra bản ghi lịch sử là một lần từ chối phê duyệt. */
+function isRejectedApproval(item) {
+  return item?.rejected === true
+}
+
+/** Hiển thị nhãn trạng thái tương ứng cho cả hồ sơ chờ và hai loại lịch sử. */
+function getApprovalStatusLabel(item) {
+  if (isRejectedApproval(item)) return t('admin.rejectedTab')
+  return t(isApprovedRecord(item) ? 'admin.approvalApproved' : 'admin.approvalPending')
+}
+
+/** Chọn màu huy hiệu theo trạng thái hồ sơ đăng ký. */
+function getApprovalStatusClass(item) {
+  if (isRejectedApproval(item)) return 'is-rejected'
+  return isApprovedRecord(item) ? 'is-approved' : 'is-pending'
 }
 
 /** Kiểm tra bản ghi đăng ký có thuộc site đang lọc (hoặc không bật lọc site) hay không. */
@@ -1893,7 +1943,10 @@ const approvedApprovals = computed(function getApprovedApprovals() {
 
 /** Tập bản ghi phê duyệt hiển thị theo sub-tab hiện hành. */
 const visibleApprovals = computed(function getVisibleApprovals() {
-  return approvalSubTab.value === 'pending' ? pendingApprovals.value : approvedApprovals.value
+  if (approvalSubTab.value === 'pending') return pendingApprovals.value
+  if (approvalSubTab.value === 'rejected')
+    return siteFilteredApprovals.value.filter(isRejectedApproval)
+  return approvedApprovals.value
 })
 
 /** Kiểm tra một bản ghi phê duyệt có đang gửi thao tác lên backend để khóa bấm trùng. */
@@ -1912,10 +1965,16 @@ function setApprovalSubmitting(item, value) {
   pendingApprovalKeys.value = rest
 }
 
-/** Chuyển giữa 2 sub-tab Chờ phê duyệt và Đã phê duyệt, đồng thời đóng xác nhận xóa đang mở. */
+/** Đổi loại lịch sử nếu vào hoặc rời Đã từ chối, đồng thời đóng xác nhận đang mở. */
 function selectApprovalSubTab(subTab) {
+  const historyChanged = (approvalSubTab.value === 'rejected') !== (subTab === 'rejected')
   approvalSubTab.value = subTab
   confirmingRejectKey.value = ''
+  if (!historyChanged) return
+  approvalHistoryKeyword.value = ''
+  approvalHistory.value = null
+  approvals.value = approvals.value.filter(isPendingApproval)
+  void refreshApprovals(true, 1)
 }
 
 /** Chọn bộ lọc site cho tab Phê duyệt và tải lại danh sách theo site đã chọn. */
@@ -1929,7 +1988,7 @@ function selectApprovalSite(siteKey) {
   void refreshApprovals(true, 1)
 }
 
-/** Đổi trang Đã phê duyệt, giữ bộ lọc site đang chọn. */
+/** Đổi trang lịch sử phê duyệt hoặc từ chối, giữ bộ lọc site đang chọn. */
 function loadApprovalHistoryPage(page) {
   void refreshApprovals(true, page)
 }
@@ -1947,6 +2006,7 @@ function searchApprovalHistory(keyword) {
 async function refreshApprovals(force = false, page = approvalHistory.value?.page || 1) {
   const requestedSite = selectedApprovalSite.value
   const keyword = approvalHistoryKeyword.value
+  const historyStatus = approvalSubTab.value === 'rejected' ? 'rejected' : 'approved'
   /** Tăng token lượt tải phê duyệt để loại phản hồi cũ đến muộn. */
   function bumpApprovalToken() {
     return ++approvalRequestToken
@@ -1957,7 +2017,7 @@ async function refreshApprovals(force = false, page = approvalHistory.value?.pag
   }
   /** Gọi API đọc danh sách yêu cầu phê duyệt theo site đã chọn lúc gửi request. */
   function executeFetchApprovals() {
-    return fetchAdminApprovals(requestedSite, page, keyword)
+    return fetchAdminApprovals(requestedSite, page, keyword, historyStatus)
   }
   /** Chỉ cập nhật danh sách khi bộ lọc site chưa đổi trong lúc chờ mạng. */
   function applyApprovalsData(data) {
@@ -2014,12 +2074,12 @@ function requestRejectConfirm(item) {
   approvalError.value = null
 }
 
-/** Đóng bước xác nhận xóa/từ chối khi quản trị viên đổi ý. */
+/** Đóng bước xác nhận từ chối khi quản trị viên đổi ý. */
 function cancelRejectConfirm() {
   confirmingRejectKey.value = ''
 }
 
-/** Gửi lệnh xóa yêu cầu đăng ký khỏi cơ sở dữ liệu theo email + site sau khi đã xác nhận. */
+/** Gửi lệnh từ chối yêu cầu đăng ký theo email và site sau khi đã xác nhận. */
 async function handleReject(item) {
   const email = item?.email
   const targetKey = email ? getApprovalKey(item) : ''
@@ -2031,7 +2091,7 @@ async function handleReject(item) {
   function toggleApprovalBusy(value) {
     setApprovalSubmitting(item, value)
   }
-  /** Gửi lệnh xóa đăng ký và gỡ bản ghi khỏi danh sách khi backend xác nhận thành công. */
+  /** Gỡ hồ sơ khỏi danh sách chờ khi backend xác nhận đã lưu lần từ chối. */
   async function executeReject(sessionEpoch) {
     await rejectAdminRegistration(email, getAdminCsrfToken(), item?.site_key || '')
     if (!isCurrentAdminSession(sessionEpoch)) return
@@ -2089,9 +2149,8 @@ const processedSiteChanges = computed(function getProcessedSiteChanges() {
 
 /** Tập yêu cầu chuyển site hiển thị theo sub-tab hiện hành. */
 const visibleSiteChanges = computed(function getVisibleSiteChanges() {
-  return siteChangeSubTab.value === 'pending'
-    ? pendingSiteChanges.value
-    : processedSiteChanges.value
+  if (siteChangeSubTab.value === 'pending') return pendingSiteChanges.value
+  return processedSiteChanges.value
 })
 
 /** Dịch mã trạng thái yêu cầu chuyển site sang nhãn theo ngôn ngữ giao diện. */
@@ -2128,14 +2187,20 @@ function setSiteChangeSubmitting(requestId, value) {
   pendingSiteChangeIds.value = rest
 }
 
-/** Chuyển giữa 2 sub-tab Chờ chuyển và Đã xử lý ở tab Chuyển site, đồng thời đóng xác nhận đang mở. */
+/** Tải lại lịch sử khi vào hoặc rời Đã từ chối, đồng thời đóng xác nhận đang mở. */
 function selectSiteChangeSubTab(subTab) {
+  const historyChanged = (siteChangeSubTab.value === 'rejected') !== (subTab === 'rejected')
   siteChangeSubTab.value = subTab
   confirmingSiteChangeAction.value = null
   siteChangeRejectReason.value = ''
+  if (!historyChanged) return
+  siteChangeHistoryKeyword.value = ''
+  siteChangeHistory.value = null
+  siteChanges.value = siteChanges.value.filter(isPendingSiteChange)
+  void refreshSiteChanges(true, 1)
 }
 
-/** Đổi trang Đã xử lý mà vẫn giữ số yêu cầu chờ chuyển trên thanh tab. */
+/** Đổi trang lịch sử chuyển site, giữ số yêu cầu chờ chuyển trên thanh tab. */
 function loadSiteChangeHistoryPage(page) {
   void refreshSiteChanges(true, page)
 }
@@ -2152,6 +2217,7 @@ function searchSiteChangeHistory(keyword) {
 /** Tải hàng chờ và một trang lịch sử chuyển site. */
 async function refreshSiteChanges(force = false, page = siteChangeHistory.value?.page || 1) {
   const keyword = siteChangeHistoryKeyword.value
+  const status = siteChangeSubTab.value === 'rejected' ? 'pending,migration_partial,rejected' : ''
   /** Tăng token lượt tải chuyển site để loại phản hồi cũ đến muộn. */
   function bumpSiteChangeToken() {
     return ++siteChangeRequestToken
@@ -2162,7 +2228,7 @@ async function refreshSiteChanges(force = false, page = siteChangeHistory.value?
   }
   /** Gọi API với số trang tại thời điểm gửi để lượt phản hồi khớp đúng yêu cầu. */
   function executeFetchSiteChanges() {
-    return fetchAdminSiteChanges('', page, keyword)
+    return fetchAdminSiteChanges(status, page, keyword)
   }
   /** Cập nhật danh sách yêu cầu chuyển site sau khi phản hồi hợp lệ. */
   function applySiteChangesData(data) {

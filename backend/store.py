@@ -711,8 +711,8 @@ class Store:
         )
         return [_serialize_approval_row(row) for row in rows]
 
-    # Đọc hàng chờ theo site và lọc lịch sử đã phê duyệt trước khi đếm hoặc cắt trang.
-    async def list_registration_approval_page(self, tenants, history_page, keyword=""):
+    # Đọc hàng chờ theo site cùng một trang lịch sử đã phê duyệt hoặc đã từ chối.
+    async def list_registration_approval_page(self, tenants, history_page, keyword="", *, rejected=False):
         if not tenants:
             return [], _admin_history_paging(0, history_page)
         schema = self.pg.schema
@@ -723,6 +723,9 @@ class Store:
             ORDER BY updated_at DESC, created_at DESC, email ASC, tenant ASC""",
             tenants,
         )
+        if rejected:
+            history, paging = await self._list_registration_rejection_page(tenants, history_page, keyword)
+            return [_serialize_approval_row(row) for row in pending] + history, paging
         count = await self.pg.fetchrow(
             f"""SELECT COUNT(*) AS total
             FROM {schema}.sso_registration_requests
@@ -753,6 +756,40 @@ class Store:
             (paging["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
         )
         return [_serialize_approval_row(row) for row in [*pending, *history]], paging
+
+    # Tìm và chia trang các lần từ chối theo site, kể cả khi cùng email gửi lại yêu cầu mới.
+    async def _list_registration_rejection_page(self, tenants, history_page, keyword):
+        schema = self.pg.schema
+        count = await self.pg.fetchrow(
+            f"""SELECT COUNT(*) AS total
+            FROM {schema}.sso_registration_rejections
+            WHERE tenant = ANY($1::text[])
+              AND (
+                  STRPOS(LOWER(email), LOWER($2)) > 0
+                  OR STRPOS(LOWER(name), LOWER($2)) > 0
+                  OR STRPOS(employee_id, $2) > 0
+              )""",
+            tenants,
+            keyword,
+        )
+        paging = _admin_history_paging(count["total"], history_page)
+        rows = await self.pg.fetch(
+            f"""SELECT *
+            FROM {schema}.sso_registration_rejections
+            WHERE tenant = ANY($1::text[])
+              AND (
+                  STRPOS(LOWER(email), LOWER($2)) > 0
+                  OR STRPOS(LOWER(name), LOWER($2)) > 0
+                  OR STRPOS(employee_id, $2) > 0
+              )
+            ORDER BY rejected_at DESC, id ASC
+            LIMIT $3 OFFSET $4""",
+            tenants,
+            keyword,
+            ADMIN_HISTORY_PAGE_SIZE,
+            (paging["history_page"] - 1) * ADMIN_HISTORY_PAGE_SIZE,
+        )
+        return [{**_serialize_approval_row(row), "rejected": True} for row in rows], paging
 
     # Đánh dấu phê duyệt (hoặc hoàn tác duyệt) cho yêu cầu đã tồn tại.
     async def set_registration_approved(self, tenant, email, approved_by, approved=True):
@@ -788,20 +825,46 @@ class Store:
             )
             return _serialize_approval_row(row)
 
-    # Xóa yêu cầu phê duyệt theo tenant và email; trả về True nếu có dòng bị xóa.
-    async def delete_registration_approval(self, tenant, email) -> bool:
+    # Lưu lịch sử và gỡ hồ sơ chờ trong cùng giao dịch để lần đăng nhập mới có thể gửi yêu cầu khác.
+    async def reject_registration_approval(self, tenant, email, reviewer) -> bool:
         clean_tenant = clean_pg_text(tenant)
         clean_email = _normalize_email(email)
         if not clean_tenant or not clean_email:
             return False
         schema = self.pg.schema
-        status = await self.pg.execute(
-            f"""DELETE FROM {schema}.sso_registration_requests
-            WHERE tenant = $1 AND email = $2""",
-            clean_tenant,
-            clean_email,
-        )
-        return affected_rows(status) > 0
+        async with self.pg.transaction() as conn:
+            # Chỉ khóa hồ sơ còn chờ để thao tác từ màn hình cũ không gỡ một hồ sơ vừa được duyệt.
+            pending = await conn.fetchrow(
+                f"""SELECT *
+                FROM {schema}.sso_registration_requests
+                WHERE tenant = $1 AND email = $2 AND approved = FALSE
+                FOR UPDATE""",
+                clean_tenant,
+                clean_email,
+            )
+            if pending is None:
+                return False
+            await conn.execute(
+                f"""INSERT INTO {schema}.sso_registration_rejections (
+                    id, tenant, email, name, department, employee_id, created_at, rejected_at, rejected_by
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)""",
+                str(uuid4()),
+                clean_tenant,
+                clean_email,
+                pending["name"],
+                pending["department"],
+                pending["employee_id"],
+                pending["created_at"],
+                datetime.now(timezone.utc).isoformat(),
+                clean_pg_text(reviewer).strip(),
+            )
+            await conn.execute(
+                f"""DELETE FROM {schema}.sso_registration_requests
+                WHERE tenant = $1 AND email = $2""",
+                clean_tenant,
+                clean_email,
+            )
+            return True
 
     # Đọc bản ghi phân bổ site hiện tại của một danh tính Single ID; trả None nếu chưa gán site.
     async def get_site_assignment(self, identity):

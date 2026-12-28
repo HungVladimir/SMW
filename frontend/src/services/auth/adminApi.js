@@ -207,13 +207,19 @@ function readAdminHistoryList(data) {
   }
 }
 
-/** Đọc hàng chờ và lịch sử phê duyệt, có thể lọc theo site và lấy một trang lịch sử. */
-export async function fetchAdminApprovals(site = '', historyPage, historyQuery = '') {
+/** Đọc hàng chờ và một trang lịch sử phê duyệt hoặc từ chối theo site. */
+export async function fetchAdminApprovals(
+  site = '',
+  historyPage,
+  historyQuery = '',
+  historyStatus = 'approved',
+) {
   const cleanSite = String(site || '').trim()
   const params = new URLSearchParams()
   if (cleanSite) params.set('site', cleanSite)
   if (historyPage) params.set('history_page', historyPage)
   if (historyQuery) params.set('history_query', historyQuery)
+  if (historyStatus === 'rejected') params.set('history_status', historyStatus)
   const query = params.toString()
   return readAdminHistoryList(await requestAdmin(query ? '/approvals?' + query : '/approvals'))
 }
@@ -230,16 +236,19 @@ export async function approveAdminRegistration(email, csrfToken = '', site = '')
   })
 }
 
-/** Từ chối hoặc xóa yêu cầu đăng ký khỏi danh sách chờ phê duyệt trên backend theo email và site. */
+/** Từ chối hồ sơ đăng ký theo email và site để đưa hồ sơ vào lịch sử. */
 export async function rejectAdminRegistration(email, csrfToken = '', site = '') {
   const cleanSite = String(site || '').trim()
   const body = cleanSite ? { email, site: cleanSite } : { email }
-  return requestAdmin('/approvals/reject', {
+  const result = await requestAdmin('/approvals/reject', {
     method: 'POST',
     csrf: true,
     csrfToken,
     body,
   })
+  // Chỉ gỡ mục đang chờ khi API xác nhận đã xử lý hồ sơ.
+  if (result?.deleted !== true) throw localizedError('admin.rejectFailed')
+  return result
 }
 
 /** Đọc yêu cầu chuyển site, có thể lọc trạng thái và phân trang phần đã xử lý. */
@@ -269,12 +278,17 @@ export async function approveAdminSiteChange(requestId, csrfToken = '') {
 export async function rejectAdminSiteChange(requestId, csrfToken = '', reason = '') {
   const encodedId = encodeURIComponent(String(requestId || '').trim())
   const cleanReason = String(reason || '').trim()
-  return requestAdmin('/site-changes/' + encodedId + '/reject', {
+  const result = await requestAdmin('/site-changes/' + encodedId + '/reject', {
     method: 'POST',
     csrf: true,
     csrfToken,
     body: { reason: cleanReason },
   })
+  // Dùng đúng trạng thái và ID mà API đã ghi nhận trước khi đổi danh sách.
+  if (result?.item?.status !== 'rejected' || result.item.id !== String(requestId).trim()) {
+    throw localizedError('admin.siteChangeRejectFailed')
+  }
+  return result
 }
 
 /** Tra cứu danh bạ toàn hệ thống ở chế độ quản trị theo site (chỉ đọc, không dùng token Wazo cá nhân). */

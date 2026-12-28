@@ -1,5 +1,11 @@
 # Nhật ký refactor SmartCall Web
 
+## Làm mới hàng chờ Admin và lưu lịch sử từ chối
+
+- Khi vào console, Web đọc hai hàng chờ để hiển thị số yêu cầu trên thanh tab. Bấm vào Phê duyệt, Chuyển site hoặc nút Làm mới chỉ đọc lại danh sách tương ứng, giữ bộ lọc, từ khóa và trang hiện tại. Hai danh sách không tải định kỳ.
+- Sau khi Android hoàn tất chuyển V1 sang V3, hồ sơ đăng ký ở V1 rời hàng chờ và hồ sơ chuyển site xuất hiện trong Đã xử lý với người xử lý `smartcall-android`. Chuyển site và từ chối chuyển site dùng cùng khóa danh tính để tránh ghi đè khi hai thao tác đến đồng thời.
+- Thêm Đã từ chối cho Phê duyệt và Chuyển site. PostgreSQL lưu riêng lịch sử từ chối hồ sơ đăng ký kể từ phiên bản này. Hồ sơ mới của cùng email vẫn vào hàng chờ như trước nếu tài khoản chưa có trên Wazo.
+
 ## Thử lại khóa cấp phát 15 giây thống nhất cho toàn bộ luồng dùng khóa kho số
 
 - Dùng `PROVISION_LOCK_RETRY_DELAYS_SECONDS = (0.25, 0.5, 0.75, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 2.0)` trong `backend/wazo.py`, tương ứng 11 lần thử lại và 15 giây chờ giữa các lượt.

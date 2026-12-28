@@ -952,13 +952,14 @@ async def admin_list_incidents(
     )
 
 
-# Liệt kê phê duyệt theo site. Console chỉ đọc một trang tài khoản đã phê duyệt mỗi lượt.
+# Liệt kê hàng chờ và một trang lịch sử phê duyệt hoặc từ chối theo site.
 @admin_router.get("/approvals")
 async def admin_list_approvals(
     request: Request,
     site: str = Query("", max_length=64),
     history_page: int | None = Query(None, ge=1),
     history_query: str = Query("", max_length=160),
+    history_status: str = Query("approved", pattern="^(approved|rejected)$"),
 ):
     await require_admin_session(request)
     settings = request.app.state.settings
@@ -969,8 +970,10 @@ async def admin_list_approvals(
         tenants = list(dict.fromkeys(item.tenant_uuid for item in settings.get_sites() if item.tenant_uuid))
     store = request.app.state.store
     keyword = history_query.strip()
-    if history_page is not None or keyword:
-        items, paging = await store.list_registration_approval_page(tenants, history_page or 1, keyword)
+    if history_page is not None or keyword or history_status == "rejected":
+        items, paging = await store.list_registration_approval_page(
+            tenants, history_page or 1, keyword, rejected=history_status == "rejected",
+        )
     else:
         items = await store.list_registration_approvals(tenants) if tenants else []
         paging = {}
@@ -1013,13 +1016,15 @@ def _resolve_approval_site(settings, body: AdminApprovalEmailRequest):
     return settings.default_site_config()
 
 
-# Từ chối/xóa yêu cầu phê duyệt theo email và site đích khỏi bảng PostgreSQL.
+# Từ chối hồ sơ đăng ký đang chờ theo email và site đích, lưu vào lịch sử quản trị.
 @admin_router.post("/approvals/reject")
 async def admin_reject_registration(body: AdminApprovalEmailRequest, request: Request):
-    await require_admin_session(request, csrf=True)
+    session = await require_admin_session(request, csrf=True)
     settings = request.app.state.settings
     target_site = _resolve_approval_site(settings, body)
-    deleted = await request.app.state.store.delete_registration_approval(target_site.tenant_uuid, body.email)
+    deleted = await request.app.state.store.reject_registration_approval(
+        target_site.tenant_uuid, body.email, session["username"],
+    )
     if not deleted:
         fail("APPROVAL_REQUEST_NOT_FOUND", "Không tìm thấy yêu cầu phê duyệt cho email này.", 404)
     return {"deleted": True, "email": body.email}
@@ -1072,23 +1077,10 @@ async def admin_reject_site_change(
 ):
     session = await require_admin_session(request, csrf=True)
     settings = request.app.state.settings
-    store = request.app.state.store
-    clean_id = request_id.strip()
-    existing = await store.get_site_change_request(clean_id)
-    if not existing:
-        fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
-    if existing.get("status") != "pending":
-        fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site không còn ở trạng thái chờ duyệt.", 409)
     reject_reason = str(body.reason or "").strip() if body else ""
-    updated = await store.update_site_change_status(
-        clean_id,
-        status="rejected",
-        reviewed_by=session["username"],
-        error_detail=reject_reason,
-        from_status="pending",
+    updated = await request.app.state.wazo.reject_site_change(
+        request_id.strip(), session["username"], reject_reason,
     )
-    if not updated:
-        fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site đã được xử lý trước đó.", 409)
     return {"item": _enrich_site_change_item(settings, updated)}
 
 

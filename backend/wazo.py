@@ -1820,6 +1820,26 @@ class WazoClient:
             fail("SITE_CHANGE_INVALID_STATUS", "Không thể hoàn tất trạng thái yêu cầu chuyển site.", 409)
         return updated_request
 
+    # Chốt từ chối trong cùng khóa danh tính với Android và Admin để không chen vào lúc đang chuyển site.
+    async def reject_site_change(self, request_id, reviewer_username, reason):
+        request = await self.store.get_site_change_request(request_id)
+        if not request:
+            fail("SITE_CHANGE_NOT_FOUND", "Không tìm thấy yêu cầu chuyển site.", 404)
+        if request["status"] != "pending":
+            fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site không còn ở trạng thái chờ duyệt.", 409)
+        site_lock = await self._acquire_site_change_lock(normalize_pg_identity(request["identity"]))
+        try:
+            # Kiểm tra trạng thái lúc ghi vì Android có thể đã hoàn tất trước khi lấy được khóa.
+            updated = await self.store.update_site_change_status(
+                request_id, status="rejected", reviewed_by=reviewer_username,
+                error_detail=reason, from_status="pending",
+            )
+            if not updated:
+                fail("SITE_CHANGE_NOT_PENDING", "Yêu cầu chuyển site đã được xử lý trước đó.", 409)
+            return updated
+        finally:
+            await self._release_lock_best_effort(site_lock)
+
     # Thực thi chuyển site có khóa phân tán và trạng thái trung gian để thử lại bước cấp tài khoản đích.
     async def execute_site_change(self, request_id: str, reviewer_username: str, *, expected_source_uuid=None) -> dict:
         req = await self._load_executable_site_change(request_id)

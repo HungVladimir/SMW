@@ -1,5 +1,12 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng làm mới Admin và lịch sử từ chối
+
+- Mô phỏng Web gửi hồ sơ phê duyệt ở V1, Android đăng nhập V1, Web gửi yêu cầu chuyển V3 và Android hoàn tất. Xác nhận hồ sơ V1 rời hàng chờ, yêu cầu Web chuyển sang Đã xử lý với người xử lý `smartcall-android` và Web đăng nhập lại bằng UUID V3.
+- Kiểm tra từ chối chỉ tác động hồ sơ còn chờ, lưu người xử lý và thời điểm. Tra lại bản ghi đã từ chối theo site và mã nhân viên sau khi cùng email gửi yêu cầu mới. Khi luồng chuyển site đang giữ khóa danh tính, thao tác từ chối trả `409 SITE_CHANGE_BUSY` và giữ yêu cầu.
+- Dùng đồng hồ giả lập trong Admin thật để giữ tab mở 60 giây và mô phỏng người dùng quay lại tab trình duyệt. Xác nhận không phát sinh request cho hai hàng chờ. Khi bấm tab hoặc nút Làm mới, chỉ danh sách tương ứng được đọc lại. Kiểm tra hồ sơ chuyển vào Đã xử lý và bộ lọc site trong Đã từ chối.
+- Đạt 202 ca backend, 366 ca frontend, lint, kiểm tra kiến trúc, từ điển, định dạng, bản dựng Vite và `pip check`. Các ca chuyển site dùng Wazo và PostgreSQL mô phỏng.
+
 ## Kiểm chứng thử lại khóa cấp phát thống nhất 15 giây
 
 - Mô phỏng hai tài khoản Android cấp mới trên cùng site và luồng Web `provision()` gặp khóa bận một lần. Cả hai chờ khóa nhả rồi hoàn tất cấp phát an toàn, không còn khóa treo.

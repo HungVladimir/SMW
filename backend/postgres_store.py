@@ -149,6 +149,18 @@ def _build_schema_statements(schema: str) -> tuple[str, ...]:
             approved_by TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(tenant, email)
         )""".strip(),
+        f"""CREATE TABLE IF NOT EXISTS {valid_schema}.sso_registration_rejections (
+            id TEXT PRIMARY KEY,
+            tenant TEXT NOT NULL,
+            email TEXT NOT NULL,
+            name TEXT NOT NULL,
+            department TEXT NOT NULL DEFAULT '',
+            employee_id TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            rejected_at TEXT NOT NULL,
+            rejected_by TEXT NOT NULL
+        )""".strip(),
+        f"CREATE INDEX IF NOT EXISTS registration_rejections_tenant_time ON {valid_schema}.sso_registration_rejections (tenant, rejected_at DESC, id)",
         f"""CREATE TABLE IF NOT EXISTS {valid_schema}.saved_call_groups (
             id TEXT PRIMARY KEY,
             tenant TEXT NOT NULL,
