@@ -1,5 +1,12 @@
 # Nhật ký refactor SmartCall Web
 
+## Đổi thẻ `Người đã online` sang `Số người sử dụng` từ CDR Wazo
+
+- Rollback các chỉnh sửa local chưa push ở `backend/store.py` và `backend/usage_listener.py` về `origin/codex/refactor-architecture` để không giữ logic ghi `online` thừa.
+- Bổ sung `WazoDirectoryDB.call_active_user_statistics()` đọc `public.call_logd_call_log` và `public.call_logd_call_log_participant` (loại `blocked IS TRUE`): tính duy nhất `(tenant_uuid, user_uuid)` cho người gọi đi (`role = 'source'`, mọi kết cục) và người nhận đã nhấc máy (`role = 'destination'` và `answered IS TRUE`). Người chỉ bị gọi nhỡ hoặc từ chối cả ngày mà không gọi lại không được tính.
+- Dùng `GROUPING SETS ((c.date), ())` lấy cả số từng ngày Việt Nam lẫn tổng kỳ duy nhất trong một lần truy vấn, không cộng dồn các ngày. `activity_statistics()` trả nhóm `active_users` độc lập với `calls` để lỗi một truy vấn không che các thẻ còn lại; giữ nguyên `online.users_online` cũ trong API và giữ nguyên thẻ **Lượt gọi nhỡ** trên lưới 3×3.
+- Cập nhật `statisticsMetrics.js` và từ điển `vi`/`en`/`ko` hiển thị **Số người sử dụng** (`Active users` / `사용자 수`) trên thẻ thứ tư, bảng nhiều ngày và bảng sao chép Excel. Tính lại đúng cho cả các ngày quá khứ (`17/12 → 28/12`: đối chiếu thực tế trên DB công ty đạt `990` người duy nhất, `112/20.818` cuộc ≈ `0,54%` thiếu `source` `user_uuid`).
+
 ## Tổng thời gian đàm thoại theo ngày
 
 - Đọc `date_answer` và `date_end` trong PostgreSQL Wazo ở chế độ chỉ đọc. Gộp phần khoảng kết nối chồng lên nhau theo tenant và `conversation_id`, giữ riêng hội thoại đồng thời và tách phần qua 00:00 theo giờ Việt Nam. Quy tắc ngày bắt đầu của **Tổng cuộc gọi** giữ như trước.

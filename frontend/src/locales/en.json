@@ -28,7 +28,7 @@
       "talkUnavailable": "Call records are incomplete for calculating the total talk time in this period.",
       "web_visits": "Web visits",
       "android_logins": "Android sign-ins",
-      "users_online": "Users who were online (Web and Android)",
+      "active_users": "Active users",
       "total_accounts": "Total accounts",
       "accountTotalHint": "The Total accounts card shows the last day of the range. A dash means there is no count for that day.",
       "total_calls": "Total calls",

@@ -53,16 +53,17 @@ async def read_cdr_statistics(query, tenants, start, end):
         return None
 
 
-# Dùng cùng khoảng ngày cho số cuộc và thời lượng kết nối; 00:00 sau ngày cuối thuộc kỳ kế tiếp.
+# Dùng cùng khoảng ngày cho số cuộc, thời lượng kết nối và số người sử dụng; 00:00 sau ngày cuối thuộc kỳ kế tiếp.
 async def daily_call_statistics(directory_db, sites, start_day, end_day):
     if not sites:
-        return None, None
+        return None, None, None
     start = datetime.combine(start_day, time.min, tzinfo=VIETNAM_TIME)
     end = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=VIETNAM_TIME)
     tenants = list(dict.fromkeys(UUID(site.tenant_uuid) for site in sites))
     return await asyncio.gather(
         read_cdr_statistics(directory_db.call_statistics, tenants, start, end),
         read_cdr_statistics(directory_db.call_talk_statistics, tenants, start, end),
+        read_cdr_statistics(directory_db.call_active_user_statistics, tenants, start, end),
     )
 
 
@@ -91,7 +92,7 @@ async def daily_account_totals(store, directory_db, sites, start_day, end_day):
 
 # Kết hợp báo cáo theo ngày và tổng kỳ để màn hình và bảng sao chép dùng chung một kết quả.
 async def activity_statistics(store, directory_db, sites, site_key, start_day, end_day):
-    usage_rows, (call_rows, talk_rows), accounts_by_date = await asyncio.gather(
+    usage_rows, (call_rows, talk_rows, active_user_rows), accounts_by_date = await asyncio.gather(
         store.usage_in_range(start_day, end_day, [site.key for site in sites]),
         daily_call_statistics(directory_db, sites, start_day, end_day),
         daily_account_totals(store, directory_db, sites, start_day, end_day),
@@ -99,6 +100,7 @@ async def activity_statistics(store, directory_db, sites, site_key, start_day, e
     usage_by_date = {row["date"]: row for row in usage_rows}
     calls_by_date = {row["date"]: {key: row[key] for key in CALL_COUNTS} for row in call_rows or []}
     talk_by_date = {row["date"]: row["talk_seconds"] for row in talk_rows or []}
+    active_by_date = {row["date"]: row["active_users"] for row in active_user_rows or []}
     days = []
     for offset in range((end_day - start_day).days + 1):
         day = start_day + timedelta(days=offset)
@@ -112,6 +114,9 @@ async def activity_statistics(store, directory_db, sites, site_key, start_day, e
             "date": day,
             "accounts": {"total_accounts": accounts_by_date.get(day)},
             **usage_counts(usage_by_date.get(day, {})),
+            "active_users": {
+                "active_users": active_by_date.get(day, 0) if active_user_rows is not None else None,
+            },
             "calls": calls,
         })
     calls_total = None
@@ -120,6 +125,10 @@ async def activity_statistics(store, directory_db, sites, site_key, start_day, e
         talk_seconds = [row["calls"]["talk_seconds"] for row in days]
         # Để trống tổng nếu bất kỳ ngày nào thiếu thời lượng, tránh báo số của một phần kỳ như toàn kỳ.
         calls_total["talk_seconds"] = None if None in talk_seconds else sum(talk_seconds)
+    # Dùng dòng tổng GROUPING SETS (date IS NULL) thay vì cộng từng ngày để không đếm lặp người dùng qua nhiều ngày.
+    active_users_total = {
+        "active_users": active_by_date.get(None, 0) if active_user_rows is not None else None,
+    }
     return {
         "date": start_day if start_day == end_day else None,
         "from": start_day,
@@ -128,6 +137,7 @@ async def activity_statistics(store, directory_db, sites, site_key, start_day, e
         "days": days,
         "accounts": {"total_accounts": accounts_by_date.get(end_day)},
         **usage_counts(usage_by_date.get(None, {})),
+        "active_users": active_users_total,
         "calls": calls_total,
     }
 

@@ -10,6 +10,8 @@ Tab **Thống kê** ở `/admin` dùng `AdminStatisticsPanel.vue` để hiển t
 
 Backend tính **Tổng cuộc gọi** theo mã hội thoại trong từng tenant từ các CDR không bị chặn, dùng ID CDR nếu thiếu mã hội thoại. **Cuộc gọi đi** chỉ tính các cuộc nội bộ có máy lẻ nguồn. Hai cột **Lượt gọi đến đã nghe** và **Lượt gọi nhỡ** tính theo người nhận có kết quả trong CDR. Ví dụ một cuộc gọi nhóm có 5 người bắt máy và 5 người nhỡ sẽ ghi 1 cuộc, 1 cuộc gọi đi, 5 lượt đã nghe và 5 lượt nhỡ.
 
+**Số người sử dụng** (thẻ thứ tư trên lưới 3×3) cũng đọc từ CDR của tổng đài trong cùng khoảng ngày Việt Nam: đếm duy nhất `(tenant_uuid, user_uuid)` cho người gọi đi (`role = 'source'`, dù đầu kia nghe, từ chối, quá 30 giây hay người gọi tự hủy) và người nhận đã nhấc máy (`role = 'destination'`, `answered IS TRUE`). Người chỉ bị gọi nhỡ hoặc từ chối cả ngày mà không gọi lại không bị tính. Tổng kỳ nhiều ngày dùng `GROUPING SETS` để đếm duy nhất trên toàn khoảng, không cộng dồn từng ngày. Thẻ **Lượt gọi nhỡ** vẫn giữ nguyên.
+
 **Tổng thời gian đàm thoại** lấy giây kết nối từ lúc bắt máy đến lúc kết thúc trong CDR. Backend chỉ tính một lần phần thời gian các nhánh cùng hội thoại và tenant chồng lên nhau. Cuộc qua 00:00 được chia thời lượng vào từng ngày giờ Việt Nam. CDR đã kết nối nhưng thiếu mã hội thoại hoặc mốc kết thúc hợp lệ làm trống thời lượng ngày liên quan và tổng của kỳ chứa ngày đó. Thẻ và bảng ngày hiển thị dạng giờ:phút:giây, còn bảng sao chép giữ số giây để tính tiếp trong Excel. Chín thẻ xếp 3×3 trên màn hình rộng và hai cột trên điện thoại.
 
 ## Cách đọc tài liệu

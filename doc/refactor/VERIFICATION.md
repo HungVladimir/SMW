@@ -1,5 +1,12 @@
 # Kiểm chứng bản refactor dễ đọc
 
+## Kiểm chứng `Số người sử dụng` từ CDR Wazo
+
+- Chạy trực tiếp SQL `call_active_user_statistics()` trên PostgreSQL WASM (PGlite): cuộc nhóm (A gọi B/C nghe, D nhỡ, E từ chối → chỉ A, B, C), A gọi rồi tự hủy (tính A, bỏ D), cuộc bị chặn (bỏ qua), `user_uuid` rỗng (bỏ qua), ca đêm 01:00 gọi nhỡ người ca ngày (chỉ tính người gọi ca đêm), hôm sau D gọi lại nhưng không ai nghe (tính D), ranh giới `00:00` UTC→VN, tách `tenant_uuid` giữa V1/V3 (`daily=[3, 2, 3]`, tổng kỳ V1 = `6` thay vì `8`, V1+V3 = `7`), và khoảng rỗng (`{None: 0}`).
+- Đối chiếu chỉ đọc trên DB công ty (`17/12 → 28/12`): `TONG_KY = 990` người sử dụng duy nhất, `calls_missing_source_uuid = 112` / `20.818` cuộc (~`0,54%`).
+- Cập nhật `test_admin_call_talk.py` (tổng kỳ `None`, khoảng rỗng `0`, cô lập lỗi khi `call_active_user_statistics` hoặc `call_statistics` lỗi) và `admin-approval.test.js` (nhãn `Số người sử dụng`, thẻ tổng `5` không cộng dồn `4 + 3`, tiêu đề cột sao chép Excel).
+- Đạt **211/211 ca backend** (`pip check` sạch) và **367/367 ca frontend / 33 file** (lint, kiến trúc 75 module, 812 key `vi`/`en`/`ko`, Prettier, bản dựng Vite 418 module). Chưa commit/push.
+
 ## Kiểm chứng tổng thời gian đàm thoại theo ngày (lưới 3×3)
 
 - Chạy trực tiếp SQL `call_talk_statistics` và `call_statistics` trên PostgreSQL WASM (PGlite) qua 7 nhóm tình huống: cuộc 1–1 loại bỏ thời gian đổ chuông / không nghe / 0 giây / cuộc bị chặn; cuộc gọi nhóm chồng lấn (trùng lặp, cùng giờ bắt đầu, lồng nhau, có khoảng nghỉ, đồng thời khác `conversation_id`, trùng `conversation_id` khác tenant); cuộc qua 00:00 Việt Nam, kết thúc đúng 00:00:00, kéo dài 3 ngày, nhập giờ UTC, cắt biên kỳ và truy vấn riêng ngày sau khi không có cuộc mới; dữ liệu lỗi (`date_end IS NULL`, `date_end < date_answer`, `conversation_id` rỗng/`NULL`, qua nửa đêm thiếu `conversation_id`, hội thoại lẫn nhánh hợp lệ và nhánh lỗi); **1.500 cuộc × 0,4 giây** trả chính xác `600` giây (`int`) trong ~13,4 ms; làm tròn tổng ngày (`10,6`s → `11`s); **1.500 dòng CDR hỗn hợp** (1.200 cuộc 1–1 + 100 nhóm × 3 nhánh chồng lấn) trả chính xác `90000` giây (`25:00:00`) trong ~11,9 ms trên PGlite.

@@ -541,6 +541,34 @@ class WazoDirectoryDB(_AsyncpgPoolLifecycle):
         )
         return [dict(row) for row in rows]
 
+    # Đếm số người sử dụng duy nhất theo từng ngày Việt Nam và trên toàn bộ khoảng ngày từ dữ liệu CDR.
+    # Tính người gọi đi (mọi kết cục) và người nhận đã nhấc máy; loại bỏ người chỉ bị gọi nhỡ hoặc từ chối cả ngày.
+    async def call_active_user_statistics(self, tenant_uuids, starts_at, ends_at):
+        # Dùng GROUPING SETS để lấy cả số từng ngày và dòng tổng duy nhất (date IS NULL) trong một lần truy vấn,
+        # tránh cộng dồn làm đếm lặp người sử dụng qua nhiều ngày.
+        rows = await self._fetch_records(
+            """WITH calls AS (
+                SELECT id, tenant_uuid,
+                       ("date" AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS date
+                FROM public.call_logd_call_log
+                WHERE tenant_uuid = ANY($1::uuid[]) AND "date" >= $2 AND "date" < $3
+                  AND blocked IS NOT TRUE
+            )
+            SELECT c.date,
+                   COUNT(DISTINCT (c.tenant_uuid, p.user_uuid)) FILTER (
+                       WHERE p.role = 'source' OR (p.role = 'destination' AND p.answered IS TRUE)
+                   )::bigint AS active_users
+            FROM calls AS c
+            JOIN public.call_logd_call_log_participant AS p ON p.call_log_id = c.id
+            WHERE p.user_uuid IS NOT NULL
+            GROUP BY GROUPING SETS ((c.date), ())""",
+            tenant_uuids, starts_at, ends_at,
+        )
+        return [
+            {"date": row["date"], "active_users": int(row["active_users"] or 0)}
+            for row in rows
+        ]
+
     # Cộng phần thời gian đã kết nối theo ngày Việt Nam, gộp phần chồng lấn của từng hội thoại trong cùng tenant.
     async def call_talk_statistics(self, tenant_uuids, starts_at, ends_at):
         # Lọc theo khoảng kết nối để lấy cả cuộc bắt máy trước đầu kỳ hoặc kéo dài qua cuối kỳ.

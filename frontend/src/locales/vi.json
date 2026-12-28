@@ -28,7 +28,7 @@
       "talkUnavailable": "Chưa đủ dữ liệu tổng đài để tính tổng thời gian đàm thoại cho kỳ này.",
       "web_visits": "Lượt truy cập Web",
       "android_logins": "Lượt đăng nhập Android",
-      "users_online": "Người đã online (Web và Android)",
+      "active_users": "Số người sử dụng",
       "total_accounts": "Tổng tài khoản",
       "accountTotalHint": "Thẻ Tổng tài khoản lấy số của ngày cuối kỳ. Dấu — nghĩa là ngày đó chưa có số liệu.",
       "total_calls": "Tổng cuộc gọi",
